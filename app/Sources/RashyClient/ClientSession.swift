@@ -65,6 +65,9 @@ public struct SessionConfig {
     /// the app's `--self-test` (a dry run) turns it off, so the test never
     /// asks for Input Monitoring.
     public var inputTap = true
+    /// Whether macOS lets this process post events (Drive). Status only, so a
+    /// test can prove the refusal without a TCC grant.
+    public var postEventsAllowed: () -> Bool = { CGEventPoster.canPost }
     /// With capture off: send a plain gray frame twice a second instead of
     /// the screen. Only the app's `--self-test` uses it, with the scripted
     /// Demo model (which never looks at the frame), so the test proves the
@@ -273,6 +276,13 @@ public final class ClientSession {
 
     public func start() {
         KeyboardLayout.shared.warmUp()
+        // A grant can arrive after the app was already running (the user just
+        // allowed it) or be revoked later; a Drive session without it would
+        // post nothing.
+        if config.mode == .drive, !config.postEventsAllowed() {
+            events.disconnected(PostEventAccess.refusal())
+            return
+        }
         connection.onOpen = { [weak self] in self?.opened() }
         connection.onEvent = { [weak self] in self?.handle($0) }
         connection.onMedia = { [weak self] m in
@@ -296,7 +306,9 @@ public final class ClientSession {
             }
             if !t.start() {
                 if config.mode == .drive {
-                    events.disconnected("Drive requires Input Monitoring")
+                    events.disconnected("Drive cannot watch for your mouse and keyboard: allow Rashy in "
+                        + "System Settings > Privacy & Security > \(ControlPermission.name()) or Input Monitoring, "
+                        + "then quit and reopen Rashy.")
                     return
                 }
                 events.log("input tap unavailable; user takeover detection is off")
