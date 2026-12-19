@@ -14,9 +14,9 @@ import Testing
     @Test func proofsMatchTheBrains() {
         let nonce = String(repeating: "a", count: 64)
         #expect(BrainLaunch.ownerProof(token: Self.token, role: .app, nonce: nonce)
-            == "1b6eb962d95494d4712c796c898066a7626264280b22d8eab4fa4b22c12e4ce3")
+            == "5c6f31c10c1c74e984604d14bdf0e8725e8bf8471092a8d452d7ac69a1b5268e")
         #expect(BrainLaunch.ownerProof(token: Self.token, role: .brain, nonce: nonce)
-            == "02c9bd5550fe1b089e3b6ff2dc02a3ff44b893def12c493848e5d6ac654f0ec0")
+            == "613dd748cf36d171da79f77d4fc8fef8870016cb3d4e7d9b765e572ecd1fa219")
         #expect(BrainLaunch.proofsMatch("ab", "ab") && !BrainLaunch.proofsMatch("ab", "ac") && !BrainLaunch.proofsMatch("ab", "abc"))
     }
 
@@ -33,7 +33,7 @@ import Testing
     }
 
     func created(proof: String?) -> Envelope {
-        var data: [String: JSONValue] = ["session": "s_fake", "brain": "rashy/0.2", "provider": "fake:demo"]
+        var data: [String: JSONValue] = ["session": "s_fake", "brain": "rashy/0.3.0", "provider": "fake:demo"]
         if let proof { data["owner_proof"] = .string(proof) }
         return Envelope(type: EventType.sessionCreated, ts: 0, data: .object(data))
     }
