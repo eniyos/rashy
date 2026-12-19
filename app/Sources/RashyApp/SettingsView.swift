@@ -141,6 +141,19 @@ struct SettingsView: View {
                     Text("Drive uses your real mouse and keyboard. Press Esc twice to stop.").font(T.callout).foregroundStyle(P.ink2)
                 }
             }
+            if state.driveConsent && !state.postEventAccess {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Drive is waiting for \(ControlPermission.name()) for Rashy")
+                        .font(T.callout).foregroundStyle(P.ink)
+                    Text(PostEventAccess.refusal())
+                        .font(T.callout).foregroundStyle(P.ink2).fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: 8) {
+                        Button("Open Settings") { state.openDriveAccessSettings() }
+                        Button("Check Again") { state.refreshPostEventAccess() }
+                    }
+                }
+                .accessibilityElement(children: .combine)
+            }
             LabeledContent("Stop") { Text("Esc twice, always on").foregroundStyle(P.ink2) }
             VStack(alignment: .leading, spacing: 4) {
                 Picker("Pointer tolerance", selection: $state.pointerTolerance) {

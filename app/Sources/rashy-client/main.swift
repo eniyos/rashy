@@ -66,7 +66,7 @@ usage: rashy-client <command> [options]
   elements      print the element table the client sends; act on it by id
   overlay-demo  show the overlay states (companion, bubble, pill, ink)
   draw-shots    render every drawing over FixtureApp offscreen (PNG files)
-  doctor       check permissions and displays
+  doctor       check permissions and displays; --request-post-events asks for Drive access
   update       check, download, install or roll back an update
 """
 
@@ -120,7 +120,7 @@ case "elements":
     if mode == .drive { fail("elements refuses drive mode") }
     Probe.elements(app: app, lines: args.positional, mode: mode)
 case "doctor":
-    Doctor.run()
+    Doctor.run(requestPostEvents: args.flags.contains("request-post-events") || args.flags.contains("request"))
 case "connect":
     Connect.run(args)
 case "overlay-demo":
