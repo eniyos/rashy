@@ -1,8 +1,15 @@
 # The merge gate. Every pull request and every push to main runs the same
 # checks as `make ci` (CONTRIBUTING.md), one job per part, so each job name is
 # a short, stable required check: lint, schema, python-*, rust-*, linux-e2e,
-# swift, install, gitleaks, audit, workflows, leak-scan, dependency-review.
+# msi, gitleaks, audit, workflows, leak-scan, dependency-review.
 # Read-only token, no secrets, no pull_request_target, actions pinned by commit.
+#
+# The repository is public, so its standard-runner minutes are included and
+# code scanning, dependency review and Scorecard are available (they were not
+# while it was a private repository on the Free plan). The macOS-only jobs
+# live in their own files so a pull request that does not touch the Mac does
+# not wait on a macOS runner: macos.yml (swift) and install.yml (the clean-Mac
+# source install on main).
 name: CI
 
 on:
@@ -54,6 +61,10 @@ jobs:
       - name: Protocol schema and its examples validate; brain frames match it
         run: make ci-schema
 
+  # Ubuntu and Windows run the portable suite plus the Windows-only skips
+  # tests/conftest.py names. macOS also runs it: the coverage floor and some
+  # tests are macOS-specific, and the repository's minutes are included now
+  # that it is public.
   python:
     name: python-${{ matrix.name }}
     runs-on: ${{ matrix.os }}
@@ -72,9 +83,12 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: "3.12"
-      - name: Tests with coverage (floor on macOS)
+      # The Makefile enforces COV_FLOOR on Darwin. Ubuntu is passed the same
+      # floor explicitly: it measured 89.42% on the same tree (macOS 89.38%),
+      # well above 80.11%. Raise the floor with the coverage; never lower it.
+      - name: Tests with coverage (floor on macOS and Ubuntu)
         if: runner.os != 'Windows'
-        run: make ci-python
+        run: make ci-python COV_FAIL_UNDER=80.11
       # The Makefile uses .venv/bin; Windows runs the same install and tests.
       # Tests that cannot pass on Windows yet are skipped one by one in tests/conftest.py.
       - name: Tests (Windows)
@@ -83,6 +97,10 @@ jobs:
           python -m pip install --disable-pip-version-check -e ".[dev]"
           python -m pytest -p no:cacheprovider
 
+  # Ubuntu covers the host and the x86_64-pc-windows-msvc target (clippy runs
+  # for both), Windows covers its own backends and the desktop e2e. No macOS
+  # runner: the clients are Linux and Windows binaries on an OS-neutral core
+  # with fakes for every seam, so a macOS run would repeat the Ubuntu tests.
   rust:
     name: rust-${{ matrix.name }}
     runs-on: ${{ matrix.os }}
@@ -91,7 +109,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: macos, os: macos-latest }
           - { name: ubuntu, os: ubuntu-latest }
           - { name: windows, os: windows-latest }
     defaults:
@@ -173,39 +190,6 @@ jobs:
       - name: AppImage with the bundled brain (built, never uploaded)
         run: clients/linux/packaging/build-appimage.sh
 
-  swift:
-    name: swift
-    runs-on: macos-latest
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Toolchain
-        run: |
-          sw_vers
-          swift --version
-      - name: swift build and swift test
-        run: make ci-swift
-
-  # A clean Mac, the way a user starts: one command, then the doctor. CI only:
-  # it writes the app's settings, so `make ci` never runs it on a dev machine.
-  install:
-    name: install
-    runs-on: macos-latest
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
-        with:
-          python-version: "3.12"
-      - name: One-command install (brain and Rashy.app, debug build)
-        run: scripts/install.sh --debug
-      - name: Doctor runs
-        run: make doctor
-
   gitleaks:
     name: gitleaks
     runs-on: ubuntu-latest
@@ -263,6 +247,9 @@ jobs:
       - name: No machine paths or personal emails in the tree
         run: make ci-leaks
 
+  # Pull requests only: new dependencies with a high or critical advisory, or
+  # a license outside the list, fail. Available because the repository is
+  # public (it needed Advanced Security while private).
   dependency-review:
     name: dependency-review
     if: github.event_name == 'pull_request'
@@ -284,6 +271,8 @@ jobs:
   # Python that runs pip must be the same minor version (3.13). The built MSI
   # is then installed on the runner, checked (Apps and features, the Start
   # menu entry, the installed brain) and removed (check-msi.ps1).
+  # This is the only job that proves the installer end to end, so it runs on
+  # every pull request.
   msi:
     name: msi
     runs-on: windows-latest

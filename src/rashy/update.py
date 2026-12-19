@@ -40,8 +40,8 @@ from pathlib import Path
 from typing import Callable
 from urllib.parse import urljoin, urlsplit
 
-# The public repo the releases come from. scripts/export_public.py rewrites
-# it to the repo named by --repo-url.
+# The repo the releases come from. Its releases page is also where a build
+# without an update key sends the user.
 FEED_REPO = "eniyos/rashy"
 USER_AGENT = "Rashy-update-check"
 TIMEOUT = 10.0  # seconds per connect and per read
