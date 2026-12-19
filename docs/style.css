@@ -236,6 +236,23 @@ button {
   top: 12px;
 }
 
+/* The skip link parks focus on the whole <main> region. Clearing the sticky
+   header is enough of a signal: a ring on a page-length box reads as a
+   rendering fault, and the skip target is not an interactive control. */
+#main {
+  scroll-margin-top: 92px;
+}
+#main:focus,
+#main:focus-visible {
+  outline: none;
+}
+
+/* Anchors inside main must clear the sticky header as well. Kept element-only
+   so the privacy page's larger .doc-body offset still wins. */
+main :is(section, h2, h3)[id] {
+  scroll-margin-top: 92px;
+}
+
 /* Header */
 .site-header {
   position: sticky;
@@ -1640,6 +1657,7 @@ html.js .is-in .bar-fill {
   display: flex;
   align-items: baseline;
   gap: 6px;
+  margin: 0;
   color: #fff;
   font-size: 22px;
   font-weight: 500;
