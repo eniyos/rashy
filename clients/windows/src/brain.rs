@@ -404,7 +404,21 @@ mod tests {
             addr.port()
         );
         let mut brain = StartedBrain::start(sh(&script), addr, Duration::from_secs(20)).unwrap();
-        assert_eq!(brain.notes(), ["note: model x needs KEY, which is not set"]);
+        // The stand-in writes the note, then binds. `start` returns as soon as
+        // the socket accepts, and the pipe reader is another thread, so it can
+        // still be a scheduler turn behind this test. Wait for the captured
+        // line; the deadline only keeps a lost note from hanging the suite.
+        let want = ["note: model x needs KEY, which is not set"];
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let notes = brain.notes();
+            if notes == want {
+                break;
+            }
+            assert!(Instant::now() < deadline, "the note was not captured: {notes:?}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(brain.notes(), want);
         assert!(brain.exited().is_none(), "still running");
         drop(brain);
         assert!(!listening(addr), "the brain stopped with the run");
