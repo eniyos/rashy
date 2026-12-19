@@ -559,7 +559,7 @@ make test                     # Python tests, then Swift tests (CI runs the same
  
 MIT. See [LICENSE](LICENSE).
  
-Rashy is built on Freefall, the voice-and-screen agent by Walid Boulanouar and the Freefall contributors, also MIT. The original copyright notice stays in [LICENSE](LICENSE); attribution is in [NOTICE](NOTICE). Rashy is an independent product and is not affiliated with OpenAI.
+Rashy is built on Freefall, the voice-and-screen agent by Walid Boulanouar and the Freefall contributors, also MIT. The original copyright notice is preserved in [NOTICE](NOTICE); Rashy is an independent product and is not affiliated with OpenAI.
  
 The optional pointer lane talks to [Dexter-1 0.8B](https://huggingface.co/SteelmanLabs/Dexter-1-0.8B) by Steelman Labs, whose model and [server code](https://github.com/Steelman-Labs/dexter) are Apache 2.0. Neither is bundled.
  
