@@ -5,7 +5,13 @@
     <img src="assets/rashy-logo-light.png" alt="Rashy" width="320">
   </picture>
 </h1>
-
+ 
+<p align="center"><b>Say it once. It runs the steps.</b></p>
+ 
+<p align="center">
+  A voice-and-screen agent for macOS. Any model, local or hosted. Open source.
+</p>
+ 
 <p align="center">
   <a href="https://github.com/eniyos/rashy/actions/workflows/ci.yml"><img src="https://github.com/eniyos/rashy/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a>
@@ -13,152 +19,100 @@
   <img src="https://img.shields.io/badge/Windows-preview-0078D4" alt="Windows preview">
   <img src="https://img.shields.io/badge/Linux-preview-555555" alt="Linux preview">
 </p>
-
-<p align="center"><b>Say it once. It runs the steps.</b></p>
-
-<p align="center">Voice-and-screen agent for macOS. Any model, local or hosted. Open source, MIT.</p>
-
-Rashy is a voice and screen agent for macOS (Windows and Linux are previews). It
-sees your screen, hears your request, and clicks, types and navigates in your
-apps. It works with any model: OpenAI, Anthropic, Google Gemini, OpenRouter,
-DeepSeek, a server you run yourself, or your ChatGPT plan. Frames stream as the
-screen changes, commands run as the model writes them, and quick yes/no calls go
-to a fast decision model so the planner only plans.
-
-You stay in charge. Every action passes a safety gate on your Mac. Sending,
-deleting, paying, entering a password, quitting an app or closing a window asks
-first. Esc twice stops everything.
-
-## Install
-
-This is Rashy 0.3.0, built from Freefall 0.3.0 (17 Dec 2026). Mac: macOS 14 or later on Apple
-silicon. Intel Macs are not supported ([see below](#intel-mac)). Windows and
-Linux are previews: an unsigned Windows MSI and a Linux AppImage on the
-[releases page](https://github.com/eniyos/rashy/releases/latest).
-
-<p>
-  <a href="https://github.com/eniyos/rashy/releases/latest/download/Rashy-macOS.dmg"><img src="https://img.shields.io/badge/Download-Rashy%20for%20macOS-black?style=for-the-badge&logo=apple" alt="Download Rashy for macOS (DMG)"></a>
+ 
+<p align="center">
+  <a href="#install">Install</a> ·
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#how-it-works">How it works</a> ·
+  <a href="#models">Models</a> ·
+  <a href="#safety">Safety</a> ·
+  <a href="#privacy">Privacy</a> ·
+  <a href="#faq">FAQ</a>
 </p>
-
-One line in Terminal. It checks the SHA-256 against the release's
-`SHA256SUMS` before it installs anything, needs no sudo, and skips the first-open
-step below:
-
+ 
+---
+ 
+Rashy sees your screen, hears your request, and clicks, types and navigates in your apps. Frames stream as the screen changes, commands run as the model writes them, and quick yes/no calls go to a fast decision model so the planner only plans.
+ 
+You stay in charge. Every action passes a safety gate on your Mac. Sending, deleting, paying, entering a password, quitting an app or closing a window asks first. **Esc twice stops everything.**
+ 
+## Highlights
+ 
+- **Native macOS app.** Menu-bar app with push to talk (hold `⌃Space`), an on-screen companion that shows where it is about to act, and four modes: Dry run, Background, Drive and Guide.
+- **Any model.** OpenAI, Anthropic, Gemini, OpenRouter, DeepSeek, Ollama, LM Studio, vLLM, any OpenAI-compatible server, or your ChatGPT plan. No vendor SDKs, just thin HTTP clients.
+- **Fast.** Instant commands run in about 25 ms with no model call. Planner commands run line by line while the model is still writing.
+- **Private options.** Local models, on-device speech-to-text, and Private mode (one app only). No telemetry.
+- **Live mode (preview).** One realtime model hears you, watches the screen and acts while you talk.
+- **MCP server.** Let Claude Code, Codex or Cursor drive Rashy through the same safety gate.
+ 
+## Install
+ 
+Rashy 0.3.0, built from Freefall 0.3.0 (17 Dec 2026). Requires **macOS 14+ on Apple silicon**. Intel Macs are not supported ([details](#faq)).
+ 
+**One-liner (recommended).** Verifies the SHA-256 against the release's `SHA256SUMS`, needs no sudo, and skips the first-open step below.
+ 
 ```bash
 curl -fsSL https://eniyos.github.io/rashy/install.sh | sh
 ```
-
-Homebrew is not published yet. Use the installer or the DMG.
-
-From source, with the Command Line Tools (`xcode-select --install`, no Xcode)
-and Python 3.11+ or [uv](https://docs.astral.sh/uv/):
-
+ 
+**DMG.**
+ 
+<a href="https://github.com/eniyos/rashy/releases/latest/download/Rashy-macOS.dmg"><img src="https://img.shields.io/badge/Download-Rashy%20for%20macOS-black?style=for-the-badge&logo=apple" alt="Download Rashy for macOS (DMG)"></a>
+ 
+The app is not signed with an Apple Developer ID yet, so macOS blocks the first launch. Drag Rashy to Applications and open it once, then go to **System Settings > Privacy & Security** and click **Open Anyway** (on macOS 14 you can right-click the app and choose **Open**). Once is enough.
+ 
+**From source.** Needs the Command Line Tools (`xcode-select --install`, no Xcode) and Python 3.11+ or [uv](https://docs.astral.sh/uv/).
+ 
 ```bash
 git clone https://github.com/eniyos/rashy && cd rashy
 make app                      # Python brain in .venv and app/build/Rashy.app
 open app/build/Rashy.app
 ```
-
-**First open of the DMG.** The app is not signed with an Apple Developer ID yet,
-so macOS blocks the first launch:
-
-1. Drag Rashy to Applications and open it once. macOS says it cannot check it.
-2. Open System Settings > Privacy & Security and click **Open Anyway**. On
-   macOS 14 you can instead right-click the app and choose **Open**.
-
-Once is enough. The one-line installer skips this step: it verifies the download
-against the release's `SHA256SUMS`, then clears the quarantine flag on
-`Rashy.app` only.
-
-Auto-update is off in this build. Rashy will not install an update it cannot
-verify.
-
-The app starts its own brain. Before you choose anything, **See it work first**
-on the first page runs "scroll down" as a dry run: no model, no key, no
-permission; nothing is captured and nothing leaves your Mac. Onboarding then
-asks for three permissions, lets you pick a model and paste its key (saved in
-your login Keychain), and says plainly what it will send and to whom (see
-[What leaves your Mac](#what-leaves-your-mac)). Then it runs a **dry run**:
-Rashy plans steps on your real screen, shows where it would act, and clicks
-nothing. No key yet? Pick **Demo**, a scripted model with no key and no network.
-
-### Install with an AI agent
-
-You can ask an AI coding agent to install Rashy. The agent can download and
-build it. Only you can grant macOS permissions, and they must go to **Rashy**,
-not to the agent's terminal or editor. A permission granted to Terminal, iTerm,
-Ghostty, Cursor or VS Code does nothing for `Rashy.app`.
-
-Steps for the agent:
-
-```bash
-curl -fsSL https://eniyos.github.io/rashy/install.sh | sh      # verifies SHA-256, installs Rashy.app, opens it
-# or, from source:
-git clone https://github.com/eniyos/rashy && cd rashy && make app && open app/build/Rashy.app
-```
-
-Steps for you, in the Rashy window that opens:
-
-1. Pick a model and paste its key, or pick **Demo** (no key) or **Local**
-   (Ollama on this Mac).
-2. Read what is sent and to whom, and accept.
-3. Turn Rashy on under System Settings > Privacy & Security > Screen & System
-   Audio Recording, then Accessibility, then Microphone. (On macOS 27.3 and
-   later the Accessibility page is called System & App Protection Override.)
-   After Screen Recording, choose **Quit & Reopen**.
-4. Hold the talk shortcut (⌃Space by default) and speak, or click the menu bar
-   icon and type.
-
-Then the agent checks what `Rashy.app` itself is missing:
-
-```bash
-cat ~/Library/Application\ Support/Rashy/readiness.json   # an empty problems list when ready
-make doctor                                               # source checkout only
-```
-
-The app writes `readiness.json` when it opens and on every request:
-permissions, whether the model key is saved, the talk shortcut. Never a key and
-never your text. In `make doctor`, the section **Rashy.app's own permissions**
-is the one that counts; the permissions at the top belong to the terminal and
-matter only for `rashy run` there. If a request does nothing, the answer card
-names the missing permission and where to turn it on.
-
-**Linux x86_64 preview.** The one-line installer puts the AppImage in
-`~/.local/bin/rashy`. Running it without arguments checks the connection and
-exits. For a downloaded AppImage, run
-`chmod +x Rashy-linux-x86_64.AppImage` and replace `rashy` below with
-`./Rashy-linux-x86_64.AppImage`.
-
-To try the offline demo with a simulated screen, use two terminals and start with
-no other Rashy brain running.
-
-1. Run `rashy brain --provider fake:demo --decider local` in the first terminal.
-   Wait for `brain listening` and check `provider=fake:demo`.
-2. Run `rashy client --fake --mode dry-run --text hi` in the second. Look for
-   `ok=true` and a dry-run message. `--fake` simulates the desktop. The first
-   command selects the offline model.
-3. Press Ctrl+C in the first terminal to stop the brain.
-
-**Python CLI.** With the Python CLI installed, run
-`rashy run --provider fake:demo --decider local --text hi`. If the demo's usual
-click falls outside the screenshot, it uses the centre instead.
-
-Terminal only, no app:
-
-```bash
-make demo                     # scripted dry run, no key needed
-make doctor                   # what is missing, and how to fix it, in plain words
-```
-
-To test provider access, run `rashy doctor --ping`. This sends a short text
-request to each supported provider that has a key, and may incur charges. It uses
-your configured model for a matching text provider and defaults for the others.
-To test one model, use `rashy doctor --ping --ping-spec gemini:YOUR_MODEL_ID`.
-A ping that returns no text within 20 tokens says nothing about model access and
-appears as a failed check.
-
+ 
+**Windows and Linux (preview).** An unsigned Windows MSI and a Linux AppImage are on the [releases page](https://github.com/eniyos/rashy/releases/latest). Homebrew is not published yet. Auto-update is off in this build: Rashy will not install an update it cannot verify.
+ 
+## Quick start
+ 
+The app starts its own brain. On first launch:
+ 
+1. **See it work first.** Runs "scroll down" as a dry run. No model, no key, no permission, nothing captured.
+2. **Grant three permissions** to Rashy itself: Screen Recording, Accessibility and Microphone. Onboarding opens each Settings page. After Screen Recording, choose **Quit & Reopen**.
+3. **Pick a model** and paste its key (stored in your login Keychain), or choose **Demo** (scripted, no key, no network) or **Local** (Ollama).
+4. **Read what is sent and to whom**, and accept.
+5. **Dry run.** Rashy plans steps on your real screen, shows where it would act, and clicks nothing.
+ 
+Then hold `⌃Space` and speak, or click the menu-bar icon and type. (On a Mac with more than one keyboard layout the default is `⌃⇧Space`.)
+ 
+> **Heads up:** permissions granted to Terminal, iTerm, Cursor or VS Code do nothing for `Rashy.app`. They must go to Rashy itself.
+ 
+### Modes
+ 
+| Mode | What it does | Your pointer |
+|---|---|---|
+| **Dry run** | Plans the input and shows the companion at the target. Posts nothing. | Untouched |
+| **Background** *(app default)* | Acts in the target app through Accessibility, else sends input to that app only. Another app can stay in front. | Never moves |
+| **Drive** | Uses the real mouse and keyboard, like a person. Needs "Allow Drive mode" in Settings. | Moves; touching it takes over |
+| **Guide** | Answers "how do I...?", then flies the companion to the spot, and can circle, highlight or draw. Never clicks or types. | Never moves |
+ 
+### Instant commands
+ 
+These skip the model entirely and run through the same safety gate and mode:
+ 
+| Say or type | Runs |
+|---|---|
+| `scroll up` / `scroll down [N]` | `scroll` at the pointer or screen centre |
+| `next tab`, `previous tab` | `press control+tab`, `press control+shift+tab` |
+| `zoom in`, `zoom out` | `press cmd+=`, `press cmd+-` |
+| `press cmd+t`, `press return` | `press ...` |
+| `click`, `double click`, `right click` | At the pointer when you release the talk key |
+| `type hello`, `type "see you at 5, ok"` | `type "..."` |
+| `open Safari`, `open example.com` | Opens an app, folder or web page |
+| `again`, `a little more` | Repeats the last scroll within 15 seconds |
+ 
+Anything else goes to the model.
+ 
 ## How it works
-
+ 
 ```mermaid
 flowchart LR
     S["Screen stream<br/>change-gated, timestamped"] --> P
@@ -171,144 +125,244 @@ flowchart LR
     M -->|fresh frames| S
     U["You: Esc twice,<br/>mouse or keyboard"] -.->|stop or pause| E
 ```
-
-The screen stream is change-gated: only frames that changed are sent, downscaled
-and timestamped. Voice arrives as partial transcripts, so the agent can start as
-soon as the request is complete. The planner writes one command per line, and
-each line runs when it is complete, through the safety gate. The decision model
-answers small questions: is this speech for me, is the step done, is this action
-risky, is the plan stale.
-
-## Features
-
-- **Native macOS app.** A menu-bar app with push to talk (hold the talk
-  shortcut, ⌃Space by default), an on-screen companion that shows where it is
-  about to act, and four input modes: Dry run, Background (works inside another
-  app while your pointer stays put), Drive, and Guide (explains, points and
-  draws, never acts). See [The macOS app](#the-macos-app).
-- **Spoken replies, off by default.** Answers are written on screen. Turn on
-  Speak replies (Settings > Voice) and every reply is spoken as it arrives, on
-  your Mac, with no key and no network. An OpenAI voice is optional. The talk
-  shortcut (⌃Space by default) or Esc stops it at once.
-- **Any model.** One `vendor:model` string picks the planner: OpenAI, Anthropic,
-  Gemini, OpenRouter, DeepSeek, Ollama, LM Studio, vLLM or any OpenAI-compatible
-  server. Or your ChatGPT plan, with no API key, through the Codex CLI you
-  already signed in with. No vendor SDKs; every adapter is a thin HTTP client.
-- **A default model that passed its checks.** On first launch Rashy picks the
-  best working model from the public benchmark ([BENCHMARKS.md](BENCHMARKS.md)),
-  one that passed every safety check, and keeps that pick. A model you choose
-  always wins.
-- **Sign in with ChatGPT (Mac).** One click runs the Codex sign-in and switches
-  to your ChatGPT plan, after the usual disclosure.
-- **Full-duplex Live voice (opt-in).** Google's gemini-live-duplex-1 listens
-  while it talks: talk over it and its voice and running actions stop; say "stop"
-  and the work stops. See [Live mode](#live-mode-preview).
-- **Consent before the first frame on Windows and Linux.** The client names
-  every hosted service that gets your screen and sends nothing until you agree.
-- **Continuous screen.** ScreenCaptureKit capture that sends only changed
-  frames, downscaled and timestamped. Retina and multi-display aware. Hide any
-  app from capture with `--exclude-app <bundle id>`.
-- **Voice in.** Live microphone or a WAV file. Partial transcripts are checked
-  while you speak, and the agent starts as soon as the request is complete.
-- **Voice that stays on your Mac.** `--stt whisper-local` (Settings > Voice >
-  "Voice stays on this Mac") turns speech into text on a local Whisper server on
-  127.0.0.1; other hosts, redirects and proxies are refused. See [Voice that
-  stays on your Mac](#voice-that-stays-on-your-mac).
-- **Speak your language.** `--stt-language es` (or fr, de, pt-BR, ar, hi, zh,
-  ja, ko, ru ...) goes to speech-to-text and tells the planner how to read you.
-  Commands stay English.
-- **Instant commands, no model.** "Scroll down", "next tab", "zoom in", "press
-  cmd+t", "click", "type hello", "open Safari", and "again" or "a little more"
-  after a scroll run in about a millisecond with no model call and no key,
-  through the same safety gate and mode as everything else. Anything else goes
-  to the model. See [Command grammar](#command-grammar).
-- **Commands run as they stream.** The planner writes one command per line
-  (`click`, `type`, `press`, `drag`, `scroll`, ...) and each line runs the moment
-  it is complete.
-- **Fast decision model.** Bounded questions (is this speech for me, is the step
-  done, is this action risky, is the plan stale) go to a typed decision backend:
-  OpenAI Decisions, structured output from any provider, TypeSafe, or an offline
-  heuristic.
-- **Realtime and computer-use models.** OpenAI Realtime, Gemini Live and Gemini
-  Computer Use are supported providers.
-- **Live mode (preview).** An always-on voice and screen session: one realtime
-  model hears you, watches the screen and acts through tools while you talk. See
-  [Live mode](#live-mode-preview).
-- **Six clocks.** Every action logs observation, transport, inference, dispatch,
-  app response and feedback time to local JSONL. `rashy replay` prints the table;
-  `rashy bench` measures capture and provider latency.
-- **MCP server.** `rashy mcp` lets other agents (Claude Code, Codex, Cursor)
-  watch the screen, start tasks and send commands through the same safety gate.
-  See [Use it from other agents](#use-it-from-other-agents-mcp).
-- **Brain server.** `rashy serve` runs the planner, decision model, safety gate
-  and task list behind a local WebSocket. The macOS app streams frames and audio
-  to it.
-- **Background by default.** The app acts in Background mode and asks only
-  before sending, deleting, paying or entering a password. Esc twice stops
-  everything. The command line stays dry-run unless you pass `--live`. See
-  [Safety](#safety).
-
+ 
+- **Continuous screen.** Only changed frames are sent, downscaled and timestamped. Retina and multi-display aware.
+- **Streaming voice.** Partial transcripts are checked while you speak, so the agent starts as soon as the request is complete.
+- **Line-by-line execution.** The planner writes one command per line, and each runs the moment it is complete. The first click runs while the model is still writing the second.
+- **Decision model.** Bounded questions (is this speech for me, is the step done, is this action risky, is the plan stale) go to a model built for them.
+- **Overlapping risk checks.** Each command is assessed as soon as its line arrives.
+ 
+### Latency
+ 
+Releasing the talk keys to first acknowledged action. 20 runs each, Apple M1 Pro, offline, simulated app acknowledging in 20 ms.
+ 
+| Request | Rashy alone | With measured model times |
+|---|---:|---:|
+| Instant command ("scroll down") | 23 ms p50, 27 ms p95 | 24 ms p50, 33 ms p95 |
+| Type into a field | 46 ms p50, 56 ms p95 | 1,232 ms p50, 1,408 ms p95 |
+| Click a pixel (waits for safety decision) | 45 ms p50, 49 ms p95 | 1,678 ms p50, 1,816 ms p95 |
+ 
+Model time is its time to first token (1.2 s median for Gemini 3.1 Flash Lite via OpenRouter in our runs). Speech-to-text is not included. Full tables: [BENCHMARKS.md](BENCHMARKS.md).
+ 
+## Models
+ 
+Pick the planner with a single `vendor:model` string.
+ 
+| Provider string | Uses |
+|---|---|
+| `openai:<model>` | OpenAI Responses API, streamed |
+| `openai-realtime:<model>` | OpenAI Realtime over WebSocket |
+| `anthropic:<model>` | Anthropic Messages API, streamed |
+| `gemini:<model>` | Google Gemini, streamed |
+| `gemini-live:<model>` | Gemini Live API (audio and frames in) |
+| `gemini-computer-use:<model>` | Gemini Computer Use, actions converted to commands |
+| `openrouter:<model id>` | Any OpenRouter model, e.g. `openrouter:anthropic/claude-haiku-5.5` |
+| `deepseek:<model>` | DeepSeek Chat Completions, e.g. `deepseek:deepseek-flash` (`deepseek-v4-pro` cannot read images) |
+| `ollama:`, `lmstudio:`, `vllm:`, `openai-compatible:` | Local or self-hosted servers |
+| `chatgpt:` or `chatgpt:<model>` | Your ChatGPT plan, no API key. Runs the Codex CLI you signed in with (`codex login`), locked down: no shell, apps, web search or MCP servers, read-only, ephemeral. In the app: Settings > Models > Use my ChatGPT plan |
+ 
+On first launch Rashy picks the best working model from the public [benchmark](BENCHMARKS.md), one that passed every safety check. A model you choose always wins.
+ 
+**Decision models** (`--decider`)
+ 
+| Value | Notes |
+|---|---|
+| `openai:gpt-6-luna` | OpenAI Decisions API |
+| `structured:<provider string>` | JSON answers from any provider above |
+| `jev` / `jev:openrouter:typesafe/jev-1.14` | TypeSafe, directly or via OpenRouter (same key as the planner) |
+| `nemotron` | NVIDIA Nemotron 3.5 Decision 8B on your own vLLM or SGLang server. No key, text only (`RASHY_NEMOTRON_BASE_URL`, default `http://127.0.0.1:8000/v1`) |
+| `local` | Offline heuristics. Used when no key is set |
+ 
+**Speech-to-text** (`--stt`): `openai:gpt-4o-mini-transcribe` (default), `deepseek:asr`, `gemini:<model>`, or on-device with no key:
+ 
+| Model | Download | Notes |
+|---|---|---|
+| `parakeet:v3` | 670 MB | Recommended. 25 European languages |
+| `canary:180m-flash` | 580 MB | English, French, German or Spanish |
+| `whisper:small` | 250 MB | 99 languages, weaker on single words |
+| `whisper:turbo` | 1.1 GB | 99 languages, slow on Intel Macs |
+ 
+In the app, download and pick one in Settings > Voice. From the CLI: `rashy speech-model install parakeet:v3`, then `rashy serve --stt parakeet:v3`. Remove one with `rashy speech-model remove <model>`.
+ 
+Keys are read from environment variables (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `DEEPSEEK_API_KEY`, ...) at call time and never written to disk. Rename one with `--key-env anthropic=MY_CLAUDE_KEY`. See `.env.example`.
+ 
 ## Command line
-
-`make app` (or `make brain-only` to skip the app) puts the `rashy` command in
-`.venv`. To install by hand:
-
+ 
 ```bash
-python3 -m venv .venv
-source .venv/bin/activate
+python3 -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"            # add ,voice for the microphone: ".[dev,voice]"
 ```
-
-For the command line only, grant Screen Recording, Accessibility and Input
-Monitoring to the terminal you run it from (the Mac app needs them on Rashy
-itself), then check your setup. `doctor` shows the terminal's permissions and
-`Rashy.app`'s own, which API keys it can see (names only, never values), the
-selected model and whether its key is available (here and in the app), and which
-models answer. Then it lists what to fix in plain words, with the exact System
-Settings page to open:
-
+ 
+For CLI use, grant Screen Recording, Accessibility and Input Monitoring to the terminal you run it from. Then check your setup:
+ 
 ```bash
-rashy doctor
+rashy doctor                       # permissions, visible key names, selected model, what to fix
 ```
-
-Dry run on your real screen. It prints the commands and the OS events they would
-cause, and injects nothing:
-
+ 
+**Dry run** on your real screen (prints commands and the OS events they would cause, injects nothing):
+ 
 ```bash
-export OPENROUTER_API_KEY=...       # and OPENAI_API_KEY for the decision model
+export OPENROUTER_API_KEY=...      # and OPENAI_API_KEY for the decision model
 rashy run --dry-run --text "search for Jev in the browser" \
   --provider openrouter:anthropic/claude-haiku-5.5 --decider openai:gpt-6-luna
 ```
-
-When the dry run looks right, go live. Rashy asks you to confirm first. Press
-**Esc twice** within one second to stop everything; touching the mouse or
-keyboard pauses the agent.
-
+ 
+**Go live.** Rashy asks you to confirm first. Press **Esc twice** within one second to stop everything.
+ 
 ```bash
 rashy run --live --text "search for Jev in the browser" \
   --provider openrouter:anthropic/claude-haiku-5.5 --decider openai:gpt-6-luna
 ```
-
-Talk instead of typing:
-
+ 
+**Voice and utilities**
+ 
 ```bash
-rashy run --voice --provider gemini:gemini-3.1-flash-lite           # microphone
+rashy run --voice --provider gemini:gemini-3.1-flash-lite                 # microphone
 rashy run --voice-file hello.wav --provider gemini:gemini-3.1-flash-lite
-rashy run --voice-file hola.wav --stt whisper-local --stt-language es   # voice stays on this Mac (below)
-rashy replay runs/                                                  # timing table of the last run
+rashy replay runs/                 # timing table of the last run
+make demo                          # scripted dry run, no key needed
+make doctor                        # what is missing, in plain words
 ```
-
-### Voice that stays on your Mac
-
-`--stt whisper-local` (in the app: Settings > Voice > "Voice stays on this Mac")
-turns speech into text on a Whisper server on this Mac. Rashy sends the audio only
-to a literal loopback address (127.0.0.1 or ::1), never follows a redirect,
-ignores proxy settings for this call, and sends no key. Live mode is refused
-while it is on, because Live streams the microphone to its model. The text of
-your request still goes to the model you picked. No model is bundled; install the
-server once (tested with whisper.cpp v1.9.5, commit
-`d1be6fde11ac6e0407606b4e42fe72d34add8037`):
-
+ 
+<details>
+<summary><b>More CLI details</b></summary>
+ 
+- `rashy doctor --ping` sends a short text request to each supported provider that has a key (may incur charges). Test one model with `rashy doctor --ping --ping-spec gemini:YOUR_MODEL_ID`. A ping that returns no text within 20 tokens says nothing about access and shows as a failed check.
+- With `run --voice`, Rashy keeps listening if speech-to-text fails or the decision model cannot tell whether you addressed it, and reports each kind of failure once.
+- With `run --voice-file`, if the file ends without an accepted request the command exits with code `3` (a transcription or decision failed) or `1` (silence or background speech only).
+- `rashy models --refresh` re-fetches the model list. `network (cache write failed)` means the `catalog` folder under your `data_dir` is not writable.
+- Hide any app from capture with `--exclude-app <bundle id>`.
+ 
+</details>
+ 
+<details>
+<summary><b>Command grammar</b></summary>
+ 
+```
+move X Y            click X Y [left|right|middle] [xN]     double X Y
+drag X1 Y1 X2 Y2    scroll X Y DX DY                        type "text"
+press KEY[+KEY]     hold KEY | release KEY                  wait MS
+hold mouse [left|right|middle] | release mouse
+inspect X Y W H     say "short spoken reply"                done "summary"
+task add "..." | task activate ID | task done ID | note "..."
+point "Click the \"Apply\" button"   (pointer lane, when configured)
+press #N            type #N "text"      focus #N             (accessibility element N)
+open "Safari"       open "Downloads"                        (app or folder)
+open "https://example.com"   open "mailto:hello@example.com"  (web page or mail draft)
+point X Y ["label"] | point #N ["label"]                     (Guide mode: show, never act)
+circle X Y R        arrow X1 Y1 X2 Y2   highlight X Y W H    clear   (ink on the overlay)
+```
+ 
+Coordinates are screenshot pixels; the executor maps them to screen points. When the app limits itself to one target app, each turn also lists that app's accessibility elements as `#N`, and the model can act on an element by number instead of guessing pixels. The app re-checks the element right before acting and refuses if it changed.
+ 
+`open` accepts localized app names. If several installed apps match at the same level, nothing opens: use the exact filename or bundle identifier. `mailto:` supports only `subject` and `body`, and Private mode refuses mail drafts.
+ 
+</details>
+ 
+## Live mode (preview)
+ 
+Live mode keeps one realtime multimodal model connected. It hears you continuously, sees the screen as it changes (about one frame a second while you talk), and acts through tool calls while you are still speaking. It is separate from the `--live` CLI flag, which only turns off dry-run.
+ 
+| Tool | What it does |
+|---|---|
+| `act` | Runs command lines |
+| `find` | Resolves a described target via the accessibility tree first, then a grounding model |
+| `check` | Asks the decision model whether something is done |
+| `say` | Shows text in the speech bubble |
+| `task` | Hands longer multi-step work to the regular planner |
+ 
+- **Same safety.** Every action goes through the same gate, modes and Esc-twice stop. Raw coordinates are accepted only near something `find` returned.
+- **Privacy.** Live streams your voice and screen to the Live model while on. In Private mode only the app you pick is captured and everything outside its windows is masked. Password field values are never read.
+- **Providers.** `live_provider` in `rashy.toml`: `gemini-live:<model>` (default) or `openai-realtime:<model>`. `qwen:<model>` is experimental (CLI only). `fake:fixture` runs offline for tests.
+- **Turn it on** with **Live** in the app's popover.
+ 
+Live mode is a preview. Results with real models are still being measured, and the OpenAI Realtime backend has not been run against the live API yet.
+ 
+<details>
+<summary><b>Headless Live and benchmarks</b></summary>
+ 
+```bash
+app/build/rashy-client connect --target-app FixtureApp --mode background --live
+```
+ 
+The headless client sends no microphone audio, so Live sees the screen but does not hear you. It is for tests and benchmarks. `rashy bench live` compares Live mode with the planner loop on `FixtureApp` (success rate, median and p95 latencies, and a split of time to first action). Add `--clients headless,overlay` to include the companion overlay. Every run goes to `results.json`.
+ 
+</details>
+ 
+## Use it from other agents (MCP)
+ 
+`rashy mcp` serves MCP over stdio. Put your provider keys in the environment the server starts in. If a client cannot find `rashy`, use the full path from `command -v rashy`.
+ 
+```bash
+claude mcp add rashy -- rashy mcp                     # Claude Code
+```
+ 
+```toml
+# Codex: ~/.codex/config.toml
+[mcp_servers.rashy]
+command = "rashy"
+args = ["mcp"]
+```
+ 
+```json
+// Cursor: .cursor/mcp.json
+{ "mcpServers": { "rashy": { "command": "rashy", "args": ["mcp"] } } }
+```
+ 
+| Tool | What it does |
+|---|---|
+| `rashy_observe` | Latest screen frame plus label, mode and tasks |
+| `rashy_run_task` | Start a task (`text`, `mode`, optional `provider` and `decider`). Returns a task id |
+| `rashy_task_status`, `rashy_tasks` | Follow one task or list them |
+| `rashy_act` | Send command lines, validated and passed through the safety gate |
+| `rashy_decide` | Ask the decision model typed questions about the current frame |
+| `rashy_point` | Hand one mouse step to the optional pointer lane |
+| `rashy_stop` | Stop the planner and cancel pending commands |
+| `rashy_set_mode` | Switch between `dry-run`, `background`, `drive` and `guide` while idle |
+ 
+With `rashy serve` running and the app connected, the MCP server drives the app through the same brain. With no app connected, it captures the screen itself and runs in dry-run only.
+ 
+**HTTP transport.** Set `RASHY_MCP_TOKEN` to a random secret (`openssl rand -hex 32`), run `rashy mcp --http 127.0.0.1:8766`, and send `Authorization: Bearer <token>` to `http://127.0.0.1:8766/mcp`. It binds to localhost only. Anyone with the token can use the brain and see screen images, so share it only with trusted clients.
+ 
+## Safety
+ 
+Rashy acts for you, stays out of your way, and can always be stopped.
+ 
+- **Asks before what you cannot undo.** Sending a message or email, deleting, purchases and payments, and entering credentials ask first, as do quitting an app and closing a window or tab. Settings > Safety can turn most confirmations off; quit and close always ask. Actions needing confirmation show a countdown pill with **Cancel** and **Now**, and no answer means no.
+- **Esc twice stops everything.** Within one second; held keys are released. `--live` refuses to start if it cannot listen for this.
+- **Your input wins.** In the CLI and in Drive and Dry run, moving the mouse or typing stops the agent. In Background mode you keep working elsewhere. With a gamepad or head pointer, set Settings > Safety > Pointer tolerance to **Assistive**.
+- **Background by default in the app.** The CLI stays dry-run unless you pass `--live` and confirm. Drive mode is its own opt-in.
+- **Passwords stay out.** Password and secure field values are never read or sent.
+- **No telemetry.** Timing logs stay local under `runs/`.
+ 
+Report vulnerabilities privately: see [SECURITY.md](SECURITY.md).
+ 
+## Privacy
+ 
+While Rashy runs, it streams your screen to the model you pick, like other screen agents. A first-run screen says so before any frame is sent, and the menu bar shows what goes where ("Screen → OpenAI" while working, "Shared with OpenAI when you ask" while idle).
+ 
+| | Whole screen (default) | Private mode (one app) |
+|---|---|---|
+| **Screen frames** | Every window on the display you use | That app's windows only, the rest black |
+| **Voice** | While you hold the talk key, or always while Live is on | Same |
+| **Accessibility text** | The app being acted on; never password fields | That app only; never password fields |
+ 
+| Who gets it | What | How often |
+|---|---|---|
+| Your model (OpenRouter, OpenAI, Anthropic, Google, DeepSeek) | Newest frame, task, accessibility text, your notes for the app in use | Once per planning turn |
+| Live model (Google by default, or OpenAI) | Voice and screen | While Live is on, about 1 frame a second while you talk |
+| DeepSeek, if it is your model, with no OpenAI key and no on-device speech model | Push-to-talk audio | Per push to talk |
+| OpenAI, if its key is saved | Push-to-talk audio (unless on-device STT is selected); the action and frame for the safety check | Per push to talk; per click or typed text |
+ 
+A local model keeps everything on your Mac. Switch between whole screen and Private mode in Settings > Privacy. Private mode never falls back to sharing your whole display. Windows and Linux previews name every hosted service and send nothing until you agree (`rashy-client --text`, or `--yes`); consent is kept in `~/.rashy/client-consent.json`.
+ 
+<details>
+<summary><b>Voice that stays on your Mac</b></summary>
+ 
+`--stt whisper-local` (app: Settings > Voice > "Voice stays on this Mac") transcribes on a Whisper server on this machine. Rashy sends audio only to a literal loopback address (`127.0.0.1` or `::1`), never follows redirects, ignores proxy settings for the call, and sends no key. Live mode is refused while it is on. The text of your request still goes to your chosen model.
+ 
+No model is bundled. Install the server once (tested with whisper.cpp v1.9.5, commit `d1be6fde11ac6e0407606b4e42fe72d34add8037`):
+ 
 ```bash
 git clone --depth 1 --branch v1.9.5 https://github.com/ggml-org/whisper.cpp
 cmake -S whisper.cpp -B whisper.cpp/build -DCMAKE_BUILD_TYPE=Release -DWHISPER_BUILD_SERVER=ON -DWHISPER_SDL2=OFF -DWHISPER_CURL=OFF
@@ -320,577 +374,192 @@ whisper.cpp/build/bin/whisper-server --host 127.0.0.1 --port 8178 \
   --inference-path /v1/audio/transcriptions -l auto -m whisper.cpp/models/ggml-base.bin
 rashy doctor --stt whisper-local --stt-language es   # does the local server answer?
 ```
-
-Use a multilingual model (not `.en`) for other languages, and `-l auto` (the
-server's own default is English). On another port:
-`RASHY_WHISPER_LOCAL_BASE_URL=http://127.0.0.1:PORT/v1`. `--stt-language` takes
-an ISO 639-1 code (`es`, `fr`, `de`, `pt-BR`, `ar`, `hi`, `zh`, `ja`, `ko`, `ru`
-...).
-
-Per-app notes are instructions the model follows in one app only. They are sent
-with a request only while that app is the target app or in front, never for other
-apps, and they never turn confirmations off. Up to 10 apps, 5 notes each; stored
-in `~/.rashy/app-notes.json`. In the app: Settings > Privacy > Notes for one app,
-which lists the apps running under the names your Mac gives them (so on a French
-Mac, Mail is Courrier). Set `app_notes = false` in the config to never send them:
-
-```bash
-rashy notes add Mail "Sign emails with 'Best, Sam'"
-rashy notes                                                         # list them
-rashy notes remove Mail                                             # or: rashy notes clear
-```
-
-## Live mode (preview)
-
-Live mode keeps one realtime multimodal model connected: it hears you
-continuously, sees the screen as it changes (about one frame a second while you
-talk, fewer when idle) and acts through tool calls while you are still speaking.
-It is separate from the `--live` flag, which only turns off dry-run.
-
-- **Tools.** `act` runs command lines, `find` resolves a described target from
-  the target app's accessibility tree first and falls back to a grounding model,
-  `check` asks the decision model whether something is done, `say` shows text in
-  the speech bubble, and `task` hands longer multi-step work to the regular
-  planner.
-- **Same safety.** Every action goes through the same gate as the rest of Rashy:
-  confirmation for sends, deletes, payments and credentials, the Dry run,
-  Background and Drive modes, and Esc twice. Raw coordinates are accepted only
-  near something `find` returned.
-- **Privacy.** Live streams your voice and the whole screen to the Live model
-  while it is on. In Private mode only the app you pick is captured and read:
-  accessibility lookups read that app only, and anything outside its windows is
-  masked out of the frames. Password field values are never read in either mode.
-- **Providers.** `live_provider` in `rashy.toml`: `gemini-live:<model>` (default)
-  or `openai-realtime:<model>`. `qwen:<model>` (Qwen Omni realtime) is
-  experimental and untested: the CLI can use it, the app never offers it.
-  `fake:fixture` runs offline for tests.
-
-Turn it on with **Live** in the app's popover, or headless with
-`app/build/rashy-client connect --target-app FixtureApp --mode background --live`.
-The headless client sends no microphone audio: Live sees the screen but does not
-hear you, so it is for tests and benchmarks, and its optional overlay never shows
-Listening. To talk to Live, use the app. `rashy bench live` compares Live mode
-with the planner loop on `FixtureApp`. It reports the runs, success rate, and
-median and p95 latencies. For the first action it also splits the time into
-capture to model response, model response to input posted, and posted to result
-back. Add `--clients headless,overlay` to run the same requests with the
-companion overlay the app shows. Every run, failures included, goes to
-`results.json`.
-
-Live mode is a preview. Results with real models are still being measured, and
-the OpenAI Realtime backend has not been run against the live API yet.
-
-## The macOS app
-
-Rashy for Mac is a menu-bar app in `app/` (Swift, macOS 14 or later). It captures
-the screen, streams it with your voice to the Rashy brain, and runs the brain's
-commands. Build it with the Command Line Tools; Xcode is not needed.
-
-```bash
-make app                             # .venv brain and app/build/Rashy.app, ad-hoc signed
-make app-debug                       # same with a faster debug build
-```
-
-Every ad-hoc build has a new signature, and macOS ties Screen Recording,
-Accessibility, Input Monitoring and Microphone to it, so after a rebuild those
-permissions quietly stop working (System Settings still shows them on, for the
-old build). If you rebuild often, use `make app-stable`: it creates a self-signed
-signing identity in its own keychain on the first run
-(`app/scripts/local-identity.sh`) and signs every later build with it, so the
-permissions you grant once are kept. The identity stays on your Mac and is not a
-Developer ID. Switching an existing install from ad-hoc to `make app-stable`
-needs one last round of granting.
-
-When nothing answers at the brain URL (`ws://127.0.0.1:8765/v1/session` by
-default), the app starts the brain from this folder's `.venv` (or with `uv run`)
-using the model you picked, and stops it when you quit. The key you paste in
-onboarding or Settings is stored in your login Keychain and handed only to that
-brain process, as its environment: never over the network, never to files or
-logs. Saving a key or picking another model restarts that brain, so a pasted key
-works right away. If something is missing, the popover says what to run. The
-brain's log is `~/Library/Logs/Rashy/brain.log`.
-
-To run the brain yourself (another port, a remote machine, your own keys from the
-environment), start it first and the app uses it as is, or turn off "Start the
-brain automatically" in Settings. Keys saved in the app are not sent to a brain
-you started; export them before `rashy serve`:
-
-```bash
-rashy serve --provider openrouter:anthropic/claude-haiku-5.5 --decider openai:gpt-6-luna
-```
-
-**Talk: hold ⌃Space** (Control and Space) from any app, and let go when you are
-done. The default is ⌃⇧Space on a Mac with more than one keyboard layout, because
-macOS switches the input source on ⌃Space there. Or type in the popover. The
-shortcut appears on the last onboarding screen, under the popover's ask field,
-and in Settings > Shortcuts. Before you have a model key, try an instant command
-such as "scroll down" from the onboarding dry run.
-
-If short push-to-talk clips are transcribed in the wrong language, add an ISO
-639-1 language code (such as `fr` for French or `zh` for Chinese) at the top
-level of the brain's `~/.config/rashy/config.toml`:
-
+ 
+Use a multilingual model (not `.en`) for other languages, and `-l auto`. For another port, set `RASHY_WHISPER_LOCAL_BASE_URL=http://127.0.0.1:PORT/v1`.
+ 
+</details>
+ 
+## Configuration
+ 
+<details>
+<summary><b>Speech language</b></summary>
+ 
+If short push-to-talk clips are transcribed in the wrong language, set an ISO 639-1 code in `~/.config/rashy/config.toml`:
+ 
 ```toml
 stt_language = "fr"
 ```
-
-Restart the brain for the change to take effect (quit and reopen the app if it
-starts the brain for you). For a brain you start yourself, you can also set
-`RASHY_STT_LANGUAGE=fr`. The code goes to speech-to-text (OpenAI, Groq, a
-compatible server, whisper-local or Gemini) and tells the planner how to read
-you; Live mode detects the language itself. Leave it unset or empty to keep
-automatic detection.
-
-The on-device Canary model uses this setting for English (`en`), French (`fr`),
-German (`de`) and Spanish (`es`). With `auto` or another language, Canary keeps
-its usual language preference. On-device Parakeet and Whisper still detect the
-language themselves.
-
-**Permissions.** Onboarding walks you through each one and opens the right
-System Settings page.
-
-| Permission | Why |
-|---|---|
-| Screen Recording | frames for the model |
-| Accessibility | pressing buttons, focusing fields and inserting text; posting input; noticing when you touch the mouse or keyboard |
-| Microphone | push to talk, open only while the talk shortcut (⌃Space by default) is held |
-| Input Monitoring | only if macOS refuses the listen-only input tap without it |
-
-If screen capture cannot start, the overlay says why. Check Screen Recording for
-Rashy under System Settings > Privacy & Security. After granting it, quit and
-reopen Rashy, since macOS applies the permission only to a new launch. In Private
-mode, select an app, keep its window visible on the current desktop, then
-reconnect. Private mode never falls back to sharing your whole display.
-
-**Four modes.** Pick one in the popover.
-
-| Mode | What it does | Your pointer | When you touch the mouse or keyboard |
-|---|---|---|---|
-| Dry run | Plans the input and shows the companion at the target. Posts nothing. | untouched | the current command stops |
-| Background (app default) | Acts in the app it is working on through Accessibility (press, focus, insert text), else sends input to that app only. Another app can stay in front. | never moves | nothing: keep working in other apps |
-| Drive | Uses the real mouse and keyboard, like a person. Needs "Allow Drive mode" in Settings. | moves | you take over: the command stops and held keys and buttons are released |
-| Guide | Answers "how do I...?" out loud, then flies the companion to the right spot with a label and can circle, highlight or draw an arrow. Never clicks or types: the app refuses every acting command in this mode. | never moves | nothing: you follow along |
-
-In Drive and Dry run, moving the mouse or typing can interrupt a request while
-the model is still planning. Use the confirmation prompt normally when Rashy asks
-for approval.
-
-In every mode, **Esc twice** within one second stops everything. Actions that need
-confirmation show a countdown pill with Cancel and Now.
-
-The companion shows what Rashy is doing at a glance: Idle follows your cursor,
-Listening shows rings that follow your voice, Thinking shimmers, Working flies
-and leaves a trail, Paused is amber and still, Error shakes once with a plain
-message, Done has landed and verified.
-
-In Background mode, Rashy checks that Cmd+A selected the entire text field before
-replacing its contents.
-
-Background mode is tested end to end against `FixtureApp`, a small test app in
-the package: Rashy typed into its search field and pressed Search, the result
-label read back "Results for Jev" through Accessibility, and the frontmost app
-stayed the same.
-
-For scripts and CI there is a headless client with the same stack and no UI:
-
+ 
+Restart the brain afterward (quit and reopen the app if it starts the brain for you). For a self-started brain you can set `RASHY_STT_LANGUAGE=fr` instead. On the CLI use `--stt-language es` (also `fr`, `de`, `pt-BR`, `ar`, `hi`, `zh`, `ja`, `ko`, `ru`, ...). The code goes to speech-to-text and tells the planner how to read you; commands stay English. Leave it unset for auto-detection. Live mode detects language itself.
+ 
+On-device Canary honors this for `en`, `fr`, `de` and `es`. Parakeet and Whisper detect the language themselves.
+ 
+</details>
+ 
+<details>
+<summary><b>Per-app notes</b></summary>
+ 
+Instructions the model follows in one app only. They are sent only while that app is the target or in front, and they never turn confirmations off. Up to 10 apps, 5 notes each, stored in `~/.rashy/app-notes.json`. In the app: Settings > Privacy > Notes for one app. Set `app_notes = false` in the config to never send them.
+ 
 ```bash
-app/build/rashy-client doctor           # permissions, displays, keyboard layout
-app/build/rashy-client connect --brain ws://127.0.0.1:8765 --mode background --target-app FixtureApp
+rashy notes add Mail "Sign emails with 'Best, Sam'"
+rashy notes                        # list
+rashy notes remove Mail            # or: rashy notes clear
 ```
-
-Swift tests run offline (no capture, no microphone, no posted input; one test
-starts the brain from `.venv` on a free local port when it exists):
-
+ 
+</details>
+ 
+<details>
+<summary><b>Running your own brain</b></summary>
+ 
+When nothing answers at `ws://127.0.0.1:8765/v1/session`, the app starts the brain from this folder's `.venv` (or via `uv run`) and stops it on quit. Keys pasted in the app go to your login Keychain and are handed only to that brain's environment. Never over the network, never to files or logs. Log: `~/Library/Logs/Rashy/brain.log`.
+ 
+To run it yourself (another port, remote machine, keys from your environment), start it first, or turn off "Start the brain automatically" in Settings. Keys saved in the app are not sent to a brain you started, so export them first:
+ 
 ```bash
-cd app && ./scripts/test.sh                # use this rather than plain `swift test` with only the Command Line Tools
+rashy serve --provider openrouter:anthropic/claude-haiku-5.5 --decider openai:gpt-6-luna
 ```
-
-## Use it from other agents (MCP)
-
-`rashy mcp` serves MCP over stdio. For HTTP, set `RASHY_MCP_TOKEN` to a random
-secret generated with `openssl rand -hex 32`, start
-`rashy mcp --http 127.0.0.1:8766`, and send `Authorization: Bearer <token>` on
-every request to `http://127.0.0.1:8766/mcp`. Put your provider keys in the
-environment the server starts in. If a client cannot find `rashy`, use the full
-path from `command -v rashy`.
-
-Claude Code:
-
-```bash
-claude mcp add rashy -- rashy mcp
-```
-
-Codex (`~/.codex/config.toml`):
-
-```toml
-[mcp_servers.rashy]
-command = "rashy"
-args = ["mcp"]
-```
-
-Cursor (`.cursor/mcp.json`):
-
-```json
-{ "mcpServers": { "rashy": { "command": "rashy", "args": ["mcp"] } } }
-```
-
-Tools:
-
-| Tool | What it does |
-|---|---|
-| `rashy_observe` | Latest screen frame plus label, mode and tasks |
-| `rashy_run_task` | Start a task (`text`, `mode`, optional `provider` and `decider`); returns a task id |
-| `rashy_task_status`, `rashy_tasks` | Follow one task or list them |
-| `rashy_act` | Send command lines, validated and passed through the safety gate |
-| `rashy_decide` | Ask the decision model typed questions about the current frame |
-| `rashy_point` | Hand one mouse step (`Click the "Apply" button`) to the optional pointer lane |
-| `rashy_stop` | Stop the planner and cancel pending commands |
-| `rashy_set_mode` | Switch between `dry-run`, `background`, `drive` and `guide` while idle |
-
-Run `rashy serve` with the app connected and the MCP server drives the app through
-the same brain. With no app connected, it captures the screen itself and runs in
-dry-run only.
-
-## Use any model
-
-| Provider string | Uses |
-|---|---|
-| `openai:<model>` | OpenAI Responses API, streamed |
-| `openai-realtime:<model>` | OpenAI Realtime over WebSocket |
-| `anthropic:<model>` | Anthropic Messages API, streamed |
-| `gemini:<model>` | Google Gemini, streamed |
-| `gemini-live:<model>` | Gemini Live API (audio and frames in) |
-| `gemini-computer-use:<model>` | Gemini Computer Use, actions converted to commands |
-| `openrouter:<model id>` | any model on OpenRouter, e.g. `openrouter:anthropic/claude-haiku-5.5` |
-| `deepseek:<model>` | DeepSeek Chat Completions, streamed with thinking off, e.g. `deepseek:deepseek-flash` (`deepseek-v4-pro` cannot read images) |
-| `ollama:<model>`, `lmstudio:<model>`, `vllm:<model>`, `openai-compatible:<model>` | local or self-hosted servers |
-| `chatgpt:` or `chatgpt:<model>` | your ChatGPT plan, no API key: runs the Codex CLI you installed and signed in with (`codex login`), locked down (no shell, apps, web search or MCP servers, read-only, ephemeral) to one tool that returns command lines. In the app: Settings > Models > Use my ChatGPT plan |
-
-Decision models (`--decider`): `openai:gpt-6-luna` (OpenAI Decisions API),
-`structured:<provider string>` (JSON answers from any provider above), `jev`
-(TypeSafe), `jev:openrouter:typesafe/jev-1.14` (Jev through OpenRouter's Decisions
-API, same OpenRouter key as the planner), `nemotron` (NVIDIA Nemotron 3.5
-Decision 8B on your own vLLM or SGLang server, no key, text only: frames are not
-sent, the safety gate keeps its offline check as a floor, a malformed or empty
-reply asks instead of running, and Live mode's `check` tool and MCP `decide` do
-not work; `RASHY_NEMOTRON_BASE_URL`, default `http://127.0.0.1:8000/v1`),
-`local` (offline heuristics, used when no key is set).
-
-With `run --voice`, Rashy keeps listening if speech-to-text fails or the decision
-model cannot tell whether you were addressing it. While waiting for the first
-request, it reports each kind of failure once and points you to `--stt` or
-`--decider`.
-
-With `run --voice-file`, the decision model checks whether you were addressing
-Rashy. If the model gives no answer, Rashy skips that utterance and keeps
-listening. When the file ends without an accepted request, the command exits with
-code 3 if transcription or a decision failed, or code 1 for silence or background
-speech alone.
-
-Speech-to-text (`--stt`) for push to talk: `openai:gpt-4o-mini-transcribe` by
-default, `deepseek:asr`, `gemini:<model>`, or on this computer, with no key
-(table below). `rashy serve` and the app use `deepseek:asr` by themselves when
-DeepSeek is the model and no OpenAI key is set.
-
-| Model | Download | Notes |
-|---|---|---|
-| `parakeet:v3` | 670 MB | recommended, 25 European languages |
-| `canary:180m-flash` | 580 MB | English, French, German or Spanish, selected with `stt_language` or your system preference |
-| `whisper:small` | 250 MB | 99 languages, weaker on single words |
-| `whisper:turbo` | 1.1 GB | 99 languages, slow on Intel Macs |
-
-In the app, download and pick one in Settings > Voice. From the command line:
-`rashy speech-model install parakeet:v3`, then
-`rashy serve --stt parakeet:v3`. The speech engine (ONNX Runtime, about 121 MB)
-comes with `Rashy.dmg`; a source install adds it when its Python is 3.12 or 3.13
-(`make app`, or `pip install -e '.[local-stt]'`). Nothing installs Python packages
-later: Settings > Voice only downloads the model. While a model on this Mac is in
-use, your voice stays on this Mac and Live mode stays off. Files come from Hugging
-Face, pinned to a revision and checked by SHA-256; a copy already downloaded by
-Handy is reused. After that, transcription is offline. Parakeet and Canary are by
-NVIDIA (CC BY 4.0), Whisper by OpenAI; the ONNX files are by istupakov and
-onnx-community.
-
-To remove a downloaded model, run `rashy speech-model remove <model>`, for example
-`rashy speech-model remove parakeet:v3`. If Windows says a file is in use, close
-the program using the model and retry. The command prints `missing` once the
-model folder is gone.
-
-Keys are read from environment variables (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`,
-`GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `DEEPSEEK_API_KEY`, ...) at call time and
-never written to disk. Use another variable name with
-`--key-env anthropic=MY_CLAUDE_KEY`. See `.env.example`.
-
-Pointer lane (optional): with `RASHY_POINTER=dexter` and
-`RASHY_DEXTER_URL=ws://host:port/ws` pointing at a running Dexter-1 server, the
-planner can write `point "Click the \"Apply\" button"` and a small pointer model
-finds the target. The clicks, scrolls and drags it returns go through the same
-safety gate and modes. It only sees frames of the one app the client targets. On
-an M1 Pro (MLX) a step takes about 0.95 s; a 4090-class GPU is built for about
-0.13 s. `rashy doctor` checks the connection. The instruction text and the app's
-frames go to that server: for a remote one use `wss://` or an SSH tunnel and set
-`DEXTER_SERVER_KEY` (server) and `RASHY_DEXTER_KEY` (Rashy). `ws://` to another
-host is refused unless `RASHY_DEXTER_ALLOW_CLEARTEXT=1`.
-
-## Why it feels fast
-
-- **Continuous screen, not screenshot turns.** Frames stream in as the screen
-  changes, so the planner always sees a recent picture without waiting for a
-  capture step.
-- **Commands dispatched line by line.** The first click runs while the model is
-  still writing the second line.
-- **Quick judgments on a decision model.** Yes/no and pick-one questions go to a
-  model built for them instead of the planner. On one screenshot, five typed
-  judgments took 736 ms on the OpenAI Decisions API versus 2,619 ms to first text
-  on the Responses API (single run, not a benchmark).
-- **Risk checks overlap with streaming.** Each command is assessed as soon as its
-  line arrives, so safety does not wait for the whole reply.
-
-### Latency
-
-From releasing the talk keys to the first acknowledged action, 20 runs each on an
-Apple M1 Pro, offline, with a simulated app that acknowledges in 20 ms:
-
-| Request | Rashy alone (model answers at once) | With measured model times |
-|---|---:|---:|
-| Instant command ("scroll down"), no model | 23 ms p50, 27 ms p95 | 24 ms p50, 33 ms p95 |
-| Type into a field (element command) | 46 ms p50, 56 ms p95 | 1,232 ms p50, 1,408 ms p95 |
-| Click a pixel (waits for the safety decision) | 45 ms p50, 49 ms p95 | 1,678 ms p50, 1,816 ms p95 |
-
-The model adds its time to first token: 1.2 s median for Gemini 3.1 Flash Lite
-through OpenRouter in our live runs. A pixel click also waits for one safety
-decision, about 0.4 s median on the OpenAI Decisions API; typing one plain line
-into an ordinary text field is checked locally instead, in microseconds. Speech
-to text is not included: add the time of the speech model you pick. Live mode
-(Gemini Live by default) hears, sees and answers in one session and is not in
-these numbers. Raw runs and the full tables: [BENCHMARKS.md](BENCHMARKS.md),
-"Push to talk".
-
-Measured from the end of speech to feedback, the first action and the first
-answer: [BENCHMARKS.md](BENCHMARKS.md). The benchmark runs offline with no model
-or network (`make bench-speed`), and the page is rendered from the committed raw
-runs.
-
-## Command grammar
-
-```
-move X Y            click X Y [left|right|middle] [xN]     double X Y
-drag X1 Y1 X2 Y2    scroll X Y DX DY                        type "text"
-press KEY[+KEY]     hold KEY | release KEY                  wait MS
-hold mouse [left|right|middle] | release mouse
-inspect X Y W H     say "short spoken reply"                done "summary"
-task add "..." | task activate ID | task done ID | note "..."
-point "Click the \"Apply\" button"   (pointer lane, when configured)
-press #N            type #N "text"      focus #N             (accessibility element N)
-open "Safari"       open "Downloads"                        (open an app or a folder)
-open "https://example.com"   open "mailto:hello@example.com"  (Mac app, web page or mail draft)
-point X Y ["label"] | point #N ["label"]                     (Guide mode: show, never act)
-circle X Y R        arrow X1 Y1 X2 Y2   highlight X Y W H    clear   (ink on the overlay)
-```
-
-**Instant commands.** These requests skip the model: the brain matches them first
-and sends the lines above through the same safety gate and mode.
-
-| Say or type | Runs |
-|---|---|
-| scroll up / down [N], scroll down a bit | `scroll` at the pointer (push to talk) or the screen centre |
-| next tab, previous tab | `press control+tab`, `press control+shift+tab` |
-| zoom in, zoom out | `press cmd+=`, `press cmd+-` |
-| press cmd+t, press return | `press ...` |
-| click, double click, right click | at the pointer when you release the talk shortcut (⌃Space by default) |
-| type hello, type "see you at 5, ok" | `type "..."` (quote text that reads like a task) |
-| open Safari, open the Downloads folder | `open "..."`: Background opens without taking focus, Drive brings it forward, Dry run only checks the name |
-| open example.com, open github.com/trending | The Mac app adds `https://` to a bare domain with a real top-level domain and opens it in the default browser. One spoken full stop is dropped ("Open Amazon.com."); an app name such as "Open Notes." still opens the app. Private mode requires the shared browser. |
-| open mailto:hello@example.com?subject=Hello%20there | Start a draft in the default mail app. Only `subject` and `body` are supported. Private mode refuses mail drafts. |
-| again, a little more | repeats the last scroll (or half of it) within 15 seconds |
-
-On macOS, `open` can use an app's localized display name even when the Mac uses a
-different language. After trying filenames and running apps, Rashy checks names
-and bundle identifiers in the usual Applications folders. A translated name
-never wins over another app's filename, bundle identifier or Info.plist name. If
-several installed apps match at the same level, nothing opens: use the exact
-filename or the bundle identifier. In Private mode, `open` still opens only the
-shared app, whichever of its names you use.
-
-Coordinates are screenshot pixels; the executor maps them to screen points. When
-the app limits itself to one target app, each turn also lists that app's
-accessibility elements as `#N`, and the model can act on an element by its number
-instead of guessing pixels. The app checks the element again right before acting
-and refuses if it changed.
-
-For models that use a 0–1000 grid, Guide scales each point of a pen or marker
-stroke to the screenshot. It clips the bounds of boxes, highlights, ellipses and
-eraser marks to the frame. If both ends of a line or arrow land on one pixel,
-Guide rejects it.
-
-## What leaves your Mac
-
-While Rashy runs, it streams your screen to the model you pick, like other screen
-agents. The first time, one screen says so before any frame is sent: "Rashy sends
-your screen, your voice and the text of the app you are using to &lt;provider&gt;,
-while it is running." You accept it once. While it is connected, the menu bar
-shows what goes where: "Screen → OpenAI" while it works for you, "Shared with
-OpenAI when you ask" while idle, and "OpenRouter (Google model)" when a router
-passes your request on.
-
-The Windows and Linux previews do the same in the terminal. A `rashy-client
---text` run prints the hosted services the brain reports and waits for Enter
-before the first frame; `--yes` accepts on the command line. The answer is kept in
-`~/.rashy/client-consent.json`, and a run that names a service you have not
-accepted asks again. A run without `--text` only checks the connection and sends
-no frame. `--fake` sends a test image, never your screen, and does not ask.
-
-| What | Whole screen (default) | Private mode (one app) |
-|---|---|---|
-| Screen frames | Every window on the display you use | That app's windows only, the rest black |
-| Voice | While you hold the talk shortcut (⌃Space by default), or always while Live is on | Same |
-| Accessibility text | The app being acted on; never password fields | That app only; never password fields |
-
-| Who gets it | What | How often |
-|---|---|---|
-| Your model (OpenRouter, OpenAI, Anthropic, Google, DeepSeek) | Newest frame, task, accessibility text, your notes for the app in use | Once per planning turn |
-| Live model (Google by default, or OpenAI) | Voice and screen | While Live is on: about 1 frame a second while you talk |
-| DeepSeek, if it is your model, no OpenAI key is saved and no speech model on this Mac is selected | Push-to-talk audio | Per push to talk |
-| OpenAI, if its key is saved | Push-to-talk audio, unless a speech model on this Mac is selected; the action and frame for the safety check | Per push to talk; per click or typed text |
-
-A local model keeps it all on your Mac. Settings > Privacy switches between the
-whole screen and Private mode.
-
-## Safety
-
-Rashy acts for you, stays out of your way, and can always be stopped:
-
-- **Background by default in the app.** It acts in your apps while your pointer
-  stays put. Dry run (plans, posts nothing) and Drive (real mouse and keyboard,
-  its own opt-in in Settings) are one click away. The command line stays dry-run
-  unless you pass `--live` and confirm.
-- **Asks only before what you cannot undo.** Sending a message or email,
-  deleting, purchases and payments, and entering credentials ask first, and so do
-  quitting an app and closing a window or tab. Settings > Safety turns these
-  confirmations off; quitting an app and closing a window or tab still ask.
-- **Esc twice stops everything.** Press it twice within one second; held keys are
-  released. `--live` refuses to start if it cannot listen for this.
-- **Your input wins.** In the CLI and in the app's Drive and Dry run modes, moving
-  the mouse or typing stops the agent. In Background mode you keep working in
-  other apps while it acts, and Esc twice still stops it. With a gamepad, head
-  pointer or other assistive pointer, set Settings > Safety > Pointer tolerance
-  to Assistive: pointer drift no longer counts as taking over, while a deliberate
-  move, a click or a key still does.
-- **Passwords stay out.** Password and secure field values are never read or
-  sent.
-- **No telemetry.** Timing logs stay on your machine under `runs/`. Frames go only
-  to the model providers you choose; use a local model if that is not acceptable.
-- **MCP stays local.** HTTP binds to `127.0.0.1` and requires a bearer token.
-  Anyone with the token can use the same brain and see screen images. Share it
-  only with trusted clients.
-
-Report vulnerabilities privately; see [SECURITY.md](SECURITY.md).
-
-## FAQ
-
-**Do I need an API key?** Not to try it: the Demo model is scripted and runs
-offline, and a local model through Ollama needs no key. For real work, one
-OpenRouter key gives you most models; OpenAI, Anthropic and Gemini keys work
-directly.
-
-**Where do my keys go?** The app keeps them in your login Keychain and passes the
-ones the brain needs (your model's key, the Live model's key, and OpenAI's for
-voice) to the brain it starts, as environment variables of that one process. A
-brain you start yourself, and the command line, read your environment instead.
-Keys are never written to files or logs, and provider errors that echo a key back
-are scrubbed before they are shown or logged.
-
-**My Ollama-compatible endpoint requires a Bearer key.** Set `OLLAMA_API_KEY` in
-the environment of the process that starts the brain, and the gateway's URL in
-the brain's config (`~/.config/rashy/config.toml`):
-
+ 
+</details>
+ 
+<details>
+<summary><b>Ollama-compatible gateway that needs a Bearer key</b></summary>
+ 
+Set `OLLAMA_API_KEY` in the environment of the process that starts the brain, and the gateway URL in `~/.config/rashy/config.toml`:
+ 
 ```toml
 [base_urls]
 ollama = "http://127.0.0.1:12345/v1"
 ```
-
-Replace the example URL with your gateway URL; for a gateway on another host, use
-HTTPS. The key goes only to that address, and `openai-compatible:<model>` keeps
-its own `OPENAI_COMPATIBLE_API_KEY`. To read the key from another variable, name
-it under `[keys]`, for example `ollama = "OPENAI_COMPATIBLE_API_KEY"`. The brain
-`Rashy.app` starts gets only the keys saved in the app, which has no Ollama key
-field yet: use a brain you start yourself and turn off "Start the brain
-automatically" in Settings > Brain.
-
-**What leaves my Mac?** Your whole screen while Rashy runs (or one app's windows
-in Private mode), your voice while you hold the talk shortcut (⌃Space by default)
-or while Live is on, and the text of the app you are using, sent to the providers
-you picked. See [What leaves your Mac](#what-leaves-your-mac). There is no
-telemetry. Pick a local model if nothing should leave the machine.
-
-**Will it take over my mouse?** Only in Drive mode, which you have to allow in
-Settings. Dry run posts nothing, and Background acts in your apps while your
-pointer stays put. Esc twice stops everything in every mode.
-
-**What does `network (cache write failed)` mean in `rashy models`?** The list is
-fresh, but Rashy could not save it for offline use. Check that the `catalog`
-folder under your configured `data_dir` is writable, then retry with `--refresh`.
-
+ 
+Use HTTPS for a gateway on another host. The key goes only to that address. `openai-compatible:<model>` keeps its own `OPENAI_COMPATIBLE_API_KEY`. To read from a different variable, name it under `[keys]`, e.g. `ollama = "OPENAI_COMPATIBLE_API_KEY"`. The app has no Ollama key field yet, so use a brain you start yourself.
+ 
+</details>
+ 
+<details>
+<summary><b>Pointer lane (optional)</b></summary>
+ 
+With `RASHY_POINTER=dexter` and `RASHY_DEXTER_URL=ws://host:port/ws` pointing at a running Dexter-1 server, the planner can write `point "Click the \"Apply\" button"` and a small pointer model finds the target. Its clicks, scrolls and drags go through the same safety gate and modes, and it only sees frames of the one app the client targets. A step takes about 0.95 s on an M1 Pro (MLX).
+ 
+The instruction text and the app's frames go to that server. For a remote one, use `wss://` or an SSH tunnel and set `DEXTER_SERVER_KEY` (server) and `RASHY_DEXTER_KEY` (Rashy). `ws://` to another host is refused unless `RASHY_DEXTER_ALLOW_CLEARTEXT=1`. `rashy doctor` checks the connection.
+ 
+</details>
+ 
+## Platform notes
+ 
+<details>
+<summary><b>Installing with an AI coding agent</b></summary>
+ 
+An agent can download and build Rashy, but only you can grant macOS permissions, and they must go to **Rashy**, not the agent's terminal or editor.
+ 
+Agent steps:
+ 
+```bash
+curl -fsSL https://eniyos.github.io/rashy/install.sh | sh
+# or, from source:
+git clone https://github.com/eniyos/rashy && cd rashy && make app && open app/build/Rashy.app
+```
+ 
+Your steps, in the Rashy window: pick a model and key (or **Demo** / **Local**), accept the disclosure, then enable Rashy under System Settings > Privacy & Security > Screen & System Audio Recording, then Accessibility, then Microphone. (On macOS 27.3+ the Accessibility page is called System & App Protection Override.) Choose **Quit & Reopen** after Screen Recording.
+ 
+Then the agent verifies:
+ 
+```bash
+cat ~/Library/Application\ Support/Rashy/readiness.json   # empty "problems" list when ready
+make doctor                                               # source checkout; "Rashy.app's own permissions" is the section that counts
+```
+ 
+The app writes `readiness.json` on open and on every request: permissions, whether a key is saved, the talk shortcut. Never a key, never your text.
+ 
+</details>
+ 
+<details>
+<summary><b>Windows and Linux previews</b></summary>
+ 
+Both are previews and need more testing on real machines. Nothing is captured or sent before you agree to the services named.
+ 
+**Linux x86_64.** The one-line installer puts the AppImage at `~/.local/bin/rashy`. Running it without arguments checks the connection and exits. For a downloaded AppImage, run `chmod +x Rashy-linux-x86_64.AppImage` and use `./Rashy-linux-x86_64.AppImage` in place of `rashy`.
+ 
+**Offline demo with a simulated screen** (two terminals, no other Rashy brain running):
+ 
+```bash
+rashy brain --provider fake:demo --decider local     # terminal 1: wait for "brain listening"
+rashy client --fake --mode dry-run --text hi         # terminal 2: expect ok=true and a dry-run message
+```
+ 
+Press Ctrl+C in the first terminal to stop. `--fake` sends a test image, never your screen.
+ 
+**Python CLI:** `rashy run --provider fake:demo --decider local --text hi`.
+ 
+</details>
+ 
+<details>
+<summary><b>Building and rebuilding the Mac app</b></summary>
+ 
+```bash
+make app                  # ad-hoc signed
+make app-debug            # faster debug build
+make app-stable           # self-signed identity, keeps permissions across rebuilds
+```
+ 
+Every ad-hoc build gets a new signature, and macOS ties Screen Recording, Accessibility, Input Monitoring and Microphone to it, so permissions silently stop working after a rebuild (Settings still shows them on, for the old build). If you rebuild often, use `make app-stable`: it creates a self-signed identity in its own keychain (`app/scripts/local-identity.sh`) and signs every later build with it. The identity stays on your Mac and is not a Developer ID. Switching an existing install needs one last round of granting.
+ 
+| Permission | Why |
+|---|---|
+| Screen Recording | Frames for the model |
+| Accessibility | Pressing buttons, focusing fields, inserting text, posting input, noticing when you touch the mouse or keyboard |
+| Microphone | Push to talk, open only while the talk key is held |
+| Input Monitoring | Only if macOS refuses the listen-only input tap without it |
+ 
+If capture cannot start, the overlay says why. A headless client for scripts and CI shares the same stack:
+ 
+```bash
+app/build/rashy-client doctor
+app/build/rashy-client connect --brain ws://127.0.0.1:8765 --mode background --target-app FixtureApp
+```
+ 
+Background mode is tested end to end against `FixtureApp`: Rashy typed into its search field, pressed Search, read back "Results for Jev" through Accessibility, and the frontmost app stayed put. Swift tests run offline: `cd app && ./scripts/test.sh` (use this instead of plain `swift test` with only the Command Line Tools).
+ 
+</details>
+ 
+## FAQ
+ 
+**Do I need an API key?** Not to try it. The Demo model is scripted and offline, and a local Ollama model needs no key. For real work, one OpenRouter key covers most models, and OpenAI, Anthropic and Gemini keys work directly.
+ 
+**Where do my keys go?** The app keeps them in your login Keychain and passes only the ones the brain needs to the brain it starts, as environment variables of that one process. A brain you start yourself, and the CLI, read your environment. Keys are never written to files or logs, and provider errors that echo a key are scrubbed.
+ 
+**What leaves my Mac?** See [Privacy](#privacy). Pick a local model if nothing should.
+ 
+**Will it take over my mouse?** Only in Drive mode, which you must allow in Settings. Esc twice stops everything in every mode.
+ 
+**The app can't find its brain.** Run `make app` in the Rashy folder (it records where the brain lives), then click Retry. `make doctor` explains anything else missing.
+ 
 **Do I need Xcode?** No. The Command Line Tools build and test everything.
-
-**The app says it cannot find its brain.** Run `make app` in the Rashy folder (it
-records where the brain lives), then click Retry. `make doctor` explains anything
-else that is missing.
-
-**Windows or Linux?** Yes, in preview. Next to the Mac app, this build has a
-Windows installer (an MSI, not signed yet) and a Linux AppImage (X11 and Wayland)
-on the [releases page](https://github.com/eniyos/rashy/releases/latest). On both,
-nothing is captured or sent before you agree to the services named. Both still
-need more testing on real machines, so expect rough edges and please report what
-you find.
-
-<a id="intel-mac"></a>**Intel Mac?** Not supported, and not tested; Rashy says so
-plainly instead of failing. `Rashy-macOS.dmg` is built for Apple silicon only. A
-source install (`make app`) stops at the `cryptography` package: since version 49
-it ships no ready-made wheel for Intel Macs, so pip builds it, which needs a Rust
-toolchain and OpenSSL 3 (macOS only has LibreSSL). Rashy does not pin an older
-`cryptography` because those versions have known security advisories. To try
-anyway, at your own risk: install Rust with [rustup](https://rustup.rs) and
-OpenSSL 3 (for example Homebrew's `openssl@3` formula), then run
-`export OPENSSL_DIR="$(brew --prefix openssl@3)"` and `make app` (the
-[cryptography install docs](https://cryptography.io/en/latest/installation/#building-cryptography-on-macos)
-have the details). Other parts may still not work on an Intel Mac.
-
+ 
+**Intel Mac?** Not supported or tested. `Rashy-macOS.dmg` is Apple silicon only, and a source install stops at the `cryptography` package, which since v49 ships no Intel wheel and needs a Rust toolchain and OpenSSL 3 to build. Rashy does not pin an older version because those have known security advisories. To try anyway, at your own risk: install [Rust](https://rustup.rs) and Homebrew's `openssl@3`, run `export OPENSSL_DIR="$(brew --prefix openssl@3)"` and `make app` (see the [cryptography docs](https://cryptography.io/en/latest/installation/#building-cryptography-on-macos)). Other parts may still not work.
+ 
 ## Roadmap
-
-- Signed and notarized app downloads, so the first open needs no workaround.
-- MCP server: more tools and remote brains.
-- More providers and decision backends.
-- Published latency benchmarks across models.
-
+ 
+- [ ] Signed and notarized downloads, so the first open needs no workaround
+- [ ] MCP server: more tools and remote brains
+- [ ] More providers and decision backends
+- [ ] Published latency benchmarks across models
+ 
 ## Contributing
-
-Pull requests are welcome. Tests run offline with no network and no real input.
-Read [CONTRIBUTING.md](CONTRIBUTING.md) for setup and the rules that keep this safe
-to run on people's machines.
-
-**How we review contributions.** Every change is reviewed by the maintainer
-before it lands. Outside pull requests are not merged as they are: we port the
-change into our own tree with its tests, name the pull request in the commit and
-add its author as a co-author. Nothing lands unless `make ci` passes (every test
-offline, secret scan, dependency audit, workflow policy). The safety gate still
-asks before sends, deletes, purchases, payments and credentials, and no answer
-means no. Details in
-[CONTRIBUTING.md](CONTRIBUTING.md#how-we-review-contributions).
-
+ 
+Pull requests are welcome. Tests run offline with no network and no real input. Read [CONTRIBUTING.md](CONTRIBUTING.md) for setup and the rules that keep this safe to run on people's machines.
+ 
+Every change is reviewed by the maintainer. Outside pull requests are ported into our tree with their tests, with the PR named in the commit and its author added as co-author. Nothing lands unless `make ci` passes (offline tests, secret scan, dependency audit, workflow policy). Details: [How we review contributions](CONTRIBUTING.md#how-we-review-contributions).
+ 
 ```bash
 make test                     # Python tests, then Swift tests (CI runs the same on macOS)
 ```
-
+ 
 ## License
-
+ 
 MIT. See [LICENSE](LICENSE).
-
-Rashy is built on Freefall, the voice-and-screen agent by Walid Boulanouar and
-the Freefall contributors, also MIT. The original copyright notice stays in
-[LICENSE](LICENSE); the attribution is in [NOTICE](NOTICE). Rashy is an
-independent product and is not affiliated with OpenAI.
-
-The optional pointer lane talks to [Dexter-1 0.8B](https://huggingface.co/SteelmanLabs/Dexter-1-0.8B)
-by Steelman Labs, whose model and [server code](https://github.com/Steelman-Labs/dexter)
-are licensed under Apache 2.0. Neither is bundled; you run the server yourself.
+ 
+Rashy is built on Freefall, the voice-and-screen agent by Walid Boulanouar and the Freefall contributors, also MIT. The original copyright notice stays in [LICENSE](LICENSE); attribution is in [NOTICE](NOTICE). Rashy is an independent product and is not affiliated with OpenAI.
+ 
+The optional pointer lane talks to [Dexter-1 0.8B](https://huggingface.co/SteelmanLabs/Dexter-1-0.8B) by Steelman Labs, whose model and [server code](https://github.com/Steelman-Labs/dexter) are Apache 2.0. Neither is bundled.
+ 
