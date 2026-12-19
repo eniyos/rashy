@@ -9,9 +9,12 @@ import SwiftUI
 // utility around it (popover, onboarding, settings, history).
 //
 //   Rashy.app                      normal launch
-//   RashyApp --shot popover|onboarding|settings|history [--theme light|dark] [--frame-file PATH]
+//   RashyApp --shot popover|onboarding|settings|settings-safety|history|companion
+//                  [--theme light|dark] [--out FILE] [--frame-file PATH]
 //                                     render one window with sample data for screenshots
-//                                     (no brain connection, no microphone, no prompts)
+//                                     (no brain connection, no microphone, no prompts);
+//                                     --out draws the window into a 2x PNG itself,
+//                                     so no screen recording grant is needed
 //   Rashy --self-test DIR          onboarding to the Demo model and a dry run with the
 //                                     app's own brain, settings isolated (see SelfTest.swift)
 //   RashyApp --render-onboarding DIR
@@ -418,7 +421,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 }
 
 enum AppWindows {
-    static func make(_ name: String, state: AppState, onboardingDone: @escaping () -> Void = {}) -> NSWindow {
+    static func make(_ name: String, state: AppState, pane: SettingsView.Pane? = nil,
+                     onboardingDone: @escaping () -> Void = {}) -> NSWindow {
         let view: AnyView
         var style: NSWindow.StyleMask = [.titled, .closable, .miniaturizable]
         var title = "Rashy"
@@ -433,7 +437,7 @@ enum AppWindows {
             view = AnyView(OnboardingView(state: state, flow: flow, finish: onboardingDone))
             style.insert(.fullSizeContentView)
         case "settings":
-            view = AnyView(SettingsView(state: state))
+            view = AnyView(SettingsView(state: state, pane: pane ?? .general))
             title = "Settings"
             style.insert(.fullSizeContentView)
         case "history":
