@@ -20,11 +20,11 @@ import json
 
 import pytest
 
-from freefall.commands import parse_line
-from freefall.decide.fake import FakeDecider
-from freefall.elements import parse_table
-from freefall.providers.fake import FakeProvider
-from freefall.safety.gate import SafetyGate
+from rashy.commands import parse_line
+from rashy.decide.fake import FakeDecider
+from rashy.elements import parse_table
+from rashy.providers.fake import FakeProvider
+from rashy.safety.gate import SafetyGate
 
 from brain_host import as_brain_host
 from test_elements import client, payload
@@ -50,9 +50,9 @@ async def replay(monkeypatch, elements, script, task="Tidy up.", focus=None, mod
     """Run `task`; the fake planner writes `script`, every risk question
     scores 0.1, and the client reports `focus` as its ax_focus. Returns the
     lines the client ran and the confirmation summaries, refusing each one."""
-    monkeypatch.setenv("FREEFALL_FAKE_ANSWERS", json.dumps({"risk": LOW, "step_done": 1.0}))
+    monkeypatch.setenv("RASHY_FAKE_ANSWERS", json.dumps({"risk": LOW, "step_done": 1.0}))
     planner = FakeProvider(script=[script])
-    monkeypatch.setattr("freefall.server.session.get_provider", lambda *_: planner)
+    monkeypatch.setattr("rashy.server.session.get_provider", lambda *_: planner)
     ran, asked = [], []
     as_brain_host(monkeypatch, platform)
     async with client(decider="fake", mode=mode, platform=platform) as (ws, s):

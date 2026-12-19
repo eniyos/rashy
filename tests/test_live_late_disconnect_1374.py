@@ -14,9 +14,9 @@ from unittest.mock import AsyncMock
 import pytest
 from test_live import local_session
 
-from freefall.live.base import LiveEvent
-from freefall.live.fake import FakeLiveBackend
-from freefall.server.session import LiveStartError
+from rashy.live.base import LiveEvent
+from rashy.live.fake import FakeLiveBackend
+from rashy.server.session import LiveStartError
 
 
 def states(s):

@@ -8,13 +8,13 @@ import json
 import httpx
 import pytest
 
-from freefall.brain import RunResult
-from freefall.config import Config
-from freefall.providers import _http, get_provider
-from freefall.providers.base import Message, ProviderError
-from freefall.redact import error_text
-from freefall.server.session import failure_message
-from freefall.types import Frame
+from rashy.brain import RunResult
+from rashy.config import Config
+from rashy.providers import _http, get_provider
+from rashy.providers.base import Message, ProviderError
+from rashy.redact import error_text
+from rashy.server.session import failure_message
+from rashy.types import Frame
 
 import test_brain
 

@@ -4,10 +4,10 @@ import asyncio
 
 import pytest
 
-from freefall.config import Config
-from freefall.providers.fake import FakeProvider
-from freefall.server.session import Session
-from freefall.types import Frame
+from rashy.config import Config
+from rashy.providers.fake import FakeProvider
+from rashy.server.session import Session
+from rashy.types import Frame
 from test_brain import _clicks, _live, _screen_moves_after_each_action
 
 

@@ -7,14 +7,14 @@ from types import SimpleNamespace
 import pytest
 from PIL import Image
 
-from freefall import cli, providers
-from freefall.act import backend
-from freefall.act.quartz import DryRunBackend
-from freefall.capture import backends, displays
-from freefall.config import Config
-from freefall.providers.fake import FakeProvider
-from freefall.telemetry import read_run
-from freefall.types import DisplayGeometry
+from rashy import cli, providers
+from rashy.act import backend
+from rashy.act.quartz import DryRunBackend
+from rashy.capture import backends, displays
+from rashy.config import Config
+from rashy.providers.fake import FakeProvider
+from rashy.telemetry import read_run
+from rashy.types import DisplayGeometry
 
 
 @pytest.mark.parametrize("when", ["startup", "between turns", "during turn"])

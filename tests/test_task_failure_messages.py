@@ -7,9 +7,9 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from freefall.brain import RunResult
-from freefall.config import Config
-from freefall.server.session import Session, failure_message
+from rashy.brain import RunResult
+from rashy.config import Config
+from rashy.server.session import Session, failure_message
 
 
 def finish(result=None, raises=None, monkeypatch=None):

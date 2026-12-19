@@ -1,0 +1,8 @@
+{
+  "about": "Models that passed the Rashy benchmark. rashy models marks them 'tested with Rashy'. Add an id only after it passes the benchmark.",
+  "updated": "2026-12-15",
+  "models": {
+    "openrouter": [],
+    "vercel": []
+  }
+}
