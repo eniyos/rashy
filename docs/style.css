@@ -1338,7 +1338,7 @@ main {
 /* Modes */
 .modes {
   margin-top: 56px;
-  scroll-margin-top: 80px;
+  scroll-margin-top: 92px;
 }
 .modes-head {
   display: flex;
