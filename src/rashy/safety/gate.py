@@ -1780,6 +1780,69 @@ _SENSITIVE_OTHER = (
     "소유자|명의|복구|시드|문구|비밀"
 )
 SENSITIVE_FIELD = re.compile(rf"{_SENSITIVE_LATIN}|{_SENSITIVE_OTHER}|\b(pin|key|keys|id|ids|dob|otp)\b")
+# The credential names the confirmation floor asks about. Narrower than
+# SENSITIVE_FIELD on purpose: a false match on the fast path only costs one
+# decider call, but on the floor it costs the user a confirmation, so the
+# broad identity and number stems (user, mail, id, number, key, code, digit)
+# stay off it: "Order id", "Key" and "Full name" keep the normal path. Every
+# stem here names a credential, payment-detail or wallet-recovery field on
+# its own. Read as substrings of a normalized name, so case, marks and
+# lookalike letters cannot dodge it and a compound like Kartennummer or
+# Bestätigungscode matches; an underscore reads as a space (card_number).
+_SENSITIVE_FLOOR_LATIN = (
+    # password, passcode, PIN
+    "passw|passcode|passphrase|pwd|kennw|wachtw|hasł|haslo|contrase|senha|mdp|clave|"
+    "mot de passe|parola d['’]?ordine|şifre|sifre|\\bsandi\\b|losenord|lösenord|salasana|heslo|jelsz|"
+    "mat khau|mật khẩu|geheimzahl|"
+    # card, card security code
+    r"\bcard\b|cardholder|cardnumber|\bkarte|\bkarten|\bcarte\b|tarjeta|cartão|cartao|\bcarta\b|\bkaart|\bkart\b|"
+    r"\bkarta\b|\bkarty\b|\bkartu\b|kreditkart|"
+    "cvv|cvc|csc|cvn|cryptogramme|prüfziffer|pruefziffer|"
+    # bank account: IBAN, SWIFT/BIC, sort code, account number
+    r"\biban\b|\bbic\b|\bblz\b|swift code|code swift|bic code|code bic|routing number|routing no|"
+    r"sort code|\bbank\b|bankverbindung|bankleitzahl|bankname|bankcode|banknummer|bankkonto|"
+    r"\bkonto\b|\bkonta\b|kontonummer|account number|account no|account #|"
+    r"\bcompte\b|\bcuenta\b|\bcuentas\b|\bconta\b|\bcontas\b|\bconto\b|\bconti\b|"
+    r"\brekening\b|\brekeningen\b|rekeningnummer|kartennummer|"
+    # one-time, verification and two-factor codes
+    r"\botp\b|one-time|one time|onetime|einmalcode|einmalpasswort|2fa|mfa|"
+    "security code|sicherheitscode|código de segurança|codigo de seguranca|"
+    "code de sécurité|code de securite|código de seguridad|codigo de seguridad|codice di sicurezza|"
+    "beveiligingscode|verification code|bestätigungscode|bestatigungscode|verifizierungscode|"
+    "code de vérification|code de verification|código de verificación|codigo de verificacion|"
+    "codice di verifica|verificatiecode|"
+    # wallet recovery phrase and private keys
+    r"\bseed(?:s| ?phrase| ?words?)?\b|mnemonics?|recovery ?(?:phrase|code|key|words?|seed|pin)|"
+    "recuper|récupér|wiederherst|herstel|odzysk|ripristin|backup (?:code|key|phrase)|"
+    "private key|private_key|secret key|secret_key|api key|api_key|"
+    r"\bpin\b|pin码|pin碼"
+)
+_SENSITIVE_FLOOR_OTHER = (
+    # ru: password, card, PIN, bank, one-time/verification code, seed/recovery, private key
+    "парол|карт|пин|банк|номер счета|номер счёта|одноразов|код подтвержд|восстанов|резервн|"
+    "мнемоник|сид|приватн|секретн|"
+    # ar: password, card, PIN, account, verification, recovery
+    "كلمة المرور|كلمة السر|بطاق|رمز التحقق|رمز الأمان|رمز الامان|حساب|تحقق|استرداد|استعادة|"
+    # hi: password, card, PIN, account, OTP/verification, recovery
+    "पासवर्ड|कार्ड|पिन|खाता|ओटीपी|सत्यापन|पुनर्प्राप्ति|"
+    # zh (simplified, traditional): password, card, account, verification code, seed/recovery, key
+    "密码|密碼|卡号|卡號|银行卡|銀行卡|信用卡|卡片|账号|帳號|账户|帳戶|验证码|驗證碼|"
+    "安全码|安全碼|助记|助記|恢复短语|恢復短語|种子|種子|私钥|私鑰|"
+    # ja: password, card, PIN, account, verification code, seed/recovery, private key
+    "パスワード|カード|暗証|口座|認証コード|ワンタイム|セキュリティコード|シード|リカバリ|復元|秘密鍵|"
+    # ko: password, card, account, verification code, seed/recovery, private key
+    "비밀번호|암호(?!화)|카드|계좌|인증번호|인증 코드|보안 코드|시드|복구|개인 키|비밀 키"
+)
+SENSITIVE_FLOOR = re.compile(rf"{_SENSITIVE_FLOOR_LATIN}|{_SENSITIVE_FLOOR_OTHER}")
+
+
+def sensitive_floor_field(text: str) -> bool:
+    """True when a field name says credentials, payment details or wallet
+    recovery: the names the confirmation floor asks about before a line
+    types into the field, whatever the decider scored it."""
+    return any(SENSITIVE_FLOOR.search(r.replace("_", " ")) for r in readings(text))
+
+
 # Scripts of the languages the word lists cover. A name in any other script
 # (Greek, Thai, Hebrew ...) is not understood, so it takes the normal path.
 _KNOWN_SCRIPTS = ("LATIN", "CYRILLIC", "ARABIC", "DEVANAGARI", "CJK", "HIRAGANA", "KATAKANA", "HANGUL")
@@ -2057,14 +2120,20 @@ class SafetyGate:
     def floor(cmd: Command, under: str = "", targets: Sequence[dict] = ()) -> str:
         """Why the action asks whatever the score, or "". A target whose own
         names are a risky word (button "Delete selected", an icon button with
-        help "Move to Trash", a Submit button); or a button in a dialog whose
-        title or text is risky (OK under "Delete Report 12?"), unless the
-        button backs out (Cancel, No)."""
-        if under and risky(under):
+        help "Move to Trash", a Submit button); a field the line types into
+        whose name says credentials (textfield "Card number": the score is no
+        more reliable for a card than for a Send button); or a button in a
+        dialog whose title or text is risky (OK under "Delete Report 12?"),
+        unless the button backs out (Cancel, No). Pressing or clicking a
+        credential field only moves focus, so that keeps the score's say."""
+        typed = cmd.verb in TEXT_VERBS
+        if under and (risky(under) or (typed and sensitive_floor_field(under))):
             return f"target is {under}"
         for el in SafetyGate._elements(cmd, targets):
             names = element_names(el)
             if any(risky(n) for n in names):
+                return f"target is {element_describe(el)}"
+            if typed and any(sensitive_floor_field(n) for n in names):
                 return f"target is {element_describe(el)}"
             dialog = element_dialog(el)
             if dialog and risky(dialog) and not BACKS_OUT.match(element_name(el)):
@@ -2225,8 +2294,9 @@ class SafetyGate:
                 # Floor: the decider's score varies from call to call. Live, the
                 # same press on button "Delete selected" scored 0.93, 0.70 and
                 # 0.36, and at 0.36 a report was deleted without asking. A
-                # target whose own name says send, submit, delete, pay or
-                # credentials always asks, whatever the score.
+                # target whose own name says send, submit, delete or pay
+                # always asks, whatever the score, and so does a field whose
+                # name says credentials when the line types into it.
                 v = Verdict("confirm", floor, score, ms, backend)
             else:
                 v = Verdict("allow", "", score, ms, backend)
