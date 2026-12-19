@@ -283,9 +283,9 @@ jobs:
           else
             echo "::notice::no packaging/homebrew/rashy.rb or no DMG: no cask in this release"
           fi
-      # The dependency-graph export is off on this private repository (the API
-      # answers 404), so the SBOM is written from the locks the release ships:
-      # scripts/brain-lock*.txt and clients/Cargo.lock (scripts/ci/sbom.py).
+      # GitHub's dependency-graph export answers 404 on this repository, so the
+      # SBOM is written from the locks the release ships: scripts/brain-lock*.txt
+      # and clients/Cargo.lock (scripts/ci/sbom.py, tested).
       - name: SBOM (SPDX 2.3, from the shipped locks)
         run: python3 scripts/ci/sbom.py dist/rashy-sbom.spdx.json
       - name: SHA256SUMS
@@ -298,13 +298,9 @@ jobs:
       # SHA256SUMS, and when SHA256SUMS does not match the files exactly.
       - name: Only release files in dist/
         run: python3 scripts/ci/release_files.py dist
-      # Build provenance attestations are not available here: on GitHub Free
-      # they exist for public repositories only (a private repository needs
-      # GitHub Enterprise Cloud). The attached SHA256SUMS and the tag/version
-      # check above are the integrity anchor meanwhile. Set the repository
-      # variable RASHY_ATTEST_PROVENANCE=1 on a plan that offers them.
+      # Build provenance attestations: available on public repositories on
+      # every current plan, including GitHub Free.
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8  # v4.2.2
-        if: vars.RASHY_ATTEST_PROVENANCE == '1'
         with:
           subject-path: dist/*
       - name: Draft release (never published here)

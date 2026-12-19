@@ -1,8 +1,8 @@
 # The Swift build and its tests. macOS only, so it does not run on every pull
-# request: a macOS runner minute is billed as ten Linux minutes on this plan
-# (GitHub Free, private repository, 2,000 minutes a month). It runs on every
-# push to main, on pull requests that touch app/ (or the build files that
-# decide how app/ builds), and on manual dispatch.
+# request: it runs on every push to main, on pull requests that touch app/
+# (or the build files that decide how app/ builds), and on manual dispatch.
+# That keeps ordinary pull requests off the macOS queue, which is the slowest
+# and most contended, while main and every app/protocol change still get it.
 #
 # `make ci-swift-lint` comes with `make ci-swift`; plain `swift test` runs zero
 # tests with Command Line Tools, so app/scripts/test.sh is the test driver.

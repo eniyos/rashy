@@ -2,9 +2,10 @@
 # doctor. CI only: it writes the app's settings, so `make ci` never runs it on
 # a dev machine.
 #
-# macOS minutes are billed as ten Linux minutes, so this runs after a merge to
-# main and on manual dispatch, not on every pull request. The release build
-# (release.yml) exercises the same app build on a tag.
+# macOS minutes are the slowest to come by, so this runs after a merge to
+# main and on manual dispatch, not on every pull request: a clean-Mac install
+# is a main-level smoke test, and the release build (release.yml) exercises
+# the same app build on a tag.
 name: Install
 
 on:

@@ -1,22 +1,15 @@
 # The merge gate. Every pull request and every push to main runs the same
 # checks as `make ci` (CONTRIBUTING.md), one job per part, so each job name is
 # a short, stable required check: lint, schema, python-*, rust-*, linux-e2e,
-# msi, gitleaks, audit, workflows, leak-scan.
+# msi, gitleaks, audit, workflows, leak-scan, dependency-review.
 # Read-only token, no secrets, no pull_request_target, actions pinned by commit.
 #
-# This is a private repository on the GitHub Free plan, so a few upstream jobs
-# are not here. They would fail or skip on every run, and a check that always
-# fails or always skips is not a gate:
-#   codeql.yml          code scanning needs GitHub Advanced Security; the API
-#                       answers "Code scanning is not enabled for this
-#                       repository" (403) and nothing can upload SARIF.
-#   scorecard.yml       OpenSSF Scorecard runs on public repositories.
-#   dependency-review   needs GitHub Advanced Security on a private repository,
-#                       and the dependency graph (the source of the diff) is
-#                       off: repos/<repo>/dependency-graph/sbom answers 404.
-# The macOS-only jobs live in their own files so a pull request that does not
-# touch app/ does not spend macOS runner minutes: macos.yml (swift, on app or
-# protocol changes) and install.yml (the clean-Mac source install, on main).
+# The repository is public, so its standard-runner minutes are included and
+# code scanning, dependency review and Scorecard are available (they were not
+# while it was a private repository on the Free plan). The macOS-only jobs
+# live in their own files so a pull request that does not touch the Mac does
+# not wait on a macOS runner: macos.yml (swift) and install.yml (the clean-Mac
+# source install on main).
 name: CI
 
 on:
@@ -68,10 +61,10 @@ jobs:
       - name: Protocol schema and its examples validate; brain frames match it
         run: make ci-schema
 
-  # Ubuntu and Windows: the whole portable suite plus the Windows-only skips
-  # tests/conftest.py names. macOS stays out of this matrix because a macOS
-  # minute is billed as ten Linux minutes and the suite is already covered
-  # here; it runs on a Mac through `make ci-python` before a push.
+  # Ubuntu and Windows run the portable suite plus the Windows-only skips
+  # tests/conftest.py names. macOS also runs it: the coverage floor and some
+  # tests are macOS-specific, and the repository's minutes are included now
+  # that it is public.
   python:
     name: python-${{ matrix.name }}
     runs-on: ${{ matrix.os }}
@@ -80,6 +73,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - { name: macos, os: macos-latest }
           - { name: ubuntu, os: ubuntu-latest }
           - { name: windows, os: windows-latest }
     steps:
@@ -89,11 +83,10 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: "3.12"
-      # The Makefile only enforces COV_FLOOR on macOS, so the floor is passed
-      # explicitly here: Ubuntu measured 89.42% on the same tree (macOS
-      # measured 89.38%), well above the repository's 80.11% floor. Raise the
-      # floor with the coverage; never lower it.
-      - name: Tests with coverage (floor on Ubuntu)
+      # The Makefile enforces COV_FLOOR on Darwin. Ubuntu is passed the same
+      # floor explicitly: it measured 89.42% on the same tree (macOS 89.38%),
+      # well above 80.11%. Raise the floor with the coverage; never lower it.
+      - name: Tests with coverage (floor on macOS and Ubuntu)
         if: runner.os != 'Windows'
         run: make ci-python COV_FAIL_UNDER=80.11
       # The Makefile uses .venv/bin; Windows runs the same install and tests.
@@ -105,9 +98,9 @@ jobs:
           python -m pytest -p no:cacheprovider
 
   # Ubuntu covers the host and the x86_64-pc-windows-msvc target (clippy runs
-  # for both), Windows covers its own backends and the desktop e2e. No
-  # macOS runner: the clients are Linux and Windows code on an OS-neutral core
-  # with fakes for every seam, and a macOS minute is ten Linux minutes.
+  # for both), Windows covers its own backends and the desktop e2e. No macOS
+  # runner: the clients are Linux and Windows binaries on an OS-neutral core
+  # with fakes for every seam, so a macOS run would repeat the Ubuntu tests.
   rust:
     name: rust-${{ matrix.name }}
     runs-on: ${{ matrix.os }}
@@ -254,13 +247,32 @@ jobs:
       - name: No machine paths or personal emails in the tree
         run: make ci-leaks
 
+  # Pull requests only: new dependencies with a high or critical advisory, or
+  # a license outside the list, fail. Available because the repository is
+  # public (it needed Advanced Security while private).
+  dependency-review:
+    name: dependency-review
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: New dependencies with a high or critical advisory, or a license outside the list, fail
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec  # v5.0.1
+        with:
+          fail-on-severity: high
+          allow-licenses: MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, MPL-2.0, PSF-2.0, Python-2.0, Unicode-3.0, Unlicense, 0BSD, Zlib, CC0-1.0, IJG
+          comment-summary-in-pr: never
+
   # Build only, never published. The bundled Python (python.org embeddable,
   # signed by the PSF) is pinned with its SHA-256 in build-msi.ps1; the host
   # Python that runs pip must be the same minor version (3.13). The built MSI
   # is then installed on the runner, checked (Apps and features, the Start
   # menu entry, the installed brain) and removed (check-msi.ps1).
-  # Windows minutes are billed as two Linux minutes, and this is the only job
-  # that proves the installer end to end, so it stays on every pull request.
+  # This is the only job that proves the installer end to end, so it runs on
+  # every pull request.
   msi:
     name: msi
     runs-on: windows-latest
