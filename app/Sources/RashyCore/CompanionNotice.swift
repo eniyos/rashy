@@ -46,7 +46,7 @@ public struct CompanionNotice: Equatable, Sendable {
         case "timeout":
             short = "Took too long, so I stopped"
         case "stuck":
-            short = "Stuck on the same step, so I stopped"
+            short = "Stuck on the same step. I stopped."
         case "max_turns":
             short = "Ran out of steps before finishing"
         case "unverified":
@@ -64,14 +64,15 @@ public struct CompanionNotice: Equatable, Sendable {
         case "capture_start":
             short = "Screen capture stopped"
         default:
-            short = modelProblem(lower)?.short ?? "That did not work"
+            short = modelProblem(lower)?.short ?? "That step did not run."
         }
         return CompanionNotice(short: short, full: withNextStep(msg.isEmpty ? short : msg, code: code))
     }
 
-    /// The next step for each model failure, in the words the brain uses
-    /// (providers/base.py `next_step`).
-    static let keyStep = "Re-enter the key in Settings > Models."
+    /// The next step for each model failure. The brain often leads its own
+    /// message with a step (providers/base.py `next_step`); `withNextStep`
+    /// adds this one only when that is missing.
+    static let keyStep = "Check it in Settings > Models."
     static let quotaStep = "Wait a minute or pick another model."
     static let slowStep = "Try again, or pick a faster model."
     static let networkStep = "Check your connection or proxy, then try again."
@@ -82,7 +83,7 @@ public struct CompanionNotice: Equatable, Sendable {
         } else if lower.contains("429") || lower.contains("quota") || lower.contains("rate limit") {
             return ("The model is busy or out of quota", quotaStep)
         } else if lower.contains("timed out") || lower.contains("took longer") || lower.contains("timeout") {
-            return ("The model took too long", slowStep)
+            return ("The model did not answer in time", slowStep)
         } else if lower.contains("connect") || lower.contains("network") || lower.contains("offline") {
             return ("Could not reach the model", networkStep)
         }
@@ -115,7 +116,7 @@ public struct CompanionNotice: Equatable, Sendable {
     /// Back after a lost connection.
     public static let reconnected = CompanionNotice(
         short: "Back online",
-        full: "Rashy is connected to the brain again. A task that was running when the connection dropped was stopped; ask again to run it.")
+        full: "Rashy is connected to the brain again. A task that was running when the connection dropped was stopped. Ask again to run it.")
 
     /// Every try failed: the user decides what next.
     public static func gaveUp(reason: String, tries: Int) -> CompanionNotice {

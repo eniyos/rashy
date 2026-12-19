@@ -492,7 +492,7 @@ class Session:
         await self.emit(
             "session.created",
             session=self.id,
-            brain="rashy/0.2",
+            brain="rashy/0.3.0",
             provider=self.cfg.provider,
             decider=self.cfg.decider,
             # The app names every company these send data to in its disclosure,
