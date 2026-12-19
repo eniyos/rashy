@@ -98,7 +98,7 @@ fn client_payloads_fit_the_spec() {
             drive_consent: None,
             platform: Some("windows".into()),
             owner_nonce: Some("0123456789abcdef".repeat(4)),
-            owner_proof: Some("414478ee5e3b3849c5c20943ae231d5df63f434a806eda17eb925f534425b349".into()),
+            owner_proof: Some("b45bbc00b8fece0fc8211718841a77b2fbb7ef9c70188c0a310caa0d56e305c4".into()),
         },
     );
     let platforms: Vec<&str> = s["$defs"]["SessionCreate"]["properties"]["platform"]["enum"]
