@@ -18,14 +18,15 @@ REPO_URL = r"(?:\{\{REPO_URL\}\}|https://github\.com/[\w.-]+/[\w.-]+)"
 # The vendor app's name in page paths, split so the public export's renames leave it as is.
 VENDOR = "sky" + "dive"
 
-# Pages that compare Rashy with other products: their first paragraph answers
-# what Rashy is and where it runs.
-ANSWER_FIRST = [
+# Comparison pages retired with the rename: the site no longer compares Rashy with
+# other products, and a reintroduced copy would be stale by the same rules.
+RETIRED = [
     f"best-openai-{VENDOR}-alternatives/index.html",
     "rashy-vs-opensky/index.html",
     f"rashy-vs-openai-{VENDOR}/index.html",
     f"openai-{VENDOR}-alternative-windows/index.html",
     f"openai-{VENDOR}-alternative-linux/index.html",
+    f"openai-{VENDOR}-alternative-france-eu/index.html",
 ]
 
 # Phrases from before v0.3.0 that would tell a reader Rashy is Mac-only or out of date.
@@ -54,24 +55,22 @@ def test_no_page_repeats_pre_release_platform_facts():
     assert found == []
 
 
-def test_comparison_pages_answer_first_with_all_three_platforms():
-    for rel in ANSWER_FIRST:
-        text = (SITE / rel).read_text(encoding="utf-8")
-        after_h1 = text.split("</h1>", 1)[1]
-        first = re.search(r"<p[^>]*>(.*?)</p>", after_h1, re.S).group(1)
-        assert "Rashy" in first, rel
-        assert "Mac, Windows and Linux" in first, rel
+def test_retired_comparison_pages_stay_retired():
+    assert [rel for rel in RETIRED if (SITE / rel).exists()] == []
 
 
-def test_home_page_has_a_dated_whats_new_linking_the_release():
+def test_home_page_has_a_dated_this_build_linking_the_release():
     text = (SITE / "index.html").read_text(encoding="utf-8")
-    section = text.split('id="whats-new"', 1)[1].split("<h2", 1)[0]
-    assert "v0.3.0" in text.split('id="whats-new"', 1)[1][:80]
+    assert "<h2>In this build</h2>" in text
+    section = text.split("<h2>In this build</h2>", 1)[1].split("<h2>", 1)[0]
+    assert "0.3.0" in section
     assert "17 Dec 2026" in section
     assert re.search(REPO_URL + r"/releases/tag/v0\.3\.0", section)
 
 
-def test_llms_txt_says_rashy_is_not_macos_only():
+def test_llms_txt_names_all_three_platforms():
     text = (SITE / "llms.txt").read_text(encoding="utf-8")
-    assert "Mac, Windows and Linux" in text.split("\n\n", 2)[1]
-    assert "not macOS only" in text
+    facts = text.split("## Facts", 1)[1].split("## About", 1)[0]
+    assert "macOS 14 or later" in facts
+    assert "Windows x64" in facts
+    assert "Linux x86_64" in facts

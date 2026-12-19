@@ -3,14 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Rashy: the open-source alternative to OpenAI Skydive</title>
-<meta name="description" content="Rashy is a free, open-source (MIT) alternative to OpenAI Skydive for Mac, Windows and Linux. Talk to your computer and it sees the screen and clicks, types and scrolls in your apps, with any model: OpenAI, Anthropic, Gemini, OpenRouter or a local model.">
+<title>Rashy: a voice-and-screen agent for macOS</title>
+<meta name="description" content="Say what you want done in your apps. Rashy sees the screen, clicks, types and navigates, with any model, and asks before anything it cannot undo. Open source, MIT.">
 <link rel="canonical" href="https://eniyos.github.io/rashy/">
 <meta name="robots" content="index, follow">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Rashy">
-<meta property="og:title" content="Rashy: the open-source alternative to OpenAI Skydive">
-<meta property="og:description" content="Talk to your computer. Rashy sees the screen and acts in your apps. Free, MIT, any model, on Mac, Windows and Linux.">
+<meta property="og:title" content="Rashy: say it once, it runs the steps">
+<meta property="og:description" content="A voice-and-screen agent for macOS. Any model, local or hosted. Open source, MIT.">
 <meta property="og:url" content="https://eniyos.github.io/rashy/">
 <meta property="og:image" content="https://eniyos.github.io/rashy/og.png">
 <meta property="og:image:width" content="1200">
@@ -27,10 +27,10 @@
       "@type": "SoftwareApplication",
       "@id": "https://eniyos.github.io/rashy/#app",
       "name": "Rashy",
-      "description": "Open-source alternative to OpenAI Skydive for Mac, Windows and Linux. You talk to your computer and it sees the screen and acts (clicks, types, scrolls) in your apps. Works with OpenAI, Anthropic, Google Gemini, OpenRouter or a local model (Ollama, LM Studio).",
+      "description": "A voice-and-screen agent for macOS. Rashy sees the screen and clicks, types and navigates in your apps, with any model, and asks before anything it cannot undo.",
       "url": "https://eniyos.github.io/rashy/",
       "sameAs": ["https://github.com/eniyos/rashy"],
-      "downloadUrl": "https://github.com/eniyos/rashy/releases/tag/v0.3.0",
+      "downloadUrl": "https://github.com/eniyos/rashy/releases/latest",
       "softwareVersion": "0.3.0",
       "applicationCategory": "UtilitiesApplication",
       "operatingSystem": "macOS 14 or later (Apple silicon), Windows x64 (preview), Linux x86_64 (preview)",
@@ -38,19 +38,16 @@
       "isAccessibleForFree": true,
       "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
       "featureList": [
-        "Downloads for Mac, Windows and Linux (Windows and Linux in preview)",
-        "Voice and text control of your computer",
-        "Full-duplex Live voice (opt-in): talk over it and it stops, say stop and the work stops",
-        "Picks the best working model from its public benchmark on first launch",
-        "Sign in with ChatGPT on Mac",
-        "Sees the screen and clicks, types and scrolls in your apps",
-        "Any model: OpenAI, Anthropic, Google Gemini, OpenRouter, Ollama, LM Studio",
-        "Background mode: acts inside an app without moving your mouse pointer",
+        "Voice and text control of your apps on macOS",
+        "Screen capture that sends only changed frames, downscaled and timestamped",
+        "Any model: OpenAI, Anthropic, Google Gemini, OpenRouter, DeepSeek, Ollama, LM Studio, vLLM",
+        "Picks a working model from its public benchmark on first launch",
+        "Four modes: Dry run, Background, Drive and Guide",
+        "Confirmation before sending, deleting, buying, paying or entering a password",
+        "Private mode limits capture to one app",
+        "No telemetry",
         "MCP server so Claude Code, Codex and Cursor can drive it",
-        "Confirmation before sending messages, deleting, buying or paying, enforced in code on your computer",
-        "On Windows and Linux, nothing is captured or sent before you agree",
-        "Press Esc twice to stop everything",
-        "No telemetry"
+        "Windows and Linux in preview"
       ],
       "dateModified": "2026-12-17"
     },
@@ -68,13 +65,14 @@
 <header class="top">
   <div class="wrap">
     <a class="brand" href="./" aria-label="Rashy home">
-      <img class="light" src="assets/rashy-logo-light.png" alt="Rashy" width="107" height="24">
-      <img class="dark" src="assets/rashy-logo-dark.png" alt="Rashy" width="107" height="24">
+      <img class="light" src="assets/rashy-logo-light.png" alt="Rashy" width="97" height="32">
+      <img class="dark" src="assets/rashy-logo-dark.png" alt="Rashy" width="97" height="32">
     </a>
     <nav aria-label="Main">
-      <a href="rashy-vs-openai-skydive/">Vs OpenAI Skydive</a>
-      <a href="best-openai-skydive-alternatives/">Alternatives</a>
+      <a href="#how-it-works">How it works</a>
+      <a href="#install">Install</a>
       <a href="what-leaves-your-computer/">Privacy</a>
+      <a href="https://github.com/eniyos/rashy/blob/main/BENCHMARKS.md">Benchmarks</a>
       <a class="nav-gh" href="https://github.com/eniyos/rashy">GitHub</a>
     </nav>
   </div>
@@ -82,68 +80,54 @@
 
 <main>
   <section class="hero wrap">
-    <h1>The open-source alternative to OpenAI Skydive</h1>
-    <p class="lede">Talk to your computer. Rashy sees the screen and clicks, types and scrolls in your apps, with any model you choose. Free and open source (MIT), on Mac, Windows and Linux.</p>
-    <a class="btn" href="https://github.com/eniyos/rashy">
-      <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2.5l2.94 5.96 6.56.95-4.75 4.63 1.12 6.54L12 17.5l-5.87 3.08 1.12-6.54L2.5 9.41l6.56-.95z"/></svg>
-      Star on GitHub
-    </a>
-    <p class="stars"><a href="https://github.com/eniyos/rashy/stargazers">24,000+ GitHub stars and 4,300+ forks</a>&nbsp;(as of 17 Dec 2026)</p>
-    <div class="hero-media">
-      <img src="assets/rashy-hook-talk-small.gif" alt="Rashy in motion: you say what you want, and the Rashy companion flies to the right spot on the screen and does it." width="600" height="600" loading="eager">
-    </div>
+    <h1>Say it once. It runs the steps.</h1>
+    <p class="lede">Rashy is a voice-and-screen agent for macOS. Speak a request and it works your apps: it clicks, types, scrolls and opens. Any model you choose, from a hosted one to one running on this Mac.</p>
+    <a class="btn" href="https://github.com/eniyos/rashy/releases/latest/download/Rashy-macOS.dmg">Download for macOS</a>
+    <p class="small muted" style="margin-top:16px">macOS 14 or later, Apple silicon. Windows and Linux are previews.</p>
   </section>
 
   <section class="wrap">
-    <h2 id="whats-new">What's new in v0.3.0</h2>
-    <p class="muted small">Released 17 Dec 2026. <a href="https://github.com/eniyos/rashy/releases/tag/v0.3.0">Release notes and downloads</a>.</p>
-    <p>About 200 changes since 0.2.0, most of them reported or written by people testing 0.2.0.</p>
-    <ul>
-      <li><b>Mac, Windows and Linux downloads.</b> A Mac app, a Windows installer and a Linux AppImage in one release. Windows and Linux are previews.</li>
-      <li><b>Full-duplex Live voice (opt-in).</b> Google's gemini-live-duplex-1 listens while it talks: talk over it and its voice and running actions stop; say "stop" and the work stops.</li>
-      <li><b>The best model, picked for you.</b> On first launch Rashy picks the best working model from <a href="https://github.com/eniyos/rashy/blob/main/BENCHMARKS.md">its public benchmark</a>, one that passed every safety check. A model you choose always wins.</li>
-      <li><b>Sign in with ChatGPT on Mac.</b> One click runs the Codex sign-in and switches to your ChatGPT plan, with the usual disclosure first.</li>
-      <li><b>Consent before the first frame on Windows and Linux.</b> Nothing is captured or sent before you agree. The client names every service that gets your screen and asks once.</li>
-      <li><b>Push to talk always hears you.</b> When your speech-to-text has no key or is down, Rashy uses a speech model already on your computer.</li>
-    </ul>
+    <h2 id="how-it-works">How it works</h2>
+    <p>Rashy captures the screen, sends only the frames that changed, and reads your request as you speak. The planner writes one command per line. Each line passes a safety gate on your Mac and then runs: a click, a keystroke, a scroll, a typed line.</p>
+    <p>Small questions go to a faster decision model: was that speech for me, is the step done, is this action risky. The planner only plans.</p>
+    <p><a href="https://github.com/eniyos/rashy#how-it-works">The diagram and the wire format on GitHub</a>.</p>
 
     <h2 id="install">Install</h2>
-    <p><b>Mac</b> (macOS 14 or later, Apple silicon): download <a href="https://github.com/eniyos/rashy/releases/latest/download/Rashy-macOS.dmg"><code>Rashy-macOS.dmg</code></a>, the app and its brain in one, no Python or command line tools needed. It is not signed with an Apple Developer ID yet, so open it once, then click <b>Open Anyway</b> in System Settings &gt; Privacy &amp; Security. Or install with one line in Terminal, which checks the download against the release's <code>SHA256SUMS</code> and skips that step:</p>
+    <p><b>Mac</b> (macOS 14 or later, Apple silicon). Download <a href="https://github.com/eniyos/rashy/releases/latest/download/Rashy-macOS.dmg"><code>Rashy-macOS.dmg</code></a>: the app and its brain in one, no Python and no command line tools. It is not signed with an Apple Developer ID yet, so open it once, then click <b>Open Anyway</b> in System Settings &gt; Privacy &amp; Security.</p>
+    <p>Or one line in Terminal. It checks the download against the release's <code>SHA256SUMS</code> and skips that step:</p>
 <pre><code>curl -fsSL https://eniyos.github.io/rashy/install.sh | sh</code></pre>
-    <p><b>Windows</b> (preview): <a href="https://github.com/eniyos/rashy/releases/latest/download/Rashy-windows-x64.msi"><code>Rashy-windows-x64.msi</code></a>, the Windows client and its brain in one installer. It is not signed yet, so SmartScreen may warn the first time.</p>
-    <p><b>Linux</b> x86_64 (preview): <a href="https://github.com/eniyos/rashy/releases/latest/download/Rashy-linux-x86_64.AppImage"><code>Rashy-linux-x86_64.AppImage</code></a>. Make it executable (<code>chmod +x Rashy-linux-x86_64.AppImage</code>) and run it, or use the same one-line installer.</p>
-    <p>On the Mac, onboarding signs you in with an agent you already use (or a key, saved in your login Keychain), asks for permissions and picks a speech model. "See it work first" shows a safe dry run before any setup. To build from source instead, see the <a href="https://github.com/eniyos/rashy#readme">README</a>.</p>
+    <p><b>Windows</b> (preview): <a href="https://github.com/eniyos/rashy/releases/latest/download/Rashy-windows-x64.msi"><code>Rashy-windows-x64.msi</code></a>, the client and its brain in one installer. It is not signed yet, so SmartScreen may warn the first time.</p>
+    <p><b>Linux</b> x86_64 (preview): <a href="https://github.com/eniyos/rashy/releases/latest/download/Rashy-linux-x86_64.AppImage"><code>Rashy-linux-x86_64.AppImage</code></a>. Make it executable (<code>chmod +x</code>) and run it, or use the same installer.</p>
+    <div class="note">
+      <p>Auto-update is off in this build. Rashy will not install an update it cannot verify.</p>
+    </div>
+    <p>On the Mac, onboarding asks for three permissions, lets you pick a model and paste its key, and says what it will send and to whom. <b>See it work first</b> runs a dry run before any setup: no model, no key, no permission.</p>
 
     <h2>Why Rashy</h2>
     <ul>
-      <li><b>Mac, Windows and Linux.</b> One open-source agent on all three; Windows and Linux are in preview. OpenAI Skydive launched for macOS only.</li>
-      <li><b>Any model, the best one by default.</b> OpenAI, Anthropic, Google Gemini, OpenRouter, your ChatGPT plan, or a local model with Ollama or LM Studio. On first launch it picks the best working model from its public benchmark. OpenAI Skydive works only with OpenAI's model.</li>
-      <li><b>Free.</b> MIT licensed. You pay only your own model API usage, or nothing with a local model. Skydive needs a ChatGPT Pro plan ($100+ a month) or a Business Premium seat.</li>
-      <li><b>A voice you can interrupt.</b> Full-duplex Live voice (opt-in) stops when you talk over it, and "stop" stops the work.</li>
-      <li><b>Background mode.</b> Acts inside an app without moving your mouse pointer, so you keep working.</li>
-      <li><b>Safety checks in code.</b> A confirmation before sending messages, deleting, buying or paying is enforced on your computer, not left to the model. Quitting an app or closing a window always asks. Press Esc twice to stop everything.</li>
-      <li><b>You know what it sends.</b> Rashy names every hosted service that gets your screen, text or audio, you can limit capture to the one app you pick, and there is no telemetry. <a href="what-leaves-your-computer/">What leaves your computer</a>.</li>
-      <li><b>Other agents can drive it.</b> An MCP server lets Claude Code, Codex and Cursor use it.</li>
+      <li><b>Any model, one string.</b> OpenAI, Anthropic, Google Gemini, OpenRouter, DeepSeek, your ChatGPT plan, or a local server with Ollama, LM Studio or vLLM. On first launch Rashy picks the best working model from its public benchmark; a model you choose always wins.</li>
+      <li><b>It works in your apps.</b> ScreenCaptureKit frames, mouse and keyboard through Accessibility. Background mode acts in the app you are working in while your pointer stays put.</li>
+      <li><b>Safety in code, not in the prompt.</b> Sending, deleting, paying and entering a password ask first. Quitting an app or closing a window always asks. Esc twice stops everything. The command line stays dry-run unless you pass <code>--live</code>.</li>
+      <li><b>You can see what leaves.</b> The app names the service that gets your screen, voice or text. Private mode limits capture to one app. No telemetry. <a href="what-leaves-your-computer/">What leaves your Mac</a>.</li>
+      <li><b>Other agents can use it.</b> An MCP server lets Claude Code, Codex and Cursor watch the screen and send commands through the same safety gate.</li>
+      <li><b>Measured, not claimed.</b> Latency tables from offline runs on an M1 Pro, and model results with their dates and routes, in <a href="https://github.com/eniyos/rashy/blob/main/BENCHMARKS.md">BENCHMARKS.md</a>.</li>
     </ul>
 
-    <h2>Since launch</h2>
-    <p class="muted small">As of 17 Dec 2026.</p>
+    <h2>In this build</h2>
+    <p class="muted small">Rashy 0.3.0, 17 Dec 2026. <a href="https://github.com/eniyos/rashy/releases/tag/v0.3.0">Release notes and downloads</a>.</p>
     <ul class="facts">
-      <li><b>24,000+ stars</b>on GitHub</li>
-      <li><b>4,300+ forks</b>on GitHub</li>
-      <li><b>About 200 changes</b>in v0.3.0, most from people testing 0.2.0</li>
-      <li><b>3 platforms</b>Mac, Windows and Linux</li>
+      <li><b>macOS app</b>Menu-bar, four modes, push to talk</li>
+      <li><b>Windows and Linux</b>Previews, unsigned, tested less</li>
+      <li><b>Live voice</b>Preview, opt-in, full-duplex</li>
+      <li><b>MCP</b>stdio, and local HTTP with a bearer token</li>
     </ul>
-    <p>Rashy was built in about 30 minutes on the night OpenAI Skydive launched (14 Dec 2026), using Skydive itself. Three days later, v0.3.0 ships for Mac, Windows and Linux (<a href="https://github.com/eniyos/rashy/releases/tag/v0.3.0">release</a>).</p>
+    <p>Rashy is built on Freefall 0.3.0, which is MIT and by Walid Boulanouar and the Freefall contributors. The safety model and the benchmark numbers come from that code, and are unchanged.</p>
 
     <h2>Read next</h2>
     <ul class="links">
-      <li><a href="best-openai-skydive-alternatives/">Best OpenAI Skydive alternatives</a><br><span class="muted small">Verdict, comparison table with Opensky, DeskDive, Open Skydive and OpenDive, and FAQ, dated 17 Dec 2026.</span></li>
-      <li><a href="rashy-vs-openai-skydive/">Rashy vs OpenAI Skydive</a><br><span class="muted small">Models, price, platforms, region limits and safety, side by side.</span></li>
-      <li><a href="rashy-vs-opensky/">Rashy vs Opensky</a><br><span class="muted small">The two open-source OpenAI Skydive alternatives, compared.</span></li>
-      <li><a href="openai-skydive-alternative-windows/">OpenAI Skydive alternative for Windows</a> and <a href="openai-skydive-alternative-linux/">for Linux</a><br><span class="muted small">What runs there today. Rashy v0.3.0 has a Windows installer and a Linux AppImage (preview).</span></li>
-      <li><a href="openai-skydive-alternative-france-eu/">OpenAI Skydive alternative in France and the EU</a><br><span class="muted small">No Business Premium seat needed, and data can stay on your computer.</span></li>
-      <li><a href="what-leaves-your-computer/">What leaves your computer</a><br><span class="muted small">Frames, audio and accessibility text, per provider.</span></li>
+      <li><a href="what-leaves-your-computer/">What leaves your Mac</a><br><span class="muted small">Screen frames, voice and app text, per provider and per mode. No telemetry.</span></li>
+      <li><a href="https://github.com/eniyos/rashy/blob/main/BENCHMARKS.md">Benchmarks</a><br><span class="muted small">Planner results with dates and routes, latency from when you stop talking to the first action, and how to rerun the speed tests.</span></li>
+      <li><a href="https://github.com/eniyos/rashy/blob/main/CONTRIBUTING.md">Contributing</a><br><span class="muted small">Setup, the merge gate, and the rules that keep this safe to run on people's machines.</span></li>
     </ul>
 
     <div class="cta">
@@ -154,9 +138,8 @@
 </main>
 
 <footer>
-  <nav class="wrap guides" aria-label="Guides"><a href="best-openai-skydive-alternatives/">Best OpenAI Skydive alternatives</a> · <a href="rashy-vs-openai-skydive/">Rashy vs OpenAI Skydive</a> · <a href="rashy-vs-opensky/">Rashy vs Opensky</a> · <a href="openai-skydive-alternative-windows/">For Windows</a> · <a href="openai-skydive-alternative-linux/">For Linux</a> · <a href="openai-skydive-alternative-france-eu/">France and the EU</a> · <a href="what-leaves-your-computer/">What leaves your computer</a></nav>
   <div class="wrap">
-    <span>Rashy is open source under the MIT license. Not affiliated with OpenAI.</span>
+    <span>Rashy is open source under the MIT license. Built on Freefall. Not affiliated with OpenAI.</span>
     <span><a href="https://github.com/eniyos/rashy">GitHub</a> · <a href="llms.txt">llms.txt</a> · <a href="sitemap.xml">Sitemap</a></span>
   </div>
 </footer>
