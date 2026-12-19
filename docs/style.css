@@ -478,6 +478,14 @@ html.js .js-only {
   display: inline-flex;
 }
 
+/* Controls that cannot work without JavaScript stay hidden; the install
+   commands remain selectable and the carousel remains scrollable by touch
+   and keyboard. */
+html:not(.js) .copy-btn,
+html:not(.js) .carousel-controls {
+  display: none;
+}
+
 /* Hero */
 .hero {
   padding-block: 144px 24px;
@@ -1993,8 +2001,12 @@ html.js .is-in .bar-fill {
   gap: 64px;
   align-items: start;
 }
-.footer-brand img {
-  width: 400px;
+.footer-wordmark {
+  margin-top: 72px;
+}
+.footer-wordmark img {
+  display: block;
+  width: min(520px, 100%);
   height: auto;
 }
 .footer-tagline {
@@ -2039,7 +2051,7 @@ html.js .is-in .bar-fill {
   display: flex;
   justify-content: space-between;
   gap: 24px;
-  margin-top: 64px;
+  margin-top: 40px;
   padding: 20px 0 28px;
   border-top: 1px solid var(--border-subtle);
   color: var(--text-muted);
@@ -2148,6 +2160,41 @@ html.js .is-in .bar-fill {
 .doc-body {
   max-width: 780px;
   padding-block: 56px 16px;
+}
+.doc-body [id] {
+  scroll-margin-top: 116px;
+}
+.doc-toc {
+  margin-top: 8px;
+  padding: 20px 24px;
+  background: var(--surface);
+  border: 1px solid var(--border-subtle);
+}
+.doc-toc .mono-label {
+  margin-bottom: 12px;
+}
+.doc-toc ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 32px;
+}
+.doc-toc li {
+  margin: 0;
+}
+.doc-toc a {
+  display: block;
+  padding: 6px 0;
+  color: var(--heading);
+  font-size: 14px;
+  text-decoration: none;
+  border-bottom: 1px solid transparent;
+}
+.doc-toc a:hover {
+  color: var(--accent);
+  border-bottom-color: var(--accent);
 }
 .doc-body h2 {
   margin: 48px 0 16px;
@@ -2541,8 +2588,14 @@ html.js .reveal.is-in {
   .site-footer {
     padding-top: 56px;
   }
-  .footer-brand img {
-    width: 210px;
+  .footer-wordmark {
+    margin-top: 40px;
+  }
+  .doc-toc {
+    padding: 16px;
+  }
+  .doc-toc ol {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
