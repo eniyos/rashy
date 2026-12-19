@@ -12,6 +12,12 @@
 # DMG are signed with the hardened runtime, notarized and stapled. Some but not
 # all of them fails the job. MACOS_SIGN_ID is optional: without it the
 # identity is the one Developer ID Application certificate in the .p12.
+#
+# The signed update manifest (rashy-update.json and its .sig) is not attached:
+# this tree has no update key (`src/rashy/update_keys.json` is {"keys": []}), so
+# `rashy update check` answers `no_key` without asking GitHub, and a manifest
+# signed by anything else would be refused. Attach both once Rashy has its own
+# key; update.py already points the feed at eniyos/rashy.
 name: Release
 
 on:
@@ -277,10 +283,11 @@ jobs:
           else
             echo "::notice::no packaging/homebrew/rashy.rb or no DMG: no cask in this release"
           fi
-      - name: SBOM (SPDX, from the dependency graph)
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh api "repos/$GITHUB_REPOSITORY/dependency-graph/sbom" --jq .sbom > dist/rashy-sbom.spdx.json
+      # The dependency-graph export is off on this private repository (the API
+      # answers 404), so the SBOM is written from the locks the release ships:
+      # scripts/brain-lock*.txt and clients/Cargo.lock (scripts/ci/sbom.py).
+      - name: SBOM (SPDX 2.3, from the shipped locks)
+        run: python3 scripts/ci/sbom.py dist/rashy-sbom.spdx.json
       - name: SHA256SUMS
         working-directory: dist
         run: |
@@ -291,7 +298,13 @@ jobs:
       # SHA256SUMS, and when SHA256SUMS does not match the files exactly.
       - name: Only release files in dist/
         run: python3 scripts/ci/release_files.py dist
+      # Build provenance attestations are not available here: on GitHub Free
+      # they exist for public repositories only (a private repository needs
+      # GitHub Enterprise Cloud). The attached SHA256SUMS and the tag/version
+      # check above are the integrity anchor meanwhile. Set the repository
+      # variable RASHY_ATTEST_PROVENANCE=1 on a plan that offers them.
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8  # v4.2.2
+        if: vars.RASHY_ATTEST_PROVENANCE == '1'
         with:
           subject-path: dist/*
       - name: Draft release (never published here)

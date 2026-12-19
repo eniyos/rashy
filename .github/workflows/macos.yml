@@ -1,0 +1,44 @@
+# The Swift build and its tests. macOS only, so it does not run on every pull
+# request: a macOS runner minute is billed as ten Linux minutes on this plan
+# (GitHub Free, private repository, 2,000 minutes a month). It runs on every
+# push to main, on pull requests that touch app/ (or the build files that
+# decide how app/ builds), and on manual dispatch.
+#
+# `make ci-swift-lint` comes with `make ci-swift`; plain `swift test` runs zero
+# tests with Command Line Tools, so app/scripts/test.sh is the test driver.
+name: macOS
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - "app/**"
+      - "protocol/**"
+      - "pyproject.toml"
+      - "Makefile"
+      - ".github/workflows/macos.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  swift:
+    name: swift
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Toolchain
+        run: |
+          sw_vers
+          swift --version
+      - name: swift build and swift test
+        run: make ci-swift
