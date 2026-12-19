@@ -172,7 +172,19 @@ final class AppState: ObservableObject {
         set { defaults.set(newValue, forKey: "providerPickedForMe") }
     }
     var pickingFirstModel = false
-    @Published var driveConsent: Bool { didSet { defaults.set(driveConsent, forKey: "driveConsent"); if !driveConsent && mode == .drive { mode = .background } } }
+    @Published var driveConsent: Bool {
+        didSet {
+            defaults.set(driveConsent, forKey: "driveConsent")
+            if !driveConsent && mode == .drive { mode = .background }
+            if driveConsent { requestDriveAccessIfNeeded() }
+        }
+    }
+    /// Whether macOS lets this app post real mouse and keyboard events.
+    /// Preflight only: a status, never a prompt.
+    @Published var postEventAccess = CGEventPoster.canPost
+    /// Replaceable in tests: the status and the one prompt.
+    var canPostEvents: () -> Bool = { CGEventPoster.canPost }
+    var requestPostEvents: () -> Bool = { CGEventPoster.requestPostAccess() }
     /// Ask before sending, deleting, paying or entering credentials (default
     /// on). Off: Rashy asks only before quitting an app or closing a window
     /// or tab. Sent to the brain in session.create.
@@ -679,6 +691,26 @@ final class AppState: ObservableObject {
         BrainLaunch.effectiveMode(requested: forcedMode ?? mode, provider: provider, driveConsent: driveConsent)
     }
 
+    /// Ask macOS for post-event access when the user turns Drive on, and
+    /// refresh the status. The consent stays on when the grant does not arrive
+    /// yet: macOS can need a relaunch, and Settings offers the fix.
+    @discardableResult
+    func requestDriveAccessIfNeeded() -> Bool {
+        if !postEventAccess {
+            _ = PostEventAccess.ensure(preflight: canPostEvents, request: requestPostEvents)
+            postEventAccess = canPostEvents()
+        }
+        return postEventAccess
+    }
+
+    func refreshPostEventAccess() { postEventAccess = canPostEvents() }
+
+    /// Settings' fix: ask again, then open the page the refusal names.
+    func openDriveAccessSettings() {
+        requestDriveAccessIfNeeded()
+        PermissionsModel.open("Privacy_PostEvents")
+    }
+
     /// Keychain accounts handed to the brain we start, as environment variables
     /// of that process only: the selected provider's, the Live model's, and
     /// OpenAI's (speech-to-text, safety checker). Read only for our own brain.
@@ -989,10 +1021,13 @@ final class AppState: ObservableObject {
             // A session we closed on purpose (reconnect, demo) reports late; ignore it.
             guard let self, let s, self.session === s else { return }
             // Only a connection that was up, or a retry, recovers by itself:
-            // a session refused before it opened (Drive without Input
-            // Monitoring) would only fail again.
+            // a session refused before it opened (Drive without post-event
+            // access or the input monitor) would only fail again.
             let lost = self.status == .connected || self.reconnectAttempt > 0
             self.status = .unreachable(why)
+            // A session refused before it opened (Drive without its grant)
+            // does not retry: the popover must show why instead.
+            if !lost { self.brainNote = why }
             self.failPending(why)
             if self.live { self.endLive(notify: false) }
             if lost { self.recover(after: why) }
@@ -1616,7 +1651,18 @@ final class PermissionsModel: ObservableObject {
         case "Privacy_Accessibility":
             if !AXIsProcessTrusted() {
                 _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
+            } else if !CGPreflightPostEventAccess() {
+                // Reading other apps is granted, but posting events is its own
+                // grant on macOS 26 and later. Ask while the page opens.
+                _ = CGRequestPostEventAccess()
             }
+        case "Privacy_PostEvents":
+            // Drive's own request, then the page its refusal names.
+            if !CGPreflightPostEventAccess() { _ = CGRequestPostEventAccess() }
+            if let u = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+                NSWorkspace.shared.open(u)
+            }
+            return
         default: break
         }
         if let u = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)") { NSWorkspace.shared.open(u) }

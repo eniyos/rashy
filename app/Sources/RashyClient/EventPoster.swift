@@ -47,7 +47,17 @@ public final class CGEventPoster: EventPoster {
         source?.localEventsSuppressionInterval = 0
     }
 
+    /// Status only: never prompts.
     public static var canPost: Bool { CGPreflightPostEventAccess() }
+
+    /// Ask macOS for post-event access. Call it when the user opts into Drive;
+    /// on macOS 26 and later a preflight alone never grants it. Returns the
+    /// grant's status at the moment of the call (a new grant can need a relaunch).
+    @discardableResult
+    public static func requestPostAccess() -> Bool {
+        PostEventAccess.ensure(preflight: { CGPreflightPostEventAccess() },
+                               request: { CGRequestPostEventAccess() })
+    }
 
     /// kCGMouseEventWindowUnderMousePointer(ThatCanHandleThisEvent).
     static let windowUnderPointer = CGEventField(rawValue: 91)!
