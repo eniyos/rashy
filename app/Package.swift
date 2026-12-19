@@ -31,9 +31,13 @@ let cltDeveloperDir = URL(fileURLWithPath: "/Library/Developer/CommandLineTools"
 let hasCLTTesting = selectedDeveloperDir() == cltDeveloperDir
     && FileManager.default.fileExists(atPath: cltFrameworks + "/Testing.framework")
 // The CLT copy of _Testing_Foundation ships without a module, so the
-// Testing+Foundation cross-import overlay is turned off.
+// Testing+Foundation cross-import overlay is turned off. Swift 6.4 also keeps
+// the swift-testing macro plugin in a subfolder swift-frontend does not search.
+let cltPlugins = "/Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing"
+let hasCLTPlugins = FileManager.default.fileExists(atPath: cltPlugins)
 let testSwift: [SwiftSetting] = v5 + (hasCLTTesting
-    ? [.unsafeFlags(["-F", cltFrameworks, "-Xfrontend", "-disable-cross-import-overlays"])] : [])
+    ? [.unsafeFlags(["-F", cltFrameworks, "-Xfrontend", "-disable-cross-import-overlays"]
+        + (hasCLTPlugins ? ["-plugin-path", cltPlugins] : []))] : [])
 let testLink: [LinkerSetting] = hasCLTTesting ? [.unsafeFlags(["-F", cltFrameworks, "-Xlinker", "-rpath", "-Xlinker", cltFrameworks])] : []
 
 let package = Package(
