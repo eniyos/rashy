@@ -60,6 +60,8 @@ jobs:
     needs: version
     runs-on: macos-latest
     timeout-minutes: 90
+    outputs:
+      notarized: ${{ steps.mode.outputs.notarized }}
     # The signing and notary secrets live in this environment only (Settings,
     # Environments, release), so no other job or workflow can read them.
     environment: release
@@ -151,6 +153,18 @@ jobs:
       - name: Mount it and prove the app runs its bundled brain
         if: steps.has.outputs.dmg == 'true'
         run: scripts/check_dmg.sh
+      # The draft's rashy.rb gets the notarized caveat variant only when the
+      # DMG really is signed with a Developer ID, notarized and stapled.
+      - name: Is the DMG notarized and stapled?
+        id: mode
+        if: steps.has.outputs.dmg == 'true'
+        run: |
+          if xcrun stapler validate dist/Rashy.dmg >/dev/null 2>&1 \
+            && spctl --assess --type open --context context:primary-signature dist/Rashy.dmg >/dev/null 2>&1; then
+            echo "notarized=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "notarized=false" >> "$GITHUB_OUTPUT"
+          fi
       - name: Release name
         if: steps.has.outputs.dmg == 'true'
         run: |
@@ -274,12 +288,19 @@ jobs:
       - name: Homebrew cask with this version and the DMG's SHA-256 (when the cask is in the tree)
         env:
           TAG: ${{ github.ref_name }}
+          NOTARIZED: ${{ needs.dmg.outputs.notarized }}
         run: |
           mkdir -p dist
           if [ -f packaging/homebrew/rashy.rb ] && [ -f dist/Rashy-macOS.dmg ]; then
             sum="$(sha256sum dist/Rashy-macOS.dmg | cut -d' ' -f1)"
-            python3 scripts/ci/fill_cask.py packaging/homebrew/rashy.rb "${TAG#v}" "$sum" dist/rashy.rb
-            echo "Homebrew cask: rashy.rb, version ${TAG#v}, sha256 $sum (copy it to the tap)" >> "$GITHUB_STEP_SUMMARY"
+            if [ "$NOTARIZED" = "true" ]; then
+              python3 scripts/ci/fill_cask.py packaging/homebrew/rashy.rb "${TAG#v}" "$sum" dist/rashy.rb --notarized
+              how="signed, notarized and stapled (no Gatekeeper caveat)"
+            else
+              python3 scripts/ci/fill_cask.py packaging/homebrew/rashy.rb "${TAG#v}" "$sum" dist/rashy.rb
+              how="ad-hoc signed, not notarized (Gatekeeper caveat kept)"
+            fi
+            echo "Homebrew cask: rashy.rb, version ${TAG#v}, sha256 $sum, $how. The tap updates when this draft is published." >> "$GITHUB_STEP_SUMMARY"
           else
             echo "::notice::no packaging/homebrew/rashy.rb or no DMG: no cask in this release"
           fi

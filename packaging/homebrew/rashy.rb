@@ -2,6 +2,11 @@
 # and `sha256` (the SHA-256 of Rashy-macOS.dmg as listed in SHA256SUMS) and
 # attaches the filled rashy.rb to the release. The zero placeholder below
 # never matches a real download, so an unfilled cask fails closed.
+#
+# The lines between the two caveat markers are dropped by
+# scripts/ci/fill_cask.py --notarized, for a release whose DMG is signed with a
+# Developer ID, notarized and stapled. The marker lines themselves are always
+# removed.
 cask "rashy" do
   version "0.0.0"
   sha256 "0000000000000000000000000000000000000000000000000000000000000000"
@@ -30,8 +35,10 @@ cask "rashy" do
     "~/Library/Preferences/__BUNDLE_ID__.plist",
   ]
 
+  # __UNNOTARIZED_CAVEAT_START__
   caveats <<~EOS
     Rashy is not notarized yet. The first time you open it, macOS blocks it:
     open System Settings > Privacy & Security and click Open Anyway.
   EOS
+  # __UNNOTARIZED_CAVEAT_END__
 end
