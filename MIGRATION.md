@@ -50,7 +50,19 @@ Provider requests send `rashy/<package version>`, derived from
 
 ## Windows MSI identity
 
-See the 0.3.1 installer section added with the MSI identity change.
+The 0.3.0 MSI (published 2026-12-19) reused the upstream project's
+UpgradeCode and two component GUIDs, so installing it over an upstream build
+could upgrade or remove that build. 0.3.1 uses new GUIDs:
+
+- UpgradeCode: `{6956D037-B7F3-4DED-812D-F0E8BB77687C}`
+- PathEntry component: `{E69E0E15-0805-467C-AAAB-F24B408BB14D}`
+- StartMenuEntry component: `{3CA6B250-94A6-4DD6-9BB8-83D3A83D3C46}`
+
+MajorUpgrade remains for future Rashy releases sharing the new UpgradeCode.
+Rashy 0.3.1 installs side by side with any upstream build and does not use
+the upstream UpgradeCode. Product name, install folder
+(`Program Files\Rashy`), PATH entry, Start menu entry and registry keys were
+already Rashy-specific; the MSI now also ships `LICENSE.txt` and `NOTICE.txt`.
 
 ## Protocol and on-disk compatibility
 

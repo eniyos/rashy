@@ -17,9 +17,14 @@
       Name="Rashy"
       Manufacturer="Rashy"
       Version="$(var.Version)"
-      UpgradeCode="8CE23E8A-4ACA-422D-93C7-FC73103F1D20"
+      UpgradeCode="6956D037-B7F3-4DED-812D-F0E8BB77687C"
       Scope="perMachine"
       Compressed="yes">
+    <!-- Rashy's own UpgradeCode and component GUIDs (new in 0.3.1): the
+         0.3.0 MSI reused the upstream project's installer identity, so it
+         could upgrade or remove an upstream install. 0.3.1 installs beside
+         any upstream build and never touches it; MajorUpgrade only upgrades
+         Rashy 0.3.1 and later. -->
     <MajorUpgrade DowngradeErrorMessage="A newer version of Rashy is already installed." />
     <MediaTemplate EmbedCab="yes" />
 
@@ -38,7 +43,7 @@
       <Files Include="$(var.StageDir)\**" />
     </ComponentGroup>
 
-    <Component Id="PathEntry" Directory="INSTALLFOLDER" Guid="5B0D6E43-2C55-4B7A-9E0E-4C1E8F0B9A21">
+    <Component Id="PathEntry" Directory="INSTALLFOLDER" Guid="E69E0E15-0805-467C-AAAB-F24B408BB14D">
       <Environment Id="RashyPath" Name="PATH" Value="[INSTALLFOLDER]bin" Permanent="no" Part="last" Action="set" System="yes" />
     </Component>
 
@@ -47,7 +52,7 @@
          no new program ships for it. A shortcut's component needs a registry
          key path under HKCU (ICE43), as in WiX's own Start menu example. -->
     <StandardDirectory Id="ProgramMenuFolder">
-      <Component Id="StartMenuEntry" Guid="3F6C1B7A-9D2E-4E51-A8C4-6B0F2D9E7C13">
+      <Component Id="StartMenuEntry" Guid="3CA6B250-94A6-4DD6-9BB8-83D3A83D3C46">
         <Shortcut Id="RashyStart"
                   Name="Rashy"
                   Description="Start the Rashy brain and give it tasks"

@@ -74,7 +74,7 @@ def good() -> dict:
                 "Target": "Rashy is installed in [INSTALLFOLDER]. Start it from the Start menu: Rashy.",
             }
         ],
-        "Property": [{"Property": "UpgradeCode", "Value": "{8CE23E8A-4ACA-422D-93C7-FC73103F1D20}"}],
+        "Property": [{"Property": "UpgradeCode", "Value": "{6956D037-B7F3-4DED-812D-F0E8BB77687C}"}],
     }
 
 

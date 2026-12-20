@@ -16,7 +16,8 @@ what the sources say. It fails unless the package has:
   - the Start menu entry "Rashy" running rashy.cmd;
   - bin\\ added to PATH;
   - the setup pages (license, progress, a last page naming the folder);
-  - the upgrade code of every earlier release, so it upgrades in place.
+  - Rashy's own side-by-side upgrade code (new in 0.3.1), so it never
+    upgrades or removes an upstream build.
 On Windows it reads the MSI through msi.dll; elsewhere through msiinfo
 (msitools).
 
@@ -34,7 +35,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-UPGRADE_CODE = "{8CE23E8A-4ACA-422D-93C7-FC73103F1D20}"
+UPGRADE_CODE = "{6956D037-B7F3-4DED-812D-F0E8BB77687C}"
 # Paths under the install folder, compared without case.
 REQUIRED_FILES = (
     "rashy.cmd",
@@ -233,7 +234,10 @@ def problems(tables: dict[str, Table]) -> list[str]:
 
     props = {p["Property"]: p["Value"] for p in tables.get("Property", [])}
     if props.get("UpgradeCode", "").upper() != UPGRADE_CODE:
-        out.append(f"UpgradeCode is {props.get('UpgradeCode')!r}, expected {UPGRADE_CODE}: it would not upgrade 0.2.0")
+        out.append(
+            f"UpgradeCode is {props.get('UpgradeCode')!r}, expected {UPGRADE_CODE}: "
+            "it must be Rashy's own side-by-side identity"
+        )
     return out
 
 
