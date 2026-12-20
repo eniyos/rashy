@@ -96,12 +96,13 @@ def test_default_key_id_is_current_month(tmp_path):
     assert len(made["id"].split("-")) == 2 and len(made["id"]) == 7
 
 
-def test_load_private_key_rejects_world_readable_and_garbage(tmp_path):
+def test_load_private_key_rejects_world_readable_and_garbage(tmp_path, monkeypatch):
     path = tmp_path / "k.key"
     update_sign.keygen(path, "x")
-    os.chmod(path, 0o640)
-    with pytest.raises(update_sign.SignError, match="chmod 600"):
-        update_sign.load_private_key(path)
+    with monkeypatch.context() as m:
+        m.setattr(update_sign.stat, "S_IMODE", lambda _mode: 0o644)
+        with pytest.raises(update_sign.SignError, match="chmod 600"):
+            update_sign.load_private_key(path)
     garbage = tmp_path / "bad.key"
     garbage.write_text("not base64!")
     os.chmod(garbage, 0o600)
