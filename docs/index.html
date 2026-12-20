@@ -134,7 +134,7 @@
       <p class="hero-lede">Rashy is a voice-and-screen agent for macOS. Say what you want done in your apps; it clicks, types and navigates, with any model, and asks before anything it cannot undo.</p>
 
       <div class="cta-row hero-ctas">
-        <a class="btn btn-primary" href="#install"><span class="btn-dot" aria-hidden="true"></span>Build from source</a>
+        <a class="btn btn-primary" href="#install"><span class="btn-dot" aria-hidden="true"></span>Install Rashy</a>
         <a class="btn btn-outline" href="https://github.com/eniyos/rashy"><span class="btn-dot" aria-hidden="true"></span>View on GitHub</a>
       </div>
       <p class="hero-note">macOS 14 or later, Apple silicon. Windows and Linux are previews.</p>
@@ -620,7 +620,7 @@
         </details>
         <details>
           <summary>How do I install it today?<span class="faq-plus" aria-hidden="true"><svg class="i"><use href="#i-plus"></use></svg></span></summary>
-          <div class="faq-a"><p>Build it from source. A signed DMG and one-line installer are not published yet, so <a href="#install">the source steps</a> are the working path. Watch <a href="https://github.com/eniyos/rashy/releases">Releases</a> for the first signed build.</p></div>
+          <div class="faq-a"><p>One line in Terminal: <code>curl -fsSL https://eniyos.github.io/rashy/install.sh | sh</code>. It checks the download against the release's <code>SHA256SUMS</code> before it installs anything. Or download <code>Rashy-macOS.dmg</code> from <a href="https://github.com/eniyos/rashy/releases">Releases</a>; the app is not signed with an Apple Developer ID yet, so open it once with Open Anyway. <a href="#install">The install section</a> has both.</p></div>
         </details>
       </div>
     </div>
@@ -631,48 +631,96 @@
       <div class="section-head section-head--split">
         <div>
           <p class="mono-label">07 / Install</p>
-          <h2 id="install-title">Run it from source today.</h2>
+          <h2 id="install-title">Install Rashy in one line.</h2>
         </div>
-        <p class="section-lede">A signed DMG and one-line installer are not published yet. The source build is the working path; Releases will list signed builds when they exist.</p>
+        <p class="section-lede">Version 0.3.0 is published: one line in Terminal on the Mac, or the installer for your platform from Releases.</p>
       </div>
 
       <div class="install-grid">
         <div class="install-card install-card--primary">
           <div class="install-head">
-            <span class="mono-tag">Working path</span>
-            <h3>Build from source</h3>
+            <span class="mono-tag">One line</span>
+            <h3>Terminal</h3>
           </div>
           <div class="cmd">
-            <pre><code id="source-command">git clone https://github.com/eniyos/rashy
-cd rashy
-make app
-open app/build/Rashy.app</code></pre>
-            <button class="copy-btn" type="button" data-copy-target="source-command" aria-label="Copy the build commands">
+            <pre><code id="install-command">curl -fsSL https://eniyos.github.io/rashy/install.sh | sh</code></pre>
+            <button class="copy-btn" type="button" data-copy-target="install-command" aria-label="Copy the install command">
               <svg class="i" aria-hidden="true"><use href="#i-copy"></use></svg>
               <span aria-hidden="true">Copy</span>
             </button>
           </div>
-          <p class="install-note">Needs the Command Line Tools (<code>xcode-select --install</code>) and Python 3.11 or later, or uv. No Xcode.</p>
+          <p class="install-note">Downloads <code>Rashy-macOS.dmg</code>, checks it against the release's <code>SHA256SUMS</code>, installs the app with its brain inside, and opens it. It never uses sudo.</p>
           <p class="install-note">On first launch, onboarding asks for three permissions, lets you pick a model and paste its key, and says what it will send and to whom. <b>See it work first</b> runs a dry run before setup.</p>
           <p class="sr-only" aria-live="polite" data-copy-status></p>
         </div>
 
         <div class="install-side">
           <div class="install-card">
-            <span class="mono-tag">Not yet</span>
-            <h3>Signed builds</h3>
-            <p>A signed DMG and the one-line installer are not published yet. Watch Releases for the first signed build and its checksums.</p>
-            <a class="btn btn-outline" href="https://github.com/eniyos/rashy/releases">See releases <svg class="i" aria-hidden="true"><use href="#i-ext"></use></svg></a>
+            <span class="mono-tag">Direct download</span>
+            <h3>The DMG</h3>
+            <p>Rashy and its brain in one app: no Python, no command line tools. It is not signed with an Apple Developer ID yet, so open it once, then <b>Open Anyway</b> in System Settings &gt; Privacy &amp; Security.</p>
+            <a class="btn btn-outline" href="https://github.com/eniyos/rashy/releases/latest/download/Rashy-macOS.dmg">Download for macOS <svg class="i" aria-hidden="true"><use href="#i-ext"></use></svg></a>
             <p class="install-fine">Auto-update is off in this build. Rashy will not install an update it cannot verify.</p>
           </div>
           <div class="install-card">
-            <span class="mono-tag">Also in preview</span>
+            <span class="mono-tag">Preview</span>
             <h3>Windows and Linux</h3>
-            <p>Windows x64 and Linux x86_64 builds are previews. Expect rough edges, and report what you find on GitHub.</p>
+            <p>Windows x64 and Linux x86_64 ship as previews, an MSI and an AppImage. They are unsigned, so the system may warn the first time.</p>
+            <p class="install-fine"><a href="https://github.com/eniyos/rashy/releases/latest/download/Rashy-windows-x64.msi">Rashy-windows-x64.msi</a> &middot; <a href="https://github.com/eniyos/rashy/releases/latest/download/Rashy-linux-x86_64.AppImage">Rashy-linux-x86_64.AppImage</a></p>
             <p class="install-fine">macOS 14 or later, Apple silicon. Intel Macs are not supported.</p>
           </div>
         </div>
       </div>
+    </div>
+  </section>
+
+  <section class="section" aria-label="In this build">
+    <div class="container">
+      <div class="section-head section-head--split">
+        <div>
+          <p class="mono-label">08 / This build</p>
+          <h2>In this build</h2>
+        </div>
+        <p class="section-lede">Rashy 0.3.0, 17 Dec 2026. <a href="https://github.com/eniyos/rashy/releases/tag/v0.3.0">Release notes and downloads</a>.</p>
+      </div>
+
+      <ol class="facts" aria-label="What this build includes">
+        <li>
+          <span class="fact-num">01</span>
+          <div>
+            <h3>macOS app</h3>
+            <p>Menu-bar, four modes, push to talk. macOS 14 or later, Apple silicon.</p>
+          </div>
+        </li>
+        <li>
+          <span class="fact-num">02</span>
+          <div>
+            <h3>One-line install</h3>
+            <p><code>curl -fsSL https://eniyos.github.io/rashy/install.sh | sh</code>, which checks the download against <code>SHA256SUMS</code> before it installs anything.</p>
+          </div>
+        </li>
+        <li>
+          <span class="fact-num">03</span>
+          <div>
+            <h3>Windows and Linux</h3>
+            <p>MSI and AppImage previews, unsigned, tested less.</p>
+          </div>
+        </li>
+        <li>
+          <span class="fact-num">04</span>
+          <div>
+            <h3>From source</h3>
+            <p><code>git clone https://github.com/eniyos/rashy</code>, then <code>make app</code>, then open <code>app/build/Rashy.app</code>. Needs the Command Line Tools and Python 3.11 or later, or uv.</p>
+          </div>
+        </li>
+        <li>
+          <span class="fact-num">05</span>
+          <div>
+            <h3>Unsigned, verifiable</h3>
+            <p>The app is not signed with an Apple Developer ID yet, so open it once with Open Anyway. Nothing installs an update it cannot verify.</p>
+          </div>
+        </li>
+      </ol>
     </div>
   </section>
 </main>

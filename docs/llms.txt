@@ -17,10 +17,14 @@ Benchmarks: https://github.com/eniyos/rashy/blob/main/BENCHMARKS.md
   plan, or pay nothing with a local model.
 - Platforms: a Mac app for macOS 14 or later on Apple silicon (Intel Macs are not
   supported). Windows x64 and Linux x86_64 clients are previews.
-- Install today: build from source on macOS. A signed DMG and a one-line
-  installer are not published yet; no GitHub release exists, so do not point
-  anyone at release download URLs. Releases will list signed builds when they
-  exist: https://github.com/eniyos/rashy/releases
+- Install: one line in Terminal on the Mac:
+  curl -fsSL https://eniyos.github.io/rashy/install.sh | sh. It checks the
+  download against the release's SHA256SUMS before it installs anything. Or
+  download Rashy-macOS.dmg from the latest release:
+  https://github.com/eniyos/rashy/releases. Windows x64 gets
+  Rashy-windows-x64.msi and Linux x86_64 gets Rashy-linux-x86_64.AppImage; both
+  are unsigned previews, and the Mac app is not signed with an Apple Developer
+  ID yet, so open it once with Open Anyway.
   Source build: git clone https://github.com/eniyos/rashy, then make app, then
   open app/build/Rashy.app. Needs the Command Line Tools (xcode-select --install)
   and Python 3.11 or later, or uv.
@@ -58,11 +62,11 @@ code under the new name and brand. Rashy is not affiliated with OpenAI.
 ## Pages
 
 - [Home](https://eniyos.github.io/rashy/): what Rashy does, how it works, the
-  benchmarks, privacy and the source install steps.
+  benchmarks, privacy and the install steps.
 - [What leaves your Mac](https://eniyos.github.io/rashy/what-leaves-your-computer/):
   screen frames, voice and accessibility text, per provider and per mode.
-- [Install](https://eniyos.github.io/rashy/#install): build from source today;
-  signed builds are not published yet.
+- [Install](https://eniyos.github.io/rashy/#install): one line in Terminal, or
+  the DMG, MSI and AppImage from the latest release.
 - [How it works](https://github.com/eniyos/rashy#how-it-works): capture, planner,
   decision model, safety gate.
 - [Benchmarks](https://github.com/eniyos/rashy/blob/main/BENCHMARKS.md): planner
