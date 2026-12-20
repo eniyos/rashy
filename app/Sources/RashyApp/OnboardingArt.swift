@@ -59,44 +59,64 @@ private func lines(_ widths: [CGFloat]) -> some View {
 }
 
 struct ShareArt: View {
-    let recipients: [String]
+    let recipient: String
+    let endpoint: String?
     let privateApp: String?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.onboardingStatic) private var isStatic
+    @ViewState private var flowing = false
+
     var body: some View {
-        HStack(spacing: 22) {
-            ZStack {
-                if privateApp != nil {
-                    // Every other window is blacked out before anything is sent.
-                    Rectangle().fill(P.black.opacity(0.82))
-                        .frame(width: 150, height: 96).offset(x: -46, y: -18)
-                    Rectangle().fill(P.black.opacity(0.82))
-                        .frame(width: 120, height: 80).offset(x: 62, y: 26)
-                }
-                MiniWindow(width: 190, height: 112) {
-                    HStack(alignment: .top, spacing: 8) {
-                        Rectangle().fill(P.black.opacity(0.06)).frame(width: 56, height: 72)
-                        lines([96, 80, 104, 60])
-                    }
-                    .padding(10)
-                }
-                Text(privateApp.map { "Only \($0)" } ?? "Your screen")
-                    .font(.system(size: 12, weight: .bold)).foregroundStyle(paperInk)
-                    .padding(.horizontal, 9).frame(height: 22)
-                    .background(Rectangle().fill(paper)).overlay(Rectangle().stroke(paperLine))
-                    .offset(y: 64)
-            }
-            HStack(spacing: 6) {
-                ForEach(0..<5) { _ in Circle().fill(P.white.opacity(0.9)).frame(width: 5, height: 5) }
-                Image(systemName: "arrowtriangle.right.fill").font(.system(size: 12)).foregroundStyle(P.landed)
-            }
+        HStack(spacing: 20) {
             VStack(alignment: .leading, spacing: 8) {
-                if recipients.isEmpty {
-                    SkyChip(text: "This Mac only", icon: "desktopcomputer", on: true)
-                } else {
-                    ForEach(recipients.prefix(3), id: \.self) { SkyChip(text: $0, icon: "building.2.fill") }
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(spacing: 4) {
+                        ForEach(0..<3) { _ in Circle().fill(OB.ink2.opacity(0.5)).frame(width: 4, height: 4) }
+                    }
+                    HStack(spacing: 6) {
+                        Rectangle().fill(OB.ink2.opacity(0.18)).frame(width: 26, height: 20)
+                        VStack(alignment: .leading, spacing: 4) {
+                            ForEach([42, 58, 30], id: \.self) { width in
+                                Rectangle().fill(OB.ink2.opacity(0.35)).frame(width: CGFloat(width), height: 2)
+                            }
+                        }
+                    }
                 }
+                .padding(8).frame(width: 120, alignment: .leading)
+                .background(OB.cardOn).overlay(Rectangle().strokeBorder(OB.line))
+                Text(privateApp.map { "Only \($0)" } ?? "Your screen")
+                    .font(.system(size: 13, weight: .medium)).foregroundStyle(OB.ink2)
             }
+            .accessibilityHidden(true)
+            HStack(spacing: 6) {
+                ForEach(0..<5) { index in
+                    Circle().fill(OB.ok).opacity(index == (flowing ? 4 : 0) ? 1 : 0.42).frame(width: 4, height: 4)
+                }
+                Image(systemName: "arrowtriangle.right.fill").font(.system(size: 10)).foregroundStyle(OB.ok)
+            }
+            .accessibilityHidden(true)
+            .onAppear {
+                if !reduceMotion && !isStatic { withAnimation(.easeOut(duration: 0.7)) { flowing = true } }
+            }
+            if let endpoint {
+                Button {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(endpoint, forType: .string)
+                    AccessibilityNotification.Announcement("Endpoint copied.").post()
+                } label: { chip }
+                .buttonStyle(OBFocusButton())
+                .help(endpoint)
+                .obControl("Copy endpoint for \(recipient)", hint: endpoint)
+            } else { chip }
         }
-        .environment(\.colorScheme, .light)
+        .padding(12).frame(maxWidth: .infinity, alignment: .leading)
+        .background(OB.card).overlay(Rectangle().strokeBorder(OB.line))
+    }
+
+    var chip: some View {
+        Label(recipient, systemImage: endpoint == nil ? "point.3.connected.trianglepath.dotted" : "document.on.document")
+            .font(OB.mono(13, weight: .semibold)).foregroundStyle(OB.ink)
+            .padding(8).background(OB.cardOn).overlay(Rectangle().strokeBorder(OB.line))
     }
 }
 

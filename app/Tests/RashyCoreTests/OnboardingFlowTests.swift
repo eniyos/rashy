@@ -19,9 +19,9 @@ private func apply(_ f: inout OnboardingFlow, _ m: Move, _ facts: OnboardingFlow
 @Test func threeStepsThenAnOptionalPractice() {
     #expect(OnboardingStep.allCases == [.agent, .share, .permissions, .voice, .practice])
     #expect(OnboardingStep.allCases.filter(\.isGate) == [.share, .permissions])
-    #expect(OnboardingTab.allCases.map(\.name) == ["Agent", "Permissions", "Voice"])
-    #expect(OnboardingStep.allCases.map(\.tab) == [.agent, .agent, .permissions, .voice, nil])
-    #expect(OnboardingFlow(step: .share).position == "Step 1 of 3")
+    #expect(OnboardingTab.allCases.map(\.name) == ["Agent", "Privacy", "Voice"])
+    #expect(OnboardingStep.allCases.map(\.tab) == [.agent, .permissions, .permissions, .voice, nil])
+    #expect(OnboardingFlow(step: .share).position == "Step 2 of 3")
     #expect(OnboardingFlow(step: .voice).position == "Step 3 of 3")
     for s in OnboardingStep.allCases { #expect(OnboardingStep(key: s.key) == s) }
     #expect(OnboardingStep(key: "welcome") == nil)
@@ -183,4 +183,18 @@ private func apply(_ f: inout OnboardingFlow, _ m: Move, _ facts: OnboardingFlow
         #expect(rows.firstIndex(of: .current) == g.firstIndex(of: false))
         #expect(zip(g, rows).allSatisfy { $0 == ($1 == .done) })
     }
+}
+
+@Test func stepperOnlyGoesBackToCompletedTabs() {
+    var flow = OnboardingFlow.walked(to: .voice)
+    let fromVoice = flow.goBack(to: .voice)
+    #expect(!fromVoice)
+    let toPrivacy = flow.goBack(to: .permissions)
+    #expect(toPrivacy)
+    #expect(flow.step == .share)
+    let ahead = flow.goBack(to: .voice)
+    #expect(!ahead)
+    let toAgent = flow.goBack(to: .agent)
+    #expect(toAgent)
+    #expect(flow.step == .agent)
 }
