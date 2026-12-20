@@ -1,5 +1,4 @@
 {
-  "_comment": "TODO(RASHY_DOMAIN): final bundle identifier and domain are decided later; see MIGRATION.md.",
-  "bundle_id": "ai.rashy.app.PLACEHOLDER",
+  "bundle_id": "ai.rashy.app",
   "fixture_bundle_id": "ai.rashy.fixture"
 }

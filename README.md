@@ -1,4 +1,3 @@
-<!-- TODO(RASHY_DOMAIN): confirm the final website domain and repository URLs; currently GitHub Pages and the GitHub repo. -->
 <h1 align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/rashy-logo-dark.png">
