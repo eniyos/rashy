@@ -1,5 +1,4 @@
 #!/bin/sh
-# TODO(RASHY_DOMAIN): confirm the final install URL, website domain and repository.
 # Install Rashy, the open-source voice and screen agent, in one line:
 #
 #   curl -fsSL https://eniyos.github.io/rashy/install.sh | sh

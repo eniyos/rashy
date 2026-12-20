@@ -15,7 +15,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 CONFIG = ROOT / "identity.json"
-TODO = "TODO(RASHY_DOMAIN): final bundle identifier; edit identity.json and regenerate."
 
 
 def bindings(identity: dict[str, str]) -> dict[Path, str]:
@@ -24,7 +23,6 @@ def bindings(identity: dict[str, str]) -> dict[Path, str]:
     return {
         ROOT / "src" / "rashy" / "identity.py": (
             '"""Generated from identity.json by scripts/generate_identity.py; do not edit."""\n\n'
-            f"# {TODO}\n"
             f'BUNDLE_ID = "{bundle}"\n'
             f'FIXTURE_BUNDLE_ID = "{fixture}"\n'
         ),
@@ -32,14 +30,12 @@ def bindings(identity: dict[str, str]) -> dict[Path, str]:
             "// Generated from identity.json by scripts/generate_identity.py; do not edit.\n\n"
             "/// Bundle identifiers, from identity.json.\n"
             "public enum Identity {\n"
-            f"    // {TODO}\n"
             f'    public static let bundleID = "{bundle}"\n'
             f'    public static let fixtureBundleID = "{fixture}"\n'
             "}\n"
         ),
         ROOT / "clients" / "linux" / "src" / "identity.rs": (
             "// Generated from identity.json by scripts/generate_identity.py; do not edit.\n\n"
-            f"// {TODO}\n"
             f'pub const DEFAULT_APP_ID: &str = "{bundle}";\n'
             f'pub const FIXTURE_BUNDLE_ID: &str = "{fixture}";\n'
         ),

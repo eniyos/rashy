@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def bundle_id() -> str:
-    """The bundle identifier from the repo's single identity config (TODO(RASHY_DOMAIN))."""
+    """The bundle identifier from the repo's single identity config."""
     return json.loads((ROOT / "identity.json").read_text(encoding="utf-8"))["bundle_id"]
 
 

@@ -21,9 +21,30 @@ def identity() -> dict:
     return json.loads((ROOT / "identity.json").read_text(encoding="utf-8"))
 
 
-def test_the_config_is_the_placeholder():
-    assert identity()["bundle_id"] == "ai.rashy.app.PLACEHOLDER"
-    assert "TODO(RASHY_DOMAIN)" in identity()["_comment"]
+def test_the_config_has_the_final_bundle_identifier():
+    assert identity()["bundle_id"] == "ai.rashy.app"
+    assert set(identity()) == {"bundle_id", "fixture_bundle_id"}
+
+
+# Built from parts so this file never matches itself.
+MARKERS = (b"TODO(" + b"RASHY_DOMAIN)", b"PLACE" + b"HOLDER")
+
+
+def test_no_placeholder_markers_remain():
+    listed = (
+        subprocess.run(["git", "-C", str(ROOT), "ls-files", "-z"], check=True, capture_output=True)
+        .stdout.decode("utf-8")
+        .split("\0")
+    )
+    offenders = []
+    for rel in filter(None, listed):
+        path = ROOT / rel
+        if not path.is_file():
+            continue
+        data = path.read_bytes()
+        if MARKERS[0] in data or MARKERS[1] in data:
+            offenders.append(rel)
+    assert offenders == [], offenders
 
 
 def test_generated_bindings_are_current():

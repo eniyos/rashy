@@ -113,7 +113,6 @@ def document() -> dict:
         "dataLicense": "CC0-1.0",
         "SPDXID": "SPDXRef-DOCUMENT",
         "name": f"rashy-{ver}",
-        # TODO(RASHY_DOMAIN): confirm the final SBOM namespace domain.
         "documentNamespace": f"https://github.com/eniyos/rashy/spdx/rashy-{ver}",
         "creationInfo": {
             "created": dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
