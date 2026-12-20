@@ -501,7 +501,7 @@ enum AppWindows {
             view = AnyView(DisclosureView(state: state, done: onboardingDone))
             title = "What Rashy sends"
         default:
-            view = AnyView(PopoverView(state: state).background(.regularMaterial))
+            view = AnyView(PopoverView(state: state).background(P.surface))
         }
         let host = NSHostingController(rootView: view)
         let w = NSWindow(contentViewController: host)
@@ -535,10 +535,10 @@ enum StatusIcon {
                         endAngle: atan2(18.43 - 16, 7.34 - 16) * 180 / .pi, clockwise: false)
             p.close()
             p.lineWidth = 1.4
-            NSColor.black.setStroke()
+            P.appKitInk.setStroke()
             p.stroke()
             if running {
-                NSColor(srgbRed: 1, green: 0.384, blue: 0.2, alpha: 1).setFill()
+                P.appKitAccent.setFill()
                 NSBezierPath(ovalIn: NSRect(x: 13, y: 13, width: 4, height: 4)).fill()
             }
             return true

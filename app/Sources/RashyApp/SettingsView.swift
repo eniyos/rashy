@@ -7,15 +7,15 @@ struct SettingsView: View {
     enum Pane: String, CaseIterable, Identifiable {
         case general = "General", voice = "Voice", models = "Models", safety = "Safety", shortcuts = "Shortcuts", privacy = "Privacy", about = "About"
         var id: String { rawValue }
-        var icon: (String, Color) {
+        var icon: (symbol: String, fill: Color, ink: Color) {
             switch self {
-            case .general: return ("gearshape.fill", .gray)
-            case .voice: return ("mic.fill", P.canopy)
-            case .models: return ("cpu", P.sky)
-            case .safety: return ("shield.fill", P.hold)
-            case .shortcuts: return ("command", .gray)
-            case .privacy: return ("lock.fill", P.landed)
-            case .about: return ("info", .gray)
+            case .general: return ("gearshape.fill", P.ink2, P.surface)
+            case .voice: return ("mic.fill", P.canopy, P.onAction)
+            case .models: return ("cpu", P.canopy, P.onAction)
+            case .safety: return ("shield.fill", P.hold, P.onAlert)
+            case .shortcuts: return ("command", P.ink2, P.surface)
+            case .privacy: return ("lock.fill", P.canopy, P.onAction)
+            case .about: return ("info", P.ink2, P.surface)
             }
         }
     }
@@ -36,12 +36,15 @@ struct SettingsView: View {
                 Label {
                     Text(p.rawValue).font(T.body)
                 } icon: {
-                    Image(systemName: p.icon.0).font(.system(size: 10, weight: .semibold)).foregroundStyle(.white)
+                    Image(systemName: p.icon.symbol).font(.system(size: 10, weight: .semibold)).foregroundStyle(p.icon.ink)
                         .frame(width: 20, height: 20)
-                        .background(Rectangle().fill(p.icon.1.opacity(0.85)))
+                        .background(Rectangle().fill(p.icon.fill))
                 }
                 .tag(p)
             }
+            .listStyle(.sidebar)
+            .scrollContentBackground(.hidden)
+            .background(P.surfaceSunken)
             .navigationSplitViewColumnWidth(170)
         } detail: {
             Group {
@@ -56,6 +59,8 @@ struct SettingsView: View {
                 }
             }
             .formStyle(.grouped)
+            .scrollContentBackground(.hidden)
+            .background(P.surface)
             .toggleStyle(CanopySwitch())
             .safeAreaInset(edge: .top, spacing: 0) {
                 Text((pane ?? .general).rawValue).font(T.title).foregroundStyle(P.ink)
@@ -378,7 +383,7 @@ struct SettingsView: View {
                         state.companion.open = s
                     }
                 }
-                if let note = state.openShortcutNote { Text(note).font(T.callout).foregroundStyle(P.cutaway) }
+                if let note = state.openShortcutNote { Text(note).font(T.callout).foregroundStyle(P.ink) }
                 LabeledContent("Stop everything") { Keycap(text: "Esc Esc") }
                 LabeledContent("Also stop with") {
                     ShortcutRecorder(current: state.companion.stop, others: [state.companion.talk, state.companion.open],
@@ -387,7 +392,7 @@ struct SettingsView: View {
                     }
                 }
                 LabeledContent("Confirm / cancel") { HStack { Keycap(text: "Return"); Keycap(text: "Esc") } }
-                if let note = state.shortcutNote { Text(note).font(T.callout).foregroundStyle(P.cutaway) }
+                if let note = state.shortcutNote { Text(note).font(T.callout).foregroundStyle(P.ink) }
                 Text("Esc twice always stops everything and cannot be changed. Shortcuts macOS already uses (Spotlight, screenshots, app switching and others) are refused.")
                     .font(T.callout).foregroundStyle(P.ink2)
                 if state.companion.talk != .defaultTalk {

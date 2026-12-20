@@ -329,7 +329,7 @@ struct ChatGPTSignInControls: View {
             }
         case .failed(let why):
             HStack(spacing: 8) {
-                Text(why).font(T.callout).foregroundStyle(P.cutaway).fixedSize(horizontal: false, vertical: true)
+                Text(why).font(T.callout).foregroundStyle(P.ink).fixedSize(horizontal: false, vertical: true)
                 if state.chatgptSignIn != .missing {
                     Button("Try again") { state.signInToChatGPT() }.buttonStyle(LinkButton())
                 }

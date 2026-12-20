@@ -39,7 +39,7 @@ struct BuddyGlyph: View {
                 EmptyView()
             }
         }
-        .foregroundStyle(.white)
+        .foregroundStyle(Theme.Palette.onAction)
         .position(x: 16, y: 16)
         .transition(.scale.combined(with: .opacity))
     }
@@ -101,12 +101,12 @@ public struct BuddyView: View {
             if state == .thinking {
                 ShimmerBand(time: time).frame(width: 28, height: 28).clipped().mask(DropShape())
             }
-            Ellipse().fill(.white.opacity(0.35)).frame(width: 9, height: 6)
+            Ellipse().fill(Theme.Palette.white.opacity(0.35)).frame(width: 9, height: 6)
                 .rotationEffect(.degrees(-45)).position(x: 12.5, y: 12.5)
             if Theme.Accessibility.increaseContrast {
                 DropShape().stroke(Theme.Palette.ink.opacity(0.6), lineWidth: 2.6)
             }
-            DropShape().stroke(.white.opacity(0.95), lineWidth: 1.6)
+            DropShape().stroke(Theme.Palette.white.opacity(0.95), lineWidth: 1.6)
             BuddyGlyph(state: state)
         }
         .frame(width: 28, height: 28)
@@ -128,7 +128,7 @@ struct ShimmerBand: View {
     let time: Double
     var body: some View {
         let phase: Double = time.truncatingRemainder(dividingBy: 1.1) / 1.1
-        let colors: [Color] = [Color.clear, Color.white.opacity(0.8), Theme.Palette.sky.opacity(0.5), Color.clear]
+        let colors: [Color] = [Color.clear, Theme.Palette.white.opacity(0.8), Theme.Palette.sky.opacity(0.5), Color.clear]
         let x: CGFloat = -24 + 48 * CGFloat(phase)
         return LinearGradient(colors: colors, startPoint: .leading, endPoint: .trailing)
             .frame(width: 14, height: 48)
@@ -170,7 +170,7 @@ public struct LabelPill: View {
         .padding(.leading, 10)
         .padding(.trailing, 4)
         .frame(height: 26)
-        .floatingSurface(Capsule(), material: .ultraThinMaterial)
+        .floatingSurface(Capsule())
         .fixedSize()
         .accessibilityElement(children: .combine)
         .accessibilityLabel("Rashy, \(text)")
@@ -238,7 +238,7 @@ public struct ConfirmPill: View {
         .padding(.leading, 6)
         .padding(.trailing, 6)
         .frame(height: 34)
-        .floatingSurface(Capsule(), material: .ultraThinMaterial)
+        .floatingSurface(Capsule())
         .fixedSize()
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Rashy wants to \(summary.lowercased()) in \(secs) seconds")
@@ -312,7 +312,7 @@ public struct SpeechBubble: View {
         .padding(.vertical, 9)
         .padding(.leading, 12 + (tailOnLeft ? 8 : 0))
         .padding(.trailing, 12 + (tailOnLeft ? 0 : 8))
-        .floatingSurface(BubbleShape(tailOnLeft: tailOnLeft), material: .regularMaterial)
+        .floatingSurface(BubbleShape(tailOnLeft: tailOnLeft))
         .opacity(bubble.opacity(at: time))
         .offset(y: -4 * (1 - bubble.opacity(at: time)))
         .accessibilityHidden(true)

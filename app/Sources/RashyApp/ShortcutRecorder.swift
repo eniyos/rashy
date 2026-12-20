@@ -29,7 +29,7 @@ struct ShortcutRecorder: View {
                 }
             }
             if let p = problem ?? current.flatMap({ ShortcutRules.conflict($0, others: others.compactMap { $0 }) }) {
-                Text(p.message).font(T.caption).foregroundStyle(p.blocking ? P.cutaway : P.hold)
+                Text(p.message).font(T.caption).foregroundStyle(p.blocking ? P.ink : P.ink2)
                     .multilineTextAlignment(.trailing).frame(maxWidth: 280, alignment: .trailing)
             }
         }

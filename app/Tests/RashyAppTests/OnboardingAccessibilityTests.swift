@@ -22,8 +22,10 @@ import Testing
     for stop in OB.skyLight { #expect(OB.contrast(OB.heroInkHex.light, stop) >= 4.5) }
     for stop in OB.skyDark { #expect(OB.contrast(OB.heroInkHex.dark, stop) >= 4.5) }
     // Buttons and selected borders against the page: 3:1 for non-text (WCAG 1.4.11).
-    #expect(OB.contrast(OB.actionHex.light, OB.surfaceHex.light) >= 3)
-    #expect(OB.contrast(OB.actionHex.dark, OB.surfaceHex.dark) >= 3)
+    #expect(OB.contrast(OB.focusHex.light, OB.surfaceHex.light) >= 3)
+    #expect(OB.contrast(OB.focusHex.dark, OB.surfaceHex.dark) >= 3)
+    #expect(OB.contrast(OB.focusHex.light, OB.cardOnHex.light) >= 3)
+    #expect(OB.contrast(OB.focusHex.dark, OB.cardOnHex.dark) >= 3)
     #expect(OB.contrast(OB.okHex.light, OB.cardHex.light) >= 3)
     #expect(OB.contrast(OB.okHex.dark, OB.cardHex.dark) >= 3)
 }

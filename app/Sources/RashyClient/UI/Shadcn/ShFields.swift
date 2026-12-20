@@ -71,8 +71,8 @@ public struct ShInputGroup<Trailing: View>: View {
                 Image(systemName: icon).foregroundStyle(P.ink2).accessibilityHidden(true)
             }
             Group {
-                if secure { SecureField(label, text: $text, prompt: prompt.map { Text($0) }) }
-                else { TextField(label, text: $text, prompt: prompt.map { Text($0) }) }
+                if secure { SecureField(label, text: $text, prompt: prompt.map { Text($0).foregroundStyle(P.ink2) }) }
+                else { TextField(label, text: $text, prompt: prompt.map { Text($0).foregroundStyle(P.ink2) }) }
             }
             .labelsHidden()
             .textFieldStyle(.plain)
@@ -82,11 +82,12 @@ public struct ShInputGroup<Trailing: View>: View {
         }
         .font(mono ? T.mono : T.body)
         .foregroundStyle(P.ink)
+        .tint(P.focus)
         .padding(.horizontal, S.s8)
         .frame(minHeight: 32)
         .background(P.elevated)
         .overlay {
-            Rectangle().strokeBorder(invalid ? P.cutaway : focused ? P.landed : P.hairline,
+            Rectangle().strokeBorder(invalid ? P.cutaway : focused ? P.focus : P.hairline,
                                      lineWidth: focused ? 2 : 1).allowsHitTesting(false)
         }
         .opacity(enabled ? 1 : 0.55)
@@ -125,12 +126,12 @@ public struct ShTextArea: View {
 
     public var body: some View {
         TextEditor(text: $text)
-            .font(T.body).foregroundStyle(P.ink).scrollContentBackground(.hidden)
+            .font(T.body).foregroundStyle(P.ink).scrollContentBackground(.hidden).tint(P.focus)
             .padding(S.s4)
             .frame(minHeight: 72)
             .background(P.elevated)
             .focused($focused)
-            .overlay(Rectangle().strokeBorder(focused ? P.landed : P.hairline, lineWidth: focused ? 2 : 1)
+            .overlay(Rectangle().strokeBorder(focused ? P.focus : P.hairline, lineWidth: focused ? 2 : 1)
                 .allowsHitTesting(false))
             .accessibilityLabel(label)
     }

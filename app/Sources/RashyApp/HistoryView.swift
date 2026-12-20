@@ -39,7 +39,7 @@ struct HistoryView: View {
     var body: some View {
         HStack(spacing: 0) {
             sidebar.frame(width: 230)
-            Divider()
+            Divider().overlay(P.hairline)
             if let t = Self.detailTask(from: state.tasks, matching: query, selection: selection) {
                 detail(t)
             } else {
@@ -74,10 +74,12 @@ struct HistoryView: View {
             .padding(Theme.Space.s12)
             List(selection: $selection) {
                 ForEach(groups, id: \.0) { g in
-                    Section(g.0) {
+                    Section {
                         ForEach(g.1) { t in
                             row(t).tag(t.id).contextMenu { taskActions(t) }
                         }
+                    } header: {
+                        Text(g.0).foregroundStyle(P.ink2)
                     }
                 }
             }
@@ -91,7 +93,7 @@ struct HistoryView: View {
         HStack(spacing: 8) {
             StepGlyph(status: t.state == "active" ? .active : t.landed ? .done : .failed)
             VStack(alignment: .leading, spacing: 1) {
-                Text(t.title).font(T.body).lineLimit(1)
+                Text(t.title).font(T.body).foregroundStyle(P.ink).lineLimit(1)
                 Text(t.started.formatted(date: .omitted, time: .shortened)).font(T.caption).foregroundStyle(P.ink3)
             }
             Spacer()
@@ -176,7 +178,7 @@ struct HistoryView: View {
     }
 
     static let clockNames = ["See", "Send", "Think", "Act", "App", "Check"]
-    static let clockColors: [Color] = [P.ink3, P.ink3.opacity(0.5), P.canopy, P.canopyHi.opacity(0.6), P.sky, P.sky.opacity(0.45)]
+    static let clockColors: [Color] = [P.ink3, P.ink3.opacity(0.5), P.canopy, P.canopy.opacity(0.6), P.sky, P.sky.opacity(0.45)]
 
     var legend: some View {
         HStack(spacing: 12) {
@@ -224,7 +226,7 @@ struct HistoryView: View {
                 }
                 .frame(width: width, height: 10, alignment: .leading)
                 if let waited = s.waitedMs, waited > 0 {
-                    Text(String(format: "waited %.1f s for you", waited / 1000)).font(.system(size: 9.5)).foregroundStyle(P.hold)
+                    Text(String(format: "waited %.1f s for you", waited / 1000)).font(.system(size: 9.5)).foregroundStyle(P.ink2)
                 }
             }
             .help(zip(Self.clockNames, values).map { "\($0) \(Int($1)) ms" }.joined(separator: "  "))

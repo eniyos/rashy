@@ -4,6 +4,8 @@ import ImageIO
 import SwiftUI
 import UniformTypeIdentifiers
 
+private typealias P = Theme.Palette
+
 /// Offscreen pictures of the drawing layer, for tests and the screenshot
 /// tool (`rashy-client draw-shots`). Nothing on screen is read: the background is a
 /// picture of FixtureApp that FixtureApp rendered itself.
@@ -16,26 +18,25 @@ struct FixtureWindow: View {
         VStack(spacing: 0) {
             ZStack {
                 HStack(spacing: 8) {
-                    ForEach([Color(red: 1, green: 0.37, blue: 0.34), Color(red: 1, green: 0.74, blue: 0.18),
-                             Color(red: 0.16, green: 0.79, blue: 0.25)], id: \.self) { c in
+                    ForEach(P.windowDots, id: \.self) { c in
                         Circle().fill(c).frame(width: 12, height: 12)
                     }
                     Spacer()
                 }
                 .padding(.leading, 12)
-                Text("FixtureApp").font(.system(size: 13, weight: .semibold)).foregroundStyle(dark ? Color(white: 0.85) : Color(white: 0.25))
+                Text("FixtureApp").font(.system(size: 13, weight: .semibold)).foregroundStyle(P.ink)
             }
             .frame(width: 420, height: 28)
-            .background(dark ? Color(white: 0.2) : Color(white: 0.93))
+            .background(P.surfaceSunken)
             if let image {
                 Image(decorative: image, scale: scale).resizable().frame(width: 420, height: 340)
             } else {
-                Rectangle().fill(dark ? Color(white: 0.15) : .white).frame(width: 420, height: 340)
+                Rectangle().fill(P.elevated).frame(width: 420, height: 340)
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color.black.opacity(0.18), lineWidth: 0.5))
-        .shadow(color: .black.opacity(0.28), radius: 18, y: 10)
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(P.black.opacity(0.18), lineWidth: 0.5))
+        .shadow(color: P.black.opacity(0.28), radius: 18, y: 10)
     }
 }
 
@@ -96,8 +97,7 @@ public enum DrawShots {
             tip = c
         }
         let view = ZStack(alignment: .topLeading) {
-            LinearGradient(colors: s.dark ? [Color(white: 0.16), Theme.Palette.stratos] : [Color(red: 0.80, green: 0.86, blue: 0.95),
-                                                                                         Color(red: 0.97, green: 0.84, blue: 0.75)],
+            LinearGradient(colors: [P.surfaceSunken, P.surface],
                            startPoint: .topLeading, endPoint: .bottomTrailing)
             FixtureWindow(image: fixture, scale: scale, dark: s.dark)
                 .offset(x: windowOrigin.x, y: windowOrigin.y)
@@ -127,7 +127,7 @@ public enum DrawShots {
             if let background {
                 Image(decorative: background, scale: scale).resizable().frame(width: size.width, height: size.height)
             } else {
-                Rectangle().fill(dark ? Color(white: 0.12) : Color(white: 0.96))
+                Rectangle().fill(P.surface)
             }
             DrawLayerContent(items: items, time: time, bounds: bounds, hover: hover, pointer: CGPoint(x: size.width - 40, y: 40),
                              reduceMotion: reduceMotion)

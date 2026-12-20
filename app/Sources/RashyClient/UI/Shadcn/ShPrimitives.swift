@@ -28,7 +28,8 @@ public struct ShButtonStyle: ButtonStyle {
 
         var foreground: Color {
             switch variant {
-            case .default, .destructive: return P.onAction
+            case .default: return P.onAction
+            case .destructive: return P.onAlert
             case .link: return P.landed
             default: return P.ink
             }
@@ -55,11 +56,13 @@ public struct ShButtonStyle: ButtonStyle {
                 .overlay {
                     if variant == .outline || variant == .secondary {
                         Rectangle().strokeBorder(P.hairline, lineWidth: 1).allowsHitTesting(false)
+                    } else if variant == .default || variant == .destructive {
+                        Rectangle().strokeBorder(variant == .default ? P.focus : P.ink2, lineWidth: 1).allowsHitTesting(false)
                     }
                 }
                 .overlay {
                     if enabled && (configuration.isPressed || hovered) && variant != .link {
-                        Rectangle().fill(P.onAction.opacity(configuration.isPressed ? 0.18 : 0.06))
+                        Rectangle().fill(P.black.opacity(configuration.isPressed ? 0.12 : 0.06))
                             .allowsHitTesting(false)
                     }
                 }
@@ -82,7 +85,7 @@ public struct ShBadge: View {
 
     public var body: some View {
         Text(title).font(T.monoStrong)
-            .foregroundStyle(variant == .default ? P.landed : P.ink)
+            .foregroundStyle(P.ink)
             .padding(.horizontal, S.s6).padding(.vertical, S.s4)
             .background(variant == .default ? P.canopySoft : variant == .destructive ? P.hold.opacity(0.19) : P.surfaceSunken)
             .overlay(Rectangle().strokeBorder(variant == .outline ? P.hairlineStrong : P.hairline, lineWidth: 1))

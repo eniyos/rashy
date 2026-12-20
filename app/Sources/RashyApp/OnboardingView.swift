@@ -29,7 +29,6 @@ struct OnboardingView: View {
     @ViewState var launchAtLogin = false
     @ViewState var launchNote: String?
     @Environment(\.accessibilityReduceMotion) var reduceMotion
-    @Environment(\.colorScheme) var scheme
     @Environment(\.onboardingStatic) var isStatic
     @ScaledMetric(relativeTo: .largeTitle) var titleSize: CGFloat = 28
     @ScaledMetric(relativeTo: .title3) var subtitleSize: CGFloat = 15
@@ -590,7 +589,7 @@ struct OnboardingView: View {
 
     @ViewBuilder var hero: some View {
         ZStack {
-            OB.sky(scheme)
+            OB.sky
             switch flow.step {
             case .agent, .voice: EmptyView()
             case .share: ShareArt(recipients: state.shownRecipients, privateApp: state.captureMode == .app ? (state.sharedApp ?? "One app") : nil)

@@ -6,11 +6,11 @@ import SwiftUI
 // Decorative art for the onboarding sky band.
 // All of it is hidden from VoiceOver; every fact it shows is also in text.
 
-private let paper = Color(nsColor: NSColor(hex: 0xFFFFFF))
-private let paperInk = Color(nsColor: NSColor(hex: 0x242424))
-private let paperInk2 = Color(nsColor: NSColor(hex: 0x6B6B6B))
-private let paperLine = Color(nsColor: NSColor(hex: 0xD2D2D2))
-private let orange = Color(nsColor: NSColor(hex: 0x3D6B58))
+private let paper = P.white
+private let paperInk = P.onAction
+private let paperInk2 = P.paperCaption
+private let paperLine = P.paperBorder
+private let sage = P.canopy
 
 /// White chip on the sky, with an optional selected ring and check.
 private struct SkyChip: View {
@@ -21,12 +21,12 @@ private struct SkyChip: View {
         HStack(spacing: 6) {
             if let icon { Image(systemName: icon).font(.system(size: 12, weight: .semibold)) }
             Text(text).font(.system(size: 13, weight: .semibold))
-            if on { Image(systemName: "checkmark.circle.fill").font(.system(size: 12, weight: .bold)).foregroundStyle(orange) }
+            if on { Image(systemName: "checkmark.circle.fill").font(.system(size: 12, weight: .bold)).foregroundStyle(sage) }
         }
         .foregroundStyle(paperInk)
         .padding(.horizontal, 13).frame(height: 32)
         .background(Rectangle().fill(paper.opacity(on ? 1 : 0.9)))
-        .overlay(Rectangle().stroke(on ? orange : paperLine, lineWidth: on ? 2 : 1))
+        .overlay(Rectangle().stroke(on ? sage : paperLine, lineWidth: on ? 2 : 1))
         .fixedSize()
     }
 }
@@ -39,8 +39,8 @@ private struct MiniWindow<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 5) {
-                ForEach([0xFF5F57, 0xFEBC2E, 0x28C840] as [UInt32], id: \.self) {
-                    Circle().fill(Color(nsColor: NSColor(hex: $0))).frame(width: 8, height: 8)
+                ForEach(P.windowDots, id: \.self) {
+                    Circle().fill($0).frame(width: 8, height: 8)
                 }
             }
             .padding(.leading, 10).padding(.top, 9)
@@ -66,14 +66,14 @@ struct ShareArt: View {
             ZStack {
                 if privateApp != nil {
                     // Every other window is blacked out before anything is sent.
-                    Rectangle().fill(Color.black.opacity(0.82))
+                    Rectangle().fill(P.black.opacity(0.82))
                         .frame(width: 150, height: 96).offset(x: -46, y: -18)
-                    Rectangle().fill(Color.black.opacity(0.82))
+                    Rectangle().fill(P.black.opacity(0.82))
                         .frame(width: 120, height: 80).offset(x: 62, y: 26)
                 }
                 MiniWindow(width: 190, height: 112) {
                     HStack(alignment: .top, spacing: 8) {
-                        Rectangle().fill(Color.black.opacity(0.06)).frame(width: 56, height: 72)
+                        Rectangle().fill(P.black.opacity(0.06)).frame(width: 56, height: 72)
                         lines([96, 80, 104, 60])
                     }
                     .padding(10)
@@ -85,8 +85,8 @@ struct ShareArt: View {
                     .offset(y: 64)
             }
             HStack(spacing: 6) {
-                ForEach(0..<5) { _ in Circle().fill(Color.white.opacity(0.9)).frame(width: 5, height: 5) }
-                Image(systemName: "arrowtriangle.right.fill").font(.system(size: 12)).foregroundStyle(.white)
+                ForEach(0..<5) { _ in Circle().fill(P.white.opacity(0.9)).frame(width: 5, height: 5) }
+                Image(systemName: "arrowtriangle.right.fill").font(.system(size: 12)).foregroundStyle(P.landed)
             }
             VStack(alignment: .leading, spacing: 8) {
                 if recipients.isEmpty {
@@ -119,7 +119,7 @@ struct PermissionsArt: View {
                 .overlay(alignment: .topTrailing) {
                     Image(systemName: on ? "checkmark.circle.fill" : "circle.dashed")
                         .font(.system(size: 20, weight: .bold))
-                        .foregroundStyle(on ? Color(nsColor: NSColor(hex: 0x137A50)) : paperInk2)
+                        .foregroundStyle(on ? P.onAction : paperInk2)
                         .background(Circle().fill(paper))
                         .offset(x: 7, y: -7)
                 }
@@ -166,8 +166,8 @@ struct PracticeStage: View {
             Color.clear
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 5) {
-                    ForEach([0xFF5F57, 0xFEBC2E, 0x28C840] as [UInt32], id: \.self) {
-                        Circle().fill(Color(nsColor: NSColor(hex: $0))).frame(width: 9, height: 9)
+                    ForEach(P.windowDots, id: \.self) {
+                        Circle().fill($0).frame(width: 9, height: 9)
                     }
                     Text("Practice: Directory").font(.system(size: 13, weight: .semibold)).foregroundStyle(paperInk).padding(.leading, 8)
                 }
@@ -180,17 +180,17 @@ struct PracticeStage: View {
                     }
                     .padding(.horizontal, 9).frame(width: 230, height: 28)
                     .background(RoundedRectangle(cornerRadius: 7).fill(paper))
-                    .overlay(RoundedRectangle(cornerRadius: 7).stroke(phase == .clickField || phase == .typing ? orange : paperLine,
+                    .overlay(RoundedRectangle(cornerRadius: 7).stroke(phase == .clickField || phase == .typing ? sage : paperLine,
                                                                       lineWidth: phase == .clickField || phase == .typing ? 2 : 1))
                     Text("Search").font(.system(size: 13, weight: .semibold)).foregroundStyle(paperInk)
                         .frame(width: 76, height: 28)
-                        .background(RoundedRectangle(cornerRadius: 7).fill(Color(nsColor: NSColor(hex: 0xEEF0F3))))
-                        .overlay(RoundedRectangle(cornerRadius: 7).stroke(phase == .pressSearch ? orange : paperLine,
+                        .background(RoundedRectangle(cornerRadius: 7).fill(P.paperRecess))
+                        .overlay(RoundedRectangle(cornerRadius: 7).stroke(phase == .pressSearch ? sage : paperLine,
                                                                           lineWidth: phase == .pressSearch ? 2 : 1))
                 }
                 HStack(spacing: 6) {
                     if phase == .done {
-                        Image(systemName: "checkmark.circle.fill").foregroundStyle(Color(nsColor: NSColor(hex: 0x137A50)))
+                        Image(systemName: "checkmark.circle.fill").foregroundStyle(P.onAction)
                     }
                     Text(result).font(.system(size: 12, design: .monospaced)).foregroundStyle(paperInk2)
                 }
@@ -213,9 +213,9 @@ struct PracticeStage: View {
                 .frame(width: 28, height: 28)
                 .offset(x: target.x - 4, y: target.y - 4)
             if phase.running && phase != .asked {
-                Text(phase.caption).font(.system(size: 12, weight: .semibold)).foregroundStyle(.white)
+                Text(phase.caption).font(.system(size: 12, weight: .semibold)).foregroundStyle(P.onAction)
                     .padding(.horizontal, 10).frame(height: 26)
-                    .background(Rectangle().fill(orange))
+                    .background(Rectangle().fill(sage))
                     .fixedSize()
                     .offset(x: target.x + 30, y: target.y + 22)
             }

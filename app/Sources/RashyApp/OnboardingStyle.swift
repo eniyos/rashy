@@ -6,43 +6,33 @@ import SwiftUI
 /// (4.5:1) in light and dark. The colours are hex pairs so the contrast test
 /// can check the exact values drawn.
 enum OB {
-    struct Pair: Equatable { let light: UInt32, dark: UInt32 }
+    private typealias P = Theme.Palette
+    typealias Pair = Theme.Palette.Swatch
 
-    // Text and surfaces — site palette: warm canvas, white cards, sage accent.
-    static let inkHex = Pair(light: 0x242424, dark: 0xFFFFFF)
-    static let ink2Hex = Pair(light: 0x6B6B6B, dark: 0xB8BCC4)
-    static let surfaceHex = Pair(light: 0xF8F8F8, dark: 0x1F2229)
-    static let cardHex = Pair(light: 0xFFFFFF, dark: 0x262B35)
-    static let cardOnHex = Pair(light: 0xEAF3EE, dark: 0x233A30)
-    /// Buttons and the selected border: deep sage so white text passes AA in both modes.
-    static let actionHex = Pair(light: 0x3D6B58, dark: 0x4F806B)
-    static let actionTextHex = Pair(light: 0xFFFFFF, dark: 0xFFFFFF)
-    /// Accent text (links, "Selected"): on surface and card.
-    static let accentTextHex = Pair(light: 0x2F604C, dark: 0x8CC3AE)
-    /// Granted.
-    static let okHex = Pair(light: 0x2F604C, dark: 0x7FC7A8)
-    static let lineHex = Pair(light: 0xD2D2D2, dark: 0x3B414D)
-    /// Hero text on the sky band.
-    static let heroInkHex = Pair(light: 0x242424, dark: 0xFFFFFF)
+    static let inkHex = P.Values.heading
+    static let ink2Hex = P.Values.caption
+    static let surfaceHex = P.Values.canvas
+    static let cardHex = P.Values.elevated
+    static let cardOnHex = P.Values.recessed
+    static let actionHex = P.Values.sage
+    static let actionTextHex = P.Values.onSage
+    static let focusHex = P.Values.focus
+    static let accentTextHex = P.Values.accentText
+    static let okHex = accentTextHex
+    static let heroInkHex = inkHex
 
-    static func color(_ p: Pair) -> Color {
-        Color(nsColor: NSColor(name: nil) { app in
-            let dark = app.bestMatch(from: [.darkAqua, .vibrantDark, .accessibilityHighContrastDarkAqua]) != nil
-            return NSColor(hex: dark ? p.dark : p.light)
-        })
-    }
-
-    static let ink = color(inkHex)
-    static let ink2 = color(ink2Hex)
-    static let surface = color(surfaceHex)
-    static let card = color(cardHex)
-    static let cardOn = color(cardOnHex)
-    static let action = color(actionHex)
-    static let actionText = color(actionTextHex)
-    static let accentText = color(accentTextHex)
-    static let ok = color(okHex)
-    static let line = color(lineHex)
-    static let heroInk = color(heroInkHex)
+    static let ink = P.ink
+    static let ink2 = P.ink2
+    static let surface = P.surface
+    static let card = P.elevated
+    static let cardOn = P.surfaceSunken
+    static let action = P.canopy
+    static let actionText = P.onAction
+    static let accentText = P.landed
+    static let ok = P.landed
+    static let line = P.hairline
+    static let focus = P.focus
+    static let heroInk = P.ink
 
     /// Site type: editorial serif display, system sans body, mono eyebrows.
     static func display(_ size: CGFloat, weight: Font.Weight = .regular) -> Font { .system(size: size, weight: weight, design: .serif) }
@@ -68,15 +58,9 @@ enum OB {
         ("button text", actionTextHex, actionHex),
     ]
 
-    /// The sky band: day in light mode, dusk in dark mode. Hero text sits on
-    /// its lightest (light) or darkest (dark) stop; both are checked.
-    static let skyLight: [UInt32] = [0xB7D2C5, 0xD6E5DD, 0xF1F3EF, 0xEFE3D8]
-    static let skyDark: [UInt32] = [0x172620, 0x22352D, 0x2D443B, 0x3F352D]
-
-    static func sky(_ scheme: ColorScheme) -> LinearGradient {
-        LinearGradient(colors: (scheme == .dark ? skyDark : skyLight).map { Color(nsColor: NSColor(hex: $0)) },
-                       startPoint: .top, endPoint: .bottom)
-    }
+    static let skyLight = P.Values.artBand.map(\.light)
+    static let skyDark = P.Values.artBand.map(\.dark)
+    static let sky = Theme.Gradient.altitude
 
     // MARK: - WCAG
 
@@ -91,13 +75,6 @@ enum OB {
     static func contrast(_ a: UInt32, _ b: UInt32) -> Double {
         let la = luminance(a), lb = luminance(b)
         return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
-    }
-}
-
-extension NSColor {
-    convenience init(hex: UInt32) {
-        self.init(srgbRed: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255,
-                  blue: CGFloat(hex & 0xFF) / 255, alpha: 1)
     }
 }
 
@@ -139,6 +116,7 @@ struct OBPrimaryButton: ButtonStyle {
             .padding(.horizontal, 22)
             .frame(minHeight: 40)
             .background(Rectangle().fill(OB.action))
+            .overlay(Rectangle().strokeBorder(OB.focus, lineWidth: 1).allowsHitTesting(false))
             .opacity(enabled ? (configuration.isPressed ? 0.9 : 1) : 0.45)
             .contentShape(Rectangle())
     }
@@ -211,7 +189,7 @@ struct OBChoiceCard: View {
             .padding(12)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background(Rectangle().fill(selected ? OB.cardOn : OB.card))
-            .overlay(Rectangle().stroke(selected ? OB.action : OB.line, lineWidth: selected ? 2 : 1))
+            .overlay(Rectangle().stroke(selected ? OB.focus : OB.line, lineWidth: selected ? 2 : 1))
             .contentShape(Rectangle())
             .opacity(enabled ? 1 : 0.6)
         }
@@ -278,7 +256,7 @@ struct OBSwitch: View {
                 ZStack(alignment: isOn ? .trailing : .leading) {
                     Rectangle().fill(isOn ? OB.action : OB.card).frame(width: 38, height: 22)
                         .overlay(Rectangle().stroke(isOn ? OB.action : OB.line, lineWidth: 1))
-                    Rectangle().fill(isOn ? .white : OB.ink2).frame(width: 16, height: 16).padding(3)
+                    Rectangle().fill(isOn ? OB.actionText : OB.ink2).frame(width: 16, height: 16).padding(3)
                 }
             }
             .contentShape(Rectangle())

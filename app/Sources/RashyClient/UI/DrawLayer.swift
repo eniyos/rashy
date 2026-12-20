@@ -2,6 +2,8 @@ import AppKit
 import RashyCore
 import SwiftUI
 
+private typealias P = Theme.Palette
+
 /// Sizes shared by the renderer and the click test, so a click lands on what
 /// is drawn.
 enum DrawMetrics {
@@ -103,10 +105,8 @@ enum DrawMetrics {
 }
 
 extension DrawItem {
-    var color: Color {
-        if let c = DrawColor.rgba(spec.color) { return Color(.sRGB, red: c.r, green: c.g, blue: c.b, opacity: c.a) }
-        return Theme.Palette.canopy
-    }
+    var drawingSwatch: (fill: Color, text: Color) { P.drawing(DrawColor.rgba(spec.color)) }
+    var color: Color { drawingSwatch.fill }
 
     var lineWidth: CGFloat {
         if let w = spec.width { return CGFloat(w) }
@@ -233,7 +233,7 @@ enum DrawRenderer {
         case .step:
             badge(item, in: &c, progress: k, reduce: reduce, bounds: bounds)
         case .label:
-            pill(item.spec.text ?? "", icon: item.spec.icon, at: item.place.anchor, color: color, in: &c)
+            pill(item.spec.text ?? "", icon: item.spec.icon, at: item.place.anchor, color: color, textColor: item.drawingSwatch.text, in: &c)
         case .text:
             text(item.spec.text ?? "", at: item.place.anchor, color: color, in: &c)
         default:
@@ -248,7 +248,7 @@ enum DrawRenderer {
                 l.addFilter(.blur(radius: 5))
                 l.stroke(path, with: .color(color.opacity(0.55)), style: StrokeStyle(lineWidth: w + 5, lineCap: .round, lineJoin: .round))
             }
-            c.stroke(path, with: .color(.black.opacity(0.28)), style: StrokeStyle(lineWidth: w + 2.5, lineCap: .round, lineJoin: .round))
+            c.stroke(path, with: .color(P.black.opacity(0.28)), style: StrokeStyle(lineWidth: w + 2.5, lineCap: .round, lineJoin: .round))
             c.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: w, lineCap: .round, lineJoin: .round))
             if (item.spec.shape == .box || item.spec.shape == .highlight), k >= 1 {
                 c.fill(full, with: .color(color.opacity(0.08)))
@@ -261,7 +261,8 @@ enum DrawRenderer {
             if let label = item.spec.text, !label.isEmpty, k > 0.6 {
                 var l = c
                 l.opacity = alpha * min(1, (k - 0.6) / 0.4)
-                pill(label, icon: nil, at: DrawMetrics.labelAnchor(for: item, bounds: bounds), color: color, in: &l)
+                pill(label, icon: nil, at: DrawMetrics.labelAnchor(for: item, bounds: bounds), color: color,
+                     textColor: item.drawingSwatch.text, in: &l)
             }
         }
         if hover { closeButton(DrawMetrics.closeRect(for: item), in: &ctx) }
@@ -277,35 +278,35 @@ enum DrawRenderer {
         tip.addLine(to: l)
         tip.addLine(to: r)
         tip.closeSubpath()
-        c.stroke(tip, with: .color(.black.opacity(0.28)), style: StrokeStyle(lineWidth: 2.5, lineJoin: .round))
+        c.stroke(tip, with: .color(P.black.opacity(0.28)), style: StrokeStyle(lineWidth: 2.5, lineJoin: .round))
         c.fill(tip, with: .color(color))
     }
 
-    static func pill(_ text: String, icon: String?, at anchor: CGPoint, color: Color, in c: inout GraphicsContext) {
+    static func pill(_ text: String, icon: String?, at anchor: CGPoint, color: Color, textColor: Color, in c: inout GraphicsContext) {
         guard !text.isEmpty else { return }
         let r = DrawMetrics.labelRect(text, icon: icon, at: anchor)
         let shape = Path(roundedRect: r, cornerRadius: r.height / 2)
         c.drawLayer { l in
-            l.addFilter(.shadow(color: .black.opacity(0.25), radius: 4, y: 2))
+            l.addFilter(.shadow(color: P.black.opacity(0.25), radius: 4, y: 2))
             l.fill(shape, with: .color(color))
         }
-        c.stroke(shape, with: .color(.white.opacity(0.85)), lineWidth: 1)
+        c.stroke(shape, with: .color(P.white.opacity(0.85)), lineWidth: 1)
         var x = r.minX + 8
-        mark(at: CGPoint(x: x + DrawMetrics.mark / 2, y: r.midY), disc: .white, ink: color, in: &c)
+        mark(at: CGPoint(x: x + DrawMetrics.mark / 2, y: r.midY), disc: P.white, ink: P.onAction, in: &c)
         x += DrawMetrics.markSpan + 2
         if let icon {
             let img = c.resolve(Image(systemName: icon))
             c.draw(img, in: CGRect(x: x, y: r.midY - 7, width: 14, height: 14))
             x += 18
         }
-        let t = c.resolve(Text(text).font(Font(DrawMetrics.labelFont)).foregroundColor(.white))
+        let t = c.resolve(Text(text).font(Font(DrawMetrics.labelFont)).foregroundColor(textColor))
         c.draw(t, at: CGPoint(x: x, y: r.midY), anchor: .leading)
     }
 
     static func text(_ s: String, at p: CGPoint, color: Color, in c: inout GraphicsContext) {
-        mark(at: CGPoint(x: p.x + DrawMetrics.mark / 2, y: p.y), disc: color, ink: .white, in: &c)
+        mark(at: CGPoint(x: p.x + DrawMetrics.mark / 2, y: p.y), disc: color, ink: P.white, in: &c)
         var l = c
-        l.addFilter(.shadow(color: .black.opacity(0.55), radius: 2))
+        l.addFilter(.shadow(color: P.black.opacity(0.55), radius: 2))
         l.draw(l.resolve(Text(s).font(Font(DrawMetrics.textFont)).foregroundColor(color)),
                at: CGPoint(x: p.x + DrawMetrics.markSpan, y: p.y), anchor: .leading)
     }
@@ -326,32 +327,32 @@ enum DrawRenderer {
         let d = DrawMetrics.badge * s
         let r = CGRect(x: p.x - d / 2, y: p.y - d / 2, width: d, height: d)
         c.drawLayer { l in
-            l.addFilter(.shadow(color: .black.opacity(0.3), radius: 4, y: 2))
+            l.addFilter(.shadow(color: P.black.opacity(0.3), radius: 4, y: 2))
             l.fill(Path(ellipseIn: r), with: .color(item.color))
         }
-        c.stroke(Path(ellipseIn: r), with: .color(.white), lineWidth: 2)
-        let n = c.resolve(Text("\(item.spec.step ?? 1)").font(.system(size: 13 * s, weight: .bold, design: .rounded)).foregroundColor(.white))
+        c.stroke(Path(ellipseIn: r), with: .color(P.white), lineWidth: 2)
+        let n = c.resolve(Text("\(item.spec.step ?? 1)").font(.system(size: 13 * s, weight: .bold, design: .rounded)).foregroundColor(item.drawingSwatch.text))
         c.draw(n, at: p)
         if let label = item.spec.text, !label.isEmpty, k > 0.5 {
             var a = DrawMetrics.labelAnchor(for: item, bounds: bounds)
             if item.spec.icon != nil { a.x += 9 }
-            pill(label, icon: item.spec.icon, at: a, color: item.color, in: &c)
+            pill(label, icon: item.spec.icon, at: a, color: item.color, textColor: item.drawingSwatch.text, in: &c)
         }
     }
 
     static func closeButton(_ r: CGRect, in c: inout GraphicsContext) {
         c.drawLayer { l in
-            l.addFilter(.shadow(color: .black.opacity(0.3), radius: 3, y: 1))
-            l.fill(Path(ellipseIn: r), with: .color(Color(nsColor: .windowBackgroundColor).opacity(0.95)))
+            l.addFilter(.shadow(color: P.black.opacity(0.3), radius: 3, y: 1))
+            l.fill(Path(ellipseIn: r), with: .color(P.surface.opacity(0.95)))
         }
-        c.stroke(Path(ellipseIn: r), with: .color(.primary.opacity(0.15)), lineWidth: 0.5)
+        c.stroke(Path(ellipseIn: r), with: .color(P.ink.opacity(0.15)), lineWidth: 0.5)
         var x = Path()
         let i = r.insetBy(dx: 5.5, dy: 5.5)
         x.move(to: CGPoint(x: i.minX, y: i.minY))
         x.addLine(to: CGPoint(x: i.maxX, y: i.maxY))
         x.move(to: CGPoint(x: i.maxX, y: i.minY))
         x.addLine(to: CGPoint(x: i.minX, y: i.maxY))
-        c.stroke(x, with: .color(.primary.opacity(0.8)), style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
+        c.stroke(x, with: .color(P.ink.opacity(0.8)), style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
     }
 
     /// A thin dashed line from a card to what it is about.
@@ -506,7 +507,7 @@ struct AnswerCard: View {
             }
         case .numbered(let n, let t):
             HStack(alignment: .firstTextBaseline, spacing: 7) {
-                Text("\(n)").font(.system(size: 11, weight: .bold, design: .rounded)).foregroundStyle(.white)
+                Text("\(n)").font(.system(size: 11, weight: .bold, design: .rounded)).foregroundStyle(P.onAction)
                     .frame(width: 18, height: 18).background(Circle().fill(accent))
                 inline(t).font(.system(size: 13)).foregroundStyle(Theme.Palette.ink).fixedSize(horizontal: false, vertical: true)
             }
@@ -516,7 +517,7 @@ struct AnswerCard: View {
                 .padding(8)
                 .background(RoundedRectangle(cornerRadius: 6).fill(Theme.Palette.surfaceSunken))
         case .rule:
-            Divider()
+            ShSeparator()
         }
     }
 }

@@ -10,7 +10,7 @@ struct DropMark: View {
     var size: CGFloat = 16
     var body: some View {
         DropShape().fill(Theme.Gradient.body(for: .idle))
-            .overlay(DropShape().stroke(.white.opacity(0.9), lineWidth: 1))
+            .overlay(DropShape().stroke(P.white.opacity(0.9), lineWidth: 1))
             .frame(width: size, height: size)
             .accessibilityHidden(true)
     }
@@ -26,11 +26,11 @@ struct Keycap: View {
             .padding(.horizontal, 6)
             .frame(height: 20)
             .background(Rectangle().fill(P.elevated))
-            .overlay(Rectangle().stroke(lit ? P.canopyDeep : P.hairline, lineWidth: lit ? 1.5 : 1))
+            .overlay(Rectangle().stroke(lit ? P.focus : P.hairline, lineWidth: lit ? 1.5 : 1))
     }
 }
 
-/// Dry-run | Background | Drive | Guide, styled like the mock (white selected segment on a sunken track).
+/// Dry-run | Background | Drive | Guide, with a sage selection on a recessed track.
 struct ModeSegments: View {
     @Binding var mode: InputMode
     var driveAllowed: Bool
@@ -41,12 +41,13 @@ struct ModeSegments: View {
                 Button { if !disabled { mode = m } } label: {
                     Text(m.title)
                         .font(.system(size: 12, weight: mode == m ? .semibold : .regular))
-                        .foregroundStyle(disabled ? P.ink3 : (mode == m ? Color.white : P.ink))
+                        .foregroundStyle(mode == m ? P.onAction : disabled ? P.ink3 : P.ink)
                         .frame(maxWidth: .infinity)
                         .frame(height: 24)
                         .background {
                             if mode == m {
-                                Rectangle().fill(mode == m ? P.canopyDeep : Color.clear)
+                                Rectangle().fill(P.canopy)
+                                    .overlay(Rectangle().strokeBorder(P.focus, lineWidth: 1))
                             }
                         }
                         .contentShape(Rectangle())
@@ -91,7 +92,7 @@ struct StepGlyph: View {
             switch status {
             case .done:
                 Circle().fill(P.canopySoft)
-                Image(systemName: "checkmark").font(.system(size: 7.5, weight: .bold)).foregroundStyle(P.canopy)
+                Image(systemName: "checkmark").font(.system(size: 7.5, weight: .bold)).foregroundStyle(P.landed)
             case .active:
                 Circle().fill(P.canopySoft)
                 Circle().fill(P.canopy).frame(width: 6, height: 6)
@@ -102,7 +103,7 @@ struct StepGlyph: View {
                 Circle().stroke(P.ink3, lineWidth: 1).padding(1.5)
             case .failed:
                 Circle().fill(P.cutaway.opacity(0.14))
-                Image(systemName: "xmark").font(.system(size: 7, weight: .bold)).foregroundStyle(P.cutaway)
+                Image(systemName: "xmark").font(.system(size: 7, weight: .bold)).foregroundStyle(P.ink)
             }
         }
         .frame(width: 16, height: 16)
@@ -126,10 +127,11 @@ struct PrimaryButton: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.system(size: 13, weight: .semibold)).tracking(0.04)
-            .foregroundStyle(.white)
+            .foregroundStyle(P.onAction)
             .padding(.horizontal, 14)
             .frame(height: 30)
-            .background(Rectangle().fill(configuration.isPressed ? P.canopyHi : P.canopyDeep))
+            .background(Rectangle().fill(P.canopy))
+            .overlay(Rectangle().strokeBorder(P.focus, lineWidth: 1).allowsHitTesting(false))
             .opacity(configuration.isPressed ? 0.85 : 1)
     }
 }
@@ -163,9 +165,9 @@ struct CanopySwitch: ToggleStyle {
             Spacer()
             Button { configuration.isOn.toggle() } label: {
                 ZStack(alignment: configuration.isOn ? .trailing : .leading) {
-                    Rectangle().fill(configuration.isOn ? P.canopyDeep : P.elevated).frame(width: 34, height: 20)
-                        .overlay(Rectangle().stroke(configuration.isOn ? P.canopyDeep : P.hairline, lineWidth: 1))
-                    Rectangle().fill(configuration.isOn ? .white : P.ink3).frame(width: 14, height: 14).padding(3)
+                    Rectangle().fill(configuration.isOn ? P.canopy : P.elevated).frame(width: 34, height: 20)
+                        .overlay(Rectangle().stroke(configuration.isOn ? P.focus : P.hairline, lineWidth: 1))
+                    Rectangle().fill(configuration.isOn ? P.onAction : P.ink3).frame(width: 14, height: 14).padding(3)
                 }
                 .animation(Theme.Motion.snappy, value: configuration.isOn)
             }

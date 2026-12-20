@@ -255,7 +255,8 @@ private struct ShSearchField: NSViewRepresentable {
 
     func updateNSView(_ field: SearchField, context: Context) {
         context.coordinator.parent = self
-        field.placeholderString = prompt
+        field.textColor = P.appKitInk
+        field.placeholderAttributedString = NSAttributedString(string: prompt, attributes: [.foregroundColor: P.appKitCaption])
         field.setAccessibilityLabel(prompt)
         if field.stringValue != text { field.stringValue = text }
     }
@@ -263,6 +264,15 @@ private struct ShSearchField: NSViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     final class SearchField: NSTextField {
+        override func becomeFirstResponder() -> Bool {
+            let accepted = super.becomeFirstResponder()
+            if accepted, let editor = currentEditor() as? NSTextView {
+                editor.insertionPointColor = P.appKitFocus
+                editor.selectedTextAttributes = [.backgroundColor: P.appKitSelection, .foregroundColor: P.appKitSelectionInk]
+            }
+            return accepted
+        }
+
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             DispatchQueue.main.async { [weak self] in
