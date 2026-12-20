@@ -278,8 +278,10 @@ class WireSink(Executor):
         if s.mode == "guide" and cmd.verb not in GUIDE_VERBS:
             # The brain refuses these first; this holds even if a caller skips it.
             return ExecResult(cmd, error="guide_mode: Guide never acts")
-        if cmd.verb == "open" and cmd.args.get("browser") and (
-            s.local or resolve_platform(s.platform) != "macos" or BROWSER_OPEN_CAPABILITY not in s.capabilities
+        if (
+            cmd.verb == "open"
+            and cmd.args.get("browser")
+            and (s.local or resolve_platform(s.platform) != "macos" or BROWSER_OPEN_CAPABILITY not in s.capabilities)
         ):
             return ExecResult(cmd, error="open_browser_unsupported")
         if cmd.verb == "say":

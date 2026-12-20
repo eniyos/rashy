@@ -141,9 +141,11 @@ OPEN_BROWSER_LINE = (
     + ", ".join(BROWSERS)
     + "; HTTP(S) only, no mail drafts)\n"
 )
-SITE_HINT = "\nFor common site names, open the URL directly instead of searching: " + ", ".join(
-    f"{name} = {url}" for name, url in SITES.items()
-) + ". When a browser is requested, use the browser form if listed above.\n"
+SITE_HINT = (
+    "\nFor common site names, open the URL directly instead of searching: "
+    + ", ".join(f"{name} = {url}" for name, url in SITES.items())
+    + ". When a browser is requested, use the browser form if listed above.\n"
+)
 
 # Background mode acts inside one app at a time without the user's focus or
 # pointer. Said every turn, because a model's habit is Spotlight first.

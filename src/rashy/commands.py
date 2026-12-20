@@ -223,7 +223,7 @@ Parsed = Union[Command, Rejected]
 _PREFIX = re.compile(r"^\s*(?:[-*•>]+\s*|\d+[.)]\s+|`+)?")
 _NUM = r"-?\d+(?:\.\d+)?"
 _SMART = str.maketrans({"“": '"', "”": '"', "„": '"', "‘": "'", "’": "'"})
-_OPEN_IN = re.compile(r'''((?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'))\s+in\b(.*)''', re.I)
+_OPEN_IN = re.compile(r"""((?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'))\s+in\b(.*)""", re.I)
 
 
 def _unquote(text: str) -> str:

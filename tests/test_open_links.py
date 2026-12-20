@@ -77,22 +77,31 @@ def test_browser_targeted_voice_request(request_text, url, browser):
 
 
 def test_browser_targeted_command_validation_and_planner_prompt():
-    cmd = parse_line('1. Open “Gmail” in BRAVE')
+    cmd = parse_line("1. Open “Gmail” in BRAVE")
     assert isinstance(cmd, Command) and cmd.raw == 'open "https://mail.google.com" in brave'
     for line in [
-        'open "gmail" in TextEdit', 'open "gmail" in', 'open "gmail" in brave then do something',
-        'open "Notes" in chrome', 'open "file:///tmp" in safari', 'open "mailto:me@example.com" in edge',
-        'open "https://user@example.com" in brave', 'open "https://example.com/%00" in brave',
+        'open "gmail" in TextEdit',
+        'open "gmail" in',
+        'open "gmail" in brave then do something',
+        'open "Notes" in chrome',
+        'open "file:///tmp" in safari',
+        'open "mailto:me@example.com" in edge',
+        'open "https://user@example.com" in brave',
+        'open "https://example.com/%00" in brave',
     ]:
         assert isinstance(parse_line(line), Rejected), line
     for request in [
-        "open notes in brave", "open gmail in brave and check my inbox",
-        "open gmail in brave using my work profile", 'open "https://example.org" in "Unknown Browser"',
+        "open notes in brave",
+        "open gmail in brave and check my inbox",
+        "open gmail in brave using my work profile",
+        'open "https://example.org" in "Unknown Browser"',
     ]:
         assert instant.match(request) is None, request
-    for address, reason in [("mailto:me@example.org", "open_browser_requires_web_link"),
-                            ("file:///tmp/test", "open_scheme_refused"),
-                            ("https:///missing", "open_invalid_url")]:
+    for address, reason in [
+        ("mailto:me@example.org", "open_browser_requires_web_link"),
+        ("file:///tmp/test", "open_scheme_refused"),
+        ("https:///missing", "open_invalid_url"),
+    ]:
         with pytest.raises(instant.InstantError, match=reason):
             instant.plan(instant.match(f"open {address} in brave"), 640, 400)
     syntax = 'open "https://mail.google.com" in brave'
