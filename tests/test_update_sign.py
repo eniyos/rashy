@@ -1,8 +1,9 @@
 """scripts/update_sign.py: offline Ed25519 update key and release manifest signing.
 
-Throwaway keys only: every key here is generated into pytest's tmp_path. The
-shipped public key in src/rashy/update_keys.json is tested for shape, never
-used to sign.
+Throwaway keys only: every key here is generated into a temporary folder
+outside the repository (CI's pytest tmp_path lives under .scratch/ in the
+checkout, which keygen refuses). The shipped public key in
+src/rashy/update_keys.json is tested for shape, never used to sign.
 """
 
 from __future__ import annotations
@@ -12,8 +13,10 @@ import hashlib
 import importlib.util
 import json
 import os
+import shutil
 import stat
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -44,8 +47,16 @@ def make_release_dir(tmp_path: Path) -> Path:
 
 
 @pytest.fixture
-def key(tmp_path):
-    path = tmp_path / "keys" / "ed25519.key"
+def outside():
+    """A temporary folder outside the repository (system temp dir)."""
+    d = Path(tempfile.mkdtemp(prefix="rashy-update-sign-"))
+    yield d
+    shutil.rmtree(d, ignore_errors=True)
+
+
+@pytest.fixture
+def key(outside):
+    path = outside / "keys" / "ed25519.key"
     made = update_sign.keygen(path, "test-1")
     return path, made
 
@@ -55,8 +66,8 @@ def verify_with_public(manifest: bytes, sig: bytes, public_b64: str) -> None:
 
 
 # ------------------------------------------------------------------- keygen
-def test_keygen_writes_mode_600_outside_repo_and_prints_only_public(tmp_path, capsys):
-    path = tmp_path / "private" / "ed25519.key"
+def test_keygen_writes_mode_600_outside_repo_and_prints_only_public(outside, capsys):
+    path = outside / "private" / "ed25519.key"
     assert update_sign.main(["keygen", "--private", str(path), "--id", "2026-12"]) == 0
     out = capsys.readouterr().out
     assert "key id: 2026-12" in out
@@ -80,37 +91,37 @@ def test_keygen_refuses_path_inside_repo(tmp_path):
     assert not (ROOT / "scripts" / "nested.key").exists()
 
 
-def test_keygen_refuses_overwrite_and_bad_id(tmp_path):
-    path = tmp_path / "k.key"
+def test_keygen_refuses_overwrite_and_bad_id(outside):
+    path = outside / "k.key"
     update_sign.keygen(path, "one")
     before = path.read_text()
     with pytest.raises(update_sign.SignError, match="already exists"):
         update_sign.keygen(path, "two")
     assert path.read_text() == before
     with pytest.raises(update_sign.SignError, match="key id"):
-        update_sign.keygen(tmp_path / "other.key", "bad id")
-    assert not (tmp_path / "other.key").exists()
+        update_sign.keygen(outside / "other.key", "bad id")
+    assert not (outside / "other.key").exists()
 
 
-def test_default_key_id_is_current_month(tmp_path):
-    made = update_sign.keygen(tmp_path / "k.key")
+def test_default_key_id_is_current_month(outside):
+    made = update_sign.keygen(outside / "k.key")
     assert len(made["id"].split("-")) == 2 and len(made["id"]) == 7
 
 
-def test_load_private_key_rejects_world_readable_and_garbage(tmp_path, monkeypatch):
-    path = tmp_path / "k.key"
+def test_load_private_key_rejects_world_readable_and_garbage(outside, monkeypatch):
+    path = outside / "k.key"
     update_sign.keygen(path, "x")
     if os.name == "posix":  # the mode check only runs on POSIX
         with monkeypatch.context() as m:
             m.setattr(update_sign.stat, "S_IMODE", lambda _mode: 0o644)
             with pytest.raises(update_sign.SignError, match="chmod 600"):
                 update_sign.load_private_key(path)
-    garbage = tmp_path / "bad.key"
+    garbage = outside / "bad.key"
     garbage.write_text("not base64!")
     os.chmod(garbage, 0o600)
     with pytest.raises(update_sign.SignError, match="not base64"):
         update_sign.load_private_key(garbage)
-    short = tmp_path / "short.key"
+    short = outside / "short.key"
     short.write_text(base64.b64encode(b"short").decode())
     os.chmod(short, 0o600)
     with pytest.raises(update_sign.SignError, match="32-byte"):
