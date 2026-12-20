@@ -63,7 +63,8 @@ def test_keygen_writes_mode_600_outside_repo_and_prints_only_public(tmp_path, ca
     secret = path.read_text().strip()
     assert secret and secret not in out  # never printed
     assert len(base64.b64decode(secret, validate=True)) == 32
-    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    if sys.platform != "win32":  # Windows reports 0o666 for any file
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
     line = next(x for x in out.splitlines() if x.startswith("public key: "))
     public_b64 = line.partition(": ")[2]
     assert len(base64.b64decode(public_b64, validate=True)) == 32
@@ -99,10 +100,11 @@ def test_default_key_id_is_current_month(tmp_path):
 def test_load_private_key_rejects_world_readable_and_garbage(tmp_path, monkeypatch):
     path = tmp_path / "k.key"
     update_sign.keygen(path, "x")
-    with monkeypatch.context() as m:
-        m.setattr(update_sign.stat, "S_IMODE", lambda _mode: 0o644)
-        with pytest.raises(update_sign.SignError, match="chmod 600"):
-            update_sign.load_private_key(path)
+    if os.name == "posix":  # the mode check only runs on POSIX
+        with monkeypatch.context() as m:
+            m.setattr(update_sign.stat, "S_IMODE", lambda _mode: 0o644)
+            with pytest.raises(update_sign.SignError, match="chmod 600"):
+                update_sign.load_private_key(path)
     garbage = tmp_path / "bad.key"
     garbage.write_text("not base64!")
     os.chmod(garbage, 0o600)
