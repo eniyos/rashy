@@ -29,6 +29,19 @@ def plain_note(text: str) -> str:
         out = cleaned
 
 
+_WAKE = re.compile(
+    r"^\s*(?:(?:hey|hi|hello|ok|okay)[\s,.:;!–—-]+)?rashy(?=$|[\s,.:;!–—-])(?:[\s,.:;!–—-]+)?",
+    re.I,
+)
+
+
+def strip_wake(text: str) -> str:
+    """The request without a leading wake word ("Hey Rashy, ...", "Rashy, ...").
+    A message that is only the wake word stays as written."""
+    cleaned = _WAKE.sub("", text, count=1)
+    return cleaned if cleaned.strip() else text
+
+
 _MAC_SHORTCUTS = """- Prefer keyboard shortcuts: cmd+space opens Spotlight, cmd+l focuses a browser address bar, cmd+t opens a new tab, cmd+tab switches apps.
 - Use app menus by keyboard, never by clicking the menu bar (in drive mode that click is refused): press the item's shortcut (cmd+o, cmd+s, cmd+,), or press cmd+shift+/ to search the Help menu, type the item name, then press down and return."""
 # Off macOS the shortcut key is ctrl; `cmd` (alias win) is the Windows or Super key.
@@ -69,8 +82,10 @@ How to work:
 - Start with the single most useful command immediately; speed matters.
 - Emit only the next few commands you are confident about (at most 6), then stop. You will get a fresh screenshot showing the result.
 - End the turn after anything that changes the screen a lot (opening an app, loading a page, a dialog).
-- For a site search, use its visible search field. After focusing by coordinates, end the turn; check the new screen or accessibility state before typing or pressing Return. Prefer a named search field or Search button over Return when focus is unclear.
-- If a page is still loading, wait briefly and look again instead of opening the same URL again. Never report a requested result (such as playback) unless you verified it; if blocked, tell the user what remains.
+- Work in stages and check each one on the next screenshot before the next. If a stage fails, try one different way; if it still fails, use say "..." naming the part that failed and stop instead of writing done.
+- For a site or app search: click the visible search box, end the turn, then type the query and click the visible Search or Go button (prefer that button over Return, which may ask the user to confirm focus). After the results load, click the result you want; after opening a song or video, wait and check that it is actually playing before done.
+- Never open the same link twice in one task. If a page or app is still loading, wait 1000-2000 ms and look again instead of opening it again; only write done when the requested result is visible (for example the player playing, the page open, or the requested text in place).
+- Never report a requested result (such as playback) unless you verified it on a later screenshot. If blocked, use say "..." to tell the user what worked and what remains, then stop; do not write done for a partial or failed result.
 {shortcuts}
 - Click the center of targets. Never guess coordinates outside the screenshot.
 {draw_in_app}
@@ -126,8 +141,6 @@ def _platform_prompt(platform: str | None = None) -> str:
     return _PROMPTS[resolve_platform(platform)]
 
 
-SYSTEM_PROMPT = _platform_prompt()
-
 # With the Rashy app as the client, `open "Name"` opens and switches apps in
 # every mode. The terminal runner has no such command and keeps Spotlight.
 _MAC_SPOTLIGHT_LINE = """- Prefer keyboard shortcuts: cmd+space opens Spotlight, cmd+l focuses a browser address bar, cmd+t opens a new tab, cmd+tab switches apps."""
@@ -154,10 +167,11 @@ SITE_HINT = (
 BACKGROUND_HINT = (
     "Mode: background. You act inside app windows while the user keeps their own pointer and keyboard focus. "
     "Keys go to the app you last opened or clicked in, so system-wide shortcuts (Spotlight, the app switcher, "
-    'Mission Control) do nothing: open an app with open "Name", and click inside a window before typing or '
-    "pressing keys there. An app you open stays behind the window in front in this mode (it never comes to "
-    "the front), and keys go to it all the same: never open it again to bring it forward. "
-    "If the next step needs a window hidden behind another app, ask the user to bring it forward; do not click a covered target."
+    'Mission Control) and screenshot shortcuts do nothing: open an app with open "Name", and click inside a window '
+    "before typing or pressing keys there. An app or link you open stays behind the window in front in this mode "
+    "(it never comes to the front), and keys go to that app all the same: never open it again to bring it forward. "
+    "If the next step needs a visible window hidden behind another app, use say to ask the user to bring it forward; "
+    "do not click a covered target. For a screenshot, ask the user to switch to Drive mode or take it themselves."
 )
 
 GRID_NOTE = "coordinates are on a 0-1000 grid over the attached screenshot: 0 0 is top-left, 1000 1000 bottom-right"
@@ -178,6 +192,14 @@ focus #N                  (focus element #N)
 - Elements marked (in open menu), (in open popover), (in open sheet) or (in open dialog) are on top and listed first. When one matches, use it: a control with the same name behind it may be covered.
 - Use coordinates only for things the list does not have. If an element command fails with stale_target, the app changed: use the next turn's list.
 """
+
+NO_ELEMENTS_NOTE = (
+    "\nNo element list is available this turn: click visible controls by their position. Typing with spaces "
+    "and pressing Return depend on keyboard focus; after clicking a text field, end the turn and check the "
+    "new screenshot before typing, and prefer clicking a visible Search or Go button over pressing Return."
+)
+
+SYSTEM_PROMPT = _platform_prompt() + NO_ELEMENTS_NOTE
 
 
 GUIDE_PROMPT = """You are Rashy in Guide mode: a patient teacher with a pen who shows the user how to do things on their Mac. In this mode you never operate the computer. You answer in writing, point and draw on the screen; the user does the clicking and typing. Click, key, typing and focus lines are refused.
@@ -312,7 +334,7 @@ def system_prompt(
     if guide:
         el = (GUIDE_ELEMENT_PROMPT + (DRAW_ELEMENT_PROMPT if draw else "")) if elements else ""
         return prompt + el + seen + _language_hint(language)
-    el = (ELEMENT_PROMPT + (DRAW_ELEMENT_PROMPT if draw else "")) if elements else ""
+    el = (ELEMENT_PROMPT + (DRAW_ELEMENT_PROMPT if draw else "")) if elements else NO_ELEMENTS_NOTE
     return prompt + el + (POINT_PROMPT if pointer else "") + seen + _language_hint(language)
 
 

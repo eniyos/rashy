@@ -1,5 +1,6 @@
 """Per-run bridge from the streaming planner to an acknowledging client."""
 
+import asyncio
 import base64
 import math
 import os
@@ -384,6 +385,12 @@ RECOVERY_HINTS = {
     "in an app that is already open.",
     "off_target_app": "this session is limited to one app, so another app or a folder cannot be opened. Do the "
     "task inside the shared app, or tell the user with say what you need them to share.",
+    "open_invalid_url": 'that address is not a valid link. Check it and write open "https://..." with any '
+    "spaces as %20.",
+    "open_browser_not_found": "that browser is not installed on this computer. Use a browser that is listed "
+    "in the prompt, or open the link without naming a browser.",
+    "open_browser_requires_web_link": "only web links (http or https) can open in a named browser. Write the "
+    "site link, or open the app by name without a browser.",
     "element_disabled": "that element is disabled right now. Look at the screenshot for what must happen first.",
     "off_target_element": "that element is not in the app you are working in. Use the elements listed this turn.",
     "background_focus": "focusing that element would bring its app to the front, which Background mode never "
@@ -392,6 +399,9 @@ RECOVERY_HINTS = {
 }
 MAX_RECOVERIES = 2  # refusals in a row before the task stops
 FOCUS_REPORT_LAG_S = 1.2  # a client.state this long after a focus move reflects it
+# How long a planner turn waits for the client's next focus report after a
+# focus-moving line: one state timer tick (0.5 s) plus the lag above.
+FOCUS_REPORT_WAIT_S = 2.0
 
 STOP_REASONS = {
     "no_target_app": "no app was ready to receive input",
@@ -404,7 +414,13 @@ STOP_REASONS = {
     "no acknowledgement": "the app did not report whether the action ran",
     "open_not_found": "no app or folder matched the requested name",
     "open_failed": "macOS could not open the requested item",
+    "open_timeout": "the app took too long to open",
+    "open_invalid_url": "the link or address was not valid",
+    "open_scheme_refused": "only web links and mailto drafts can be opened",
+    "open_browser_requires_web_link": "only web links can open in a named browser",
     "open_browser_not_found": "the requested browser is not installed",
+    "stale_target": "the screen changed before the action could run",
+    "bad_command": "the app refused that command as written",
 }
 
 
@@ -522,6 +538,36 @@ class SessionBrain(Brain):
             el["dialog"] = context
         return el
 
+    async def _fresh_focus(self, turn: int):
+        """After a focus-moving line, give the app client a bounded moment to
+        send its next client.state, so the next turn's gate knows the focus
+        (typing with spaces and Return ask when focus is unknown). Only waits
+        when the client has reported state before and no newer focus report
+        covers the last focus move yet; older clients and dry-run never wait."""
+        s = self.executor.s
+        if self.cfg.dry_run or self._focus is not None or self._focus_moved_turn != turn - 1:
+            return
+        if getattr(s, "state_t", 0.0) <= 0.0 or self._stopping():
+            return
+        if self.client_focus() is not None:
+            return
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + FOCUS_REPORT_WAIT_S
+        serial = getattr(s, "focus_moved_serial", 0)
+        seen_t = s.state_t
+        while loop.time() < deadline and not self._stopping():
+            await asyncio.sleep(0.05)
+            if self.client_focus() is not None:
+                return
+            if s.state_t <= seen_t:
+                continue
+            f = s.state.get("ax_focus")
+            if isinstance(f, dict):
+                if _cmd_serial(f.get("after_cmd")) >= serial:
+                    return  # the latest report began after the last focus move
+            elif s.state_t >= self._focus_moved_t + FOCUS_REPORT_LAG_S:
+                return  # a fresh report with no focusable element
+
     async def _dispatch(self, cmd, timing, frame, assessment=None, plan=None):
         if cmd.verb == "point" or self.refuses(cmd):
             # Not sent to the client: the pointer lane returns lines, and each
@@ -582,11 +628,20 @@ class SessionBrain(Brain):
             self._refused_turn = True
             self.interrupt("command rejected")
             if timing.extra.get("verdict") == "deny":
-                why = "confirmation was not granted" if timing.extra.get("not_confirmed") else "the safety check blocked the action"
+                why = (
+                    "confirmation was not granted"
+                    if timing.extra.get("not_confirmed")
+                    else "the safety check blocked the action"
+                )
                 self.killswitch.trigger(f"{cmd.verb} did not run: {why}")
             elif error == "stale_target":
                 if not await s.ring.wait_for(lambda f: f.seq > frame.seq, 5):
                     self.killswitch.trigger("no fresh frame")
+                else:
+                    self.feedback.append(
+                        f"{cmd.raw} did not run (stale_target): the screen changed since your screenshot. "
+                        "Plan again from the new screenshot."
+                    )
             elif (hint := recoverable(error, s.mode)) and self._recoveries < MAX_RECOVERIES:
                 # The client refused the line and posted nothing: tell the
                 # planner why and let it try another way on the next turn.
