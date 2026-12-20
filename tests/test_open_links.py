@@ -5,10 +5,12 @@ import asyncio
 import pytest
 
 from rashy import instant
+from rashy.brain.prompt import system_prompt
 from rashy.commands import Command, Rejected, parse_line, quote
+from rashy.open_links import BROWSERS, BROWSER_OPEN_CAPABILITY, SITES, browser_link_error, instant_link
 from rashy.safety.gate import SafetyGate
 from test_brain import make
-from test_instant import ack, client, send, until
+from test_instant import HEADER, NoNetwork, ack, client, send, until
 from brain_host import as_brain_host
 
 
@@ -43,6 +45,62 @@ def test_instant_link_is_one_gated_command(request_text, address):
     command = parse_line(lines[0])
     assert isinstance(command, Command) and command.args["text"] == address
     assert SafetyGate(platform="macos").needs_risk_check(command)
+
+
+@pytest.mark.parametrize("name, url", SITES.items())
+def test_curated_site_opens_with_default_browser(name, url):
+    assert instant_link(name.upper()) == url
+    assert browser_link_error(url) is None
+    assert instant.plan(instant.match(f"Open {name.upper()}."), 640, 400) == [f'open "{url}"']
+
+
+@pytest.mark.parametrize(
+    "request_text, url, browser",
+    [
+        ("open gmail in brave browser", "https://mail.google.com", "brave"),
+        ("Can you open Gmail in my Brave browser, please?", "https://mail.google.com", "brave"),
+        ('open "github.com/trending" with "Google Chrome".', "https://github.com/trending", "chrome"),
+        ("open WhatsApp   Web using Chrome", "https://web.whatsapp.com", "chrome"),
+        ("open https://example.com/a! in Safari", "https://example.com/a!", "safari"),
+        ("open example.org:8443 with Mozilla Firefox", "https://example.org:8443", "firefox"),
+        ("open reddit in the Microsoft Edge browser", "https://www.reddit.com", "edge"),
+        *((f"open gmail in {browser}", "https://mail.google.com", browser) for browser in BROWSERS),
+    ],
+)
+def test_browser_targeted_voice_request(request_text, url, browser):
+    line = f'open "{url}" in {browser}'
+    assert instant.plan(instant.match(request_text), 640, 400) == [line]
+    cmd = parse_line(line)
+    assert isinstance(cmd, Command)
+    assert cmd.args == {"text": url, "browser": browser}
+    assert SafetyGate(platform="macos").needs_risk_check(cmd)
+
+
+def test_browser_targeted_command_validation_and_planner_prompt():
+    cmd = parse_line('1. Open “Gmail” in BRAVE')
+    assert isinstance(cmd, Command) and cmd.raw == 'open "https://mail.google.com" in brave'
+    for line in [
+        'open "gmail" in TextEdit', 'open "gmail" in', 'open "gmail" in brave then do something',
+        'open "Notes" in chrome', 'open "file:///tmp" in safari', 'open "mailto:me@example.com" in edge',
+        'open "https://user@example.com" in brave', 'open "https://example.com/%00" in brave',
+    ]:
+        assert isinstance(parse_line(line), Rejected), line
+    for request in [
+        "open notes in brave", "open gmail in brave and check my inbox",
+        "open gmail in brave using my work profile", 'open "https://example.org" in "Unknown Browser"',
+    ]:
+        assert instant.match(request) is None, request
+    for address, reason in [("mailto:me@example.org", "open_browser_requires_web_link"),
+                            ("file:///tmp/test", "open_scheme_refused"),
+                            ("https:///missing", "open_invalid_url")]:
+        with pytest.raises(instant.InstantError, match=reason):
+            instant.plan(instant.match(f"open {address} in brave"), 640, 400)
+    syntax = 'open "https://mail.google.com" in brave'
+    assert syntax in system_prompt(platform="macos", app_client=True, open_browser=True)
+    assert "calendar = https://calendar.google.com" in system_prompt(platform="macos", app_client=True)
+    assert syntax not in system_prompt(platform="macos", app_client=True)
+    assert syntax not in system_prompt(platform="macos", app_client=True, guide=True, open_browser=True)
+    assert syntax not in system_prompt(platform="windows", app_client=True, open_browser=True)
 
 
 @pytest.mark.parametrize("address", ["file:///tmp/test", "ftp://example.org", "custom:abc", "data:text/plain,hello"])
@@ -137,5 +195,38 @@ def test_wire_opens_without_planner_and_refuses_unknown_scheme():
             await send(ws, "input.text.append", text="open custom:unknown")
             assert "open_scheme_refused" in (await until(ws, "error", code="instant"))["message"]
             await asyncio.wait_for(session.job, 2)
+
+    asyncio.run(asyncio.wait_for(run(), 6))
+
+
+def test_spoken_browser_open_never_builds_a_model(monkeypatch):
+    network = NoNetwork(monkeypatch)
+
+    async def run():
+        text = "open gmail in brave browser"
+        async with client("background", capabilities=[BROWSER_OPEN_CAPABILITY], stt=f"fake:{text}") as (ws, session):
+            for seq in range(1, 21):
+                await ws.send(HEADER.pack(2, 0, seq) + b"\x00\x10\x00\xf0" * 800)
+            await send(ws, "input.audio.end")
+            command = (await until(ws, "computer.commands"))["cmds"][0]
+            assert command["line"] == 'open "https://mail.google.com" in brave'
+            assert command["mode"] == "background"
+            await ack(ws, command, ok=False, error="open_browser_not_found: Brave Browser isn't installed.")
+            message = (await until(ws, "error", code="instant"))["message"]
+            assert "Brave Browser isn't installed" in message
+            await asyncio.wait_for(session.job, 2)
+
+    asyncio.run(asyncio.wait_for(run(), 6))
+    assert network.calls == []
+
+
+def test_browser_open_is_not_sent_to_legacy_clients():
+    async def run():
+        async with client("dry-run") as (ws, session):
+            await send(ws, "input.text.append", text="open gmail in brave browser")
+            message = (await until(ws, "error", code="instant"))["message"]
+            assert "requires an updated Rashy Mac app" in message
+            await asyncio.wait_for(session.job, 2)
+            assert session.sent_cmd_id is None
 
     asyncio.run(asyncio.wait_for(run(), 6))

@@ -11,6 +11,7 @@ import Foundation
 ///     press #N | click #N    type #N "text"    focus #N   (element N of the
 ///                                                         ax.elements table)
 ///     open "Safari" | open "Downloads"   (open an app or a folder, see OpenTarget)
+///     open "https://example.com" in brave (open an HTTP(S) link in a specific browser)
 ///     point X Y ["label"] | point #N ["label"]           (show, never act)
 ///     circle X Y R    arrow X1 Y1 X2 Y2    highlight X Y W H    clear
 ///     box, ellipse, line, stroke, step, label, card, text, pen, marker,
@@ -49,7 +50,7 @@ public enum Command: Equatable, Sendable {
     case focusElement(n: Int)
     /// Open (or bring forward) an app, or open a folder, by name. No OS events,
     /// but it acts: refused in Guide.
-    case open(target: String)
+    case open(target: String, browser: WebBrowser? = nil)
     /// Copy that part of the screenshot to the clipboard as a picture. The
     /// brain cuts it from the frame and sends it with the command; the client
     /// only writes the clipboard. No OS events, but it acts: refused in Guide.
@@ -164,6 +165,8 @@ public enum CommandParser {
         "finish": "done", "write": "type",
     ].merging(DrawParser.aliases) { a, _ in a }
     static let stringVerbs: Set<String> = ["type", "say", "done", "note", "open"]
+    static let openIn = try! NSRegularExpression(pattern: #"^((?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'))\s+in\b(.*)$"#,
+                                                  options: [.caseInsensitive])
 
     static func unquote(_ text: String) -> String {
         let s = text.trimmingCharacters(in: .whitespaces)
@@ -285,6 +288,20 @@ public enum CommandParser {
 
         if stringVerbs.contains(verb) {
             var r = rest
+            if verb == "open" {
+                let argument = r.hasPrefix(":") ? String(r.dropFirst()).trimmingCharacters(in: .whitespaces) : r
+                if let match = openIn.firstMatch(in: argument, range: NSRange(argument.startIndex..., in: argument)),
+                   let address = Range(match.range(at: 1), in: argument),
+                   let browserName = Range(match.range(at: 2), in: argument) {
+                    let name = argument[browserName].trimmingCharacters(in: .whitespaces).lowercased()
+                    guard let browser = WebBrowser(rawValue: name) else { return bad("open in needs a supported browser") }
+                    let text = unquote(String(argument[address]))
+                    guard let url = try? OpenTarget.linkURL(text), ["http", "https"].contains(url.scheme?.lowercased() ?? "") else {
+                        return bad("open in needs an HTTP or HTTPS link")
+                    }
+                    return ok(.open(target: text, browser: browser))
+                }
+            }
             let quoted = r.count >= 2 && (r.first == "\"" || r.first == "'") && r.last == r.first
             if !quoted, verbWord.first?.isUppercase == true { return nil }
             if r.hasPrefix(":") { r = String(r.dropFirst()).trimmingCharacters(in: .whitespaces) }

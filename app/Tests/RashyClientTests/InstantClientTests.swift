@@ -53,6 +53,62 @@ import Testing
         #expect(e.lastPID == 4242 && opens.calls.first?.1 == false)
     }
 
+    @Test func namedBrowserUsesBundleIDAndRoutesFollowingKeys() throws {
+        let opens = Opens()
+        let e = executor(.background, opens: opens)
+        let brave = URL(fileURLWithPath: "/Applications/Brave Browser.app")
+        e.browserByBundleID = { id in id == "com.brave.Browser" ? brave : nil }
+        e.webHandlers = { _ in Issue.record("No fallback when the bundle ID resolves"); return [] }
+        e.defaultHandler = { _ in Issue.record("Never use the default handler for an explicit browser"); return nil }
+        var running = false
+        e.runningPID = { $0 == brave.path && running ? 4242 : nil }
+        let cmd = try #require(CommandParser.parse(#"open "https://mail.google.com" in brave"#)?.command)
+        let url = try #require(URL(string: "https://mail.google.com"))
+        #expect(e.execute(cmd, mapping: nil).ok)
+        #expect(opens.calls.first?.0 == .link(url: url, browser: brave))
+        #expect(opens.calls.first?.1 == false && e.postedCount == 0)
+        #expect(e.launchingPath == brave.path && e.lastPID == nil)
+        running = true
+        #expect(e.targetPID(at: nil) == 4242)
+    }
+
+    @Test func namedBrowserFallbackMatchesOnlyTheRequestedBundle() {
+        let opens = Opens()
+        let e = executor(.drive, opens: opens)
+        let firefox = URL(fileURLWithPath: "/Users/me/Applications/Renamed Firefox.app")
+        let other = URL(fileURLWithPath: "/Applications/Google Chrome.app")
+        e.browserByBundleID = { _ in nil }
+        e.webHandlers = { _ in [other, firefox] }
+        e.bundleIDAtURL = { $0 == firefox ? "org.mozilla.firefox" : "com.google.Chrome" }
+        let miss = e.execute(.open(target: "https://example.com", browser: .brave), mapping: nil)
+        #expect(miss.error?.contains("Brave Browser isn't installed") == true && opens.calls.isEmpty)
+        #expect(e.execute(.open(target: "https://example.com", browser: .firefox), mapping: nil).ok)
+        #expect(opens.calls.first?.0 == URL(string: "https://example.com").map { .link(url: $0, browser: firefox) })
+        #expect(opens.calls.first?.1 == true)
+    }
+
+    @Test func namedBrowserHonorsPrivateScopeAndMode() {
+        let opens = Opens()
+        let brave = URL(fileURLWithPath: "/Applications/Brave Browser.app")
+        let command = Command.open(target: "https://example.com", browser: .brave)
+        let e = executor(.drive, target: "Brave Browser", opens: opens)
+        e.browserByBundleID = { _ in brave }
+        #expect(e.execute(command, mapping: nil).error == "off_target_app")
+        e.targetBrowser = { URL(fileURLWithPath: "/Applications/Safari.app") }
+        #expect(e.execute(command, mapping: nil).error == "off_target_app")
+        let dry = executor(.dryRun, opens: opens)
+        dry.browserByBundleID = { _ in brave }
+        #expect(dry.execute(command, mapping: nil).via == "dry-run")
+        let guide = executor(.guide, opens: opens)
+        guide.browserByBundleID = { _ in Issue.record("Guide must not look up a browser"); return nil }
+        #expect(guide.execute(command, mapping: nil).error == Executor.guideRefusal)
+        #expect(e.execute(.open(target: "mailto:a@example.com", browser: .brave), mapping: nil).error == "open_browser_requires_web_link")
+        #expect(e.execute(.open(target: "Notes", browser: .brave), mapping: nil).error == "open_browser_requires_web_link")
+        #expect(opens.calls.isEmpty)
+        e.targetBrowser = { brave }
+        #expect(e.execute(command, mapping: nil).ok && opens.calls.count == 1)
+    }
+
     @Test func privateLinksRequireTheBoundBrowser() throws {
         let opens = Opens()
         let e = executor(.drive, target: "Test Browser", opens: opens)

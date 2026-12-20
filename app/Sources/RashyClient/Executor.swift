@@ -276,7 +276,7 @@ public final class Executor {
         if cmd.element != nil {  // only executeElement acts on table ids
             return ExecOutcome(ok: false, error: "bad_command: element commands need an element table", via: "none")
         }
-        if case .open(let name) = cmd { return open(name) }
+        if case .open(let name, let browser) = cmd { return open(name, in: browser) }
         // The picture travels with the wire command; the session calls copyPicture.
         if case .copyRegion = cmd { return copyPicture(nil) }
         var planHeld = held
@@ -747,6 +747,14 @@ public final class Executor {
     /// Set by the session. Missing capture identity must never select a default browser.
     public var targetBrowser: () -> URL? = { nil }
     public var defaultHandler: (URL) -> URL? = { NSWorkspace.shared.urlForApplication(toOpen: $0) }
+    var browserByBundleID: (String) -> URL? = { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }
+    var webHandlers: (URL) -> [URL] = { NSWorkspace.shared.urlsForApplications(toOpen: $0) }
+    var bundleIDAtURL: (URL) -> String? = { Bundle(url: $0)?.bundleIdentifier }
+
+    func installedBrowser(_ browser: WebBrowser, for url: URL) -> URL? {
+        let id = browser.bundleIdentifier
+        return browserByBundleID(id) ?? webHandlers(url).first { bundleIDAtURL($0) == id }
+    }
 
     /// With a target app, `open` may only bring that app forward.
     func isTargetApp(_ path: String) -> Bool {
@@ -761,7 +769,7 @@ public final class Executor {
     /// Background opens without bringing anything forward; drive brings it
     /// forward. A session with a target app opens only that app. Drive
     /// reports only the opened app's display name for verification.
-    func open(_ name: String) -> ExecOutcome {
+    func open(_ name: String, in requestedBrowser: WebBrowser? = nil) -> ExecOutcome {
         func fail(_ why: String) -> ExecOutcome { ExecOutcome(ok: false, error: why, via: "none") }
         // execute() refuses this first in Guide; kept here too so no path opens an app.
         if mode == .guide { return fail(Self.guideRefusal) }
@@ -769,14 +777,24 @@ public final class Executor {
         do {
             if let url = try OpenTarget.linkURL(name) {
                 var browser: URL?
+                let isWeb = url.scheme?.lowercased() != "mailto"
+                if let requestedBrowser {
+                    guard isWeb else { return fail("open_browser_requires_web_link") }
+                    guard let app = installedBrowser(requestedBrowser, for: url) else {
+                        return fail("open_browser_not_found: \(requestedBrowser.displayName) isn't installed. Open the link without naming a browser to use your default.")
+                    }
+                    browser = app
+                }
                 if targetApp != nil {
-                    guard url.scheme?.lowercased() != "mailto", let app = targetBrowser() else {
+                    guard isWeb, let app = targetBrowser(),
+                          browser.map({ $0.resolvingSymlinksInPath() == app.resolvingSymlinksInPath() }) ?? true else {
                         return fail("off_target_app")
                     }
                     browser = app
                 }
                 target = .link(url: url, browser: browser)
             } else {
+                guard requestedBrowser == nil else { return fail("open_browser_requires_web_link") }
                 guard let resolved = resolveOpen(name) else { return fail("open_not_found") }
                 target = resolved
             }
@@ -808,23 +826,22 @@ public final class Executor {
         // (keys, typing) until a click names another.
         if mode == .background, held.isEmpty {
             launchingPath = nil
+            let destination: String?
             switch target {
-            case .app(let path):
-                // NSWorkspace's list of running apps catches up on the main
-                // run loop, after the launch completes: an app that was not
-                // running can be missing from it here. Keys then went to the
-                // app in front ("open calculator and add 2 and 2" typed into
-                // Finder, public benchmark). Its keys wait for it instead.
+            case .app(let path): destination = path
+            case .link(let url, let browser):
+                lastPID = nil
+                destination = (browser ?? defaultHandler(url))?.path
+            case .folder: destination = nil
+            }
+            if let path = destination {
+                // NSWorkspace's running apps can catch up after the launch completes.
                 if let pid = runningPID(path) {
                     lastPID = pid
                 } else {
                     lastPID = nil
                     launchingPath = path
                 }
-            case .link(let url, let browser):
-                // A following key must not go to the app used before the link.
-                lastPID = (browser ?? defaultHandler(url)).flatMap { runningPID($0.path) }
-            case .folder: break
             }
         }
         var observed = ["open": kind]

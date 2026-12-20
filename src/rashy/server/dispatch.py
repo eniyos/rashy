@@ -14,6 +14,7 @@ from ..act.executor import Executor, ExecResult
 from ..brain.loop import STOPPED_BEFORE_SEND, Brain
 from ..clock import ActionTiming
 from ..commands import COORD_VERBS, ELEMENT_REF_VERBS, GUIDE_VERBS, MUTATING, Command, describe_command, parse_line
+from ..open_links import BROWSER_OPEN_CAPABILITY
 from ..elements import _clean_text
 from ..platforms import resolve_platform
 from ..act.keys import normalize_key
@@ -277,6 +278,10 @@ class WireSink(Executor):
         if s.mode == "guide" and cmd.verb not in GUIDE_VERBS:
             # The brain refuses these first; this holds even if a caller skips it.
             return ExecResult(cmd, error="guide_mode: Guide never acts")
+        if cmd.verb == "open" and cmd.args.get("browser") and (
+            s.local or resolve_platform(s.platform) != "macos" or BROWSER_OPEN_CAPABILITY not in s.capabilities
+        ):
+            return ExecResult(cmd, error="open_browser_unsupported")
         if cmd.verb == "say":
             await s.emit("say", text=cmd.args["text"])
         if cmd.verb == "task":

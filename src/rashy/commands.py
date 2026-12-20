@@ -11,6 +11,7 @@ One command per line; a line is executed as soon as its newline arrives.
     point "Click the Apply button"   (hand one mouse step to the pointer lane)
     open "Safari" | open "Downloads"  (open or bring forward an app, or open a
                                        folder; the client resolves the name)
+    open "https://example.com" in brave (HTTP(S) in a named browser)
     copy X Y W H        (copy that part of the screenshot to the clipboard as
                          an image; the brain crops the frame, the client only
                          puts the picture on the clipboard)
@@ -40,7 +41,7 @@ from typing import Any, Union
 
 from . import draw
 from .act.keys import MODIFIERS, normalize_key, parse_combo
-from .open_links import link_error
+from .open_links import BROWSERS, browser_link_error, instant_link, link_error
 
 # Every drawing verb (draw.py); the `ink ` prefix takes any of them.
 INK_VERBS = draw.DRAW_VERBS
@@ -222,6 +223,7 @@ Parsed = Union[Command, Rejected]
 _PREFIX = re.compile(r"^\s*(?:[-*•>]+\s*|\d+[.)]\s+|`+)?")
 _NUM = r"-?\d+(?:\.\d+)?"
 _SMART = str.maketrans({"“": '"', "”": '"', "„": '"', "‘": "'", "’": "'"})
+_OPEN_IN = re.compile(r'''((?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'))\s+in\b(.*)''', re.I)
 
 
 def _unquote(text: str) -> str:
@@ -413,6 +415,21 @@ def parse_line(
 
     if verb in INK_VERBS:
         return draw.parse(verb, verb_word, rest, raw, index, in_bounds, (width, height), elements, Command)
+
+    if verb == "open" and (t := _OPEN_IN.fullmatch(rest.removeprefix(":").strip())):
+        browser = t[2].strip().lower()
+        if browser not in BROWSERS:
+            return bad(f"open in needs a supported browser: {', '.join(BROWSERS)}")
+        text = _unquote(t[1])
+        if not (text and len(text) <= MAX_OPEN_CHARS and text.isprintable()):
+            return bad(f"open needs a link (1-{MAX_OPEN_CHARS} printable chars)")
+        text = instant_link(text) or text
+        if error := browser_link_error(text):
+            return bad(error)
+        if len(text) > MAX_OPEN_CHARS:
+            return bad(f"open address exceeds {MAX_OPEN_CHARS} characters")
+        line = f"open {quote(text)} in {browser}"
+        return Command("open", {"text": text, "browser": browser}, line, index, raw if raw != line else None)
 
     if verb in STRING_VERBS:
         quoted = len(rest) >= 2 and rest[0] in "\"'" and rest[-1] == rest[0]

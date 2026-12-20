@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 
 from ..commands import MAX_STROKE_POINTS, MAX_STROKES_PER_TURN
+from ..open_links import BROWSERS, SITES
 from ..platforms import PLATFORM_NAMES, local_platform, resolve_platform
 from ..types import Frame
 
@@ -135,6 +136,14 @@ OPEN_COMMAND_LINE = (
     'open "Name"               (open an app or folder, or switch to an app: open "Safari")\n'
     "copy X Y W H              (copy that part of the screenshot to the clipboard as a picture; paste it with press cmd+v)\n"
 )
+OPEN_BROWSER_LINE = (
+    'open "https://mail.google.com" in brave (use the requested browser; supported names: '
+    + ", ".join(BROWSERS)
+    + "; HTTP(S) only, no mail drafts)\n"
+)
+SITE_HINT = "\nFor common site names, open the URL directly instead of searching: " + ", ".join(
+    f"{name} = {url}" for name, url in SITES.items()
+) + ". When a browser is requested, use the browser form if listed above.\n"
 
 # Background mode acts inside one app at a time without the user's focus or
 # pointer. Said every turn, because a model's habit is Spotlight first.
@@ -259,6 +268,7 @@ def system_prompt(
     platform: str | None = None,
     language: str = "",
     app_client: bool = False,
+    open_browser: bool = False,
     draw: bool = True,
     draw_visible: bool = False,
 ) -> str:
@@ -284,8 +294,9 @@ def system_prompt(
     prompt = _guide_prompt(platform, draw) if guide else _platform_prompt(platform)
     if app_client and not guide and platform == "macos":
         prompt = prompt.replace(_MAC_SPOTLIGHT_LINE, _MAC_OPEN_LINES).replace(
-            "wait MS ", OPEN_COMMAND_LINE + "wait MS ", 1
+            "wait MS ", OPEN_COMMAND_LINE + (OPEN_BROWSER_LINE if open_browser else "") + "wait MS ", 1
         )
+        prompt += SITE_HINT
     if not draw:
         prompt = prompt.replace(DRAW_SECTION, "")
     if space == "norm1000":
