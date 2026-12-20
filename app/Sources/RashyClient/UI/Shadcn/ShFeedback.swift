@@ -31,11 +31,26 @@ public struct ShToast: Identifiable {
 }
 
 @MainActor public final class ShToastQueue: ObservableObject {
+    typealias ExpiryScheduler = (Duration, @escaping @MainActor () -> Void) -> () -> Void
+
     @Published public private(set) var current: ShToast?
     private var waiting: [ShToast] = []
-    private var timer: Task<Void, Never>?
+    private let scheduleExpiry: ExpiryScheduler
+    private var cancelExpiry: (() -> Void)?
 
-    public init() {}
+    public convenience init() {
+        self.init { duration, expire in
+            let timer = Task { @MainActor in
+                do { try await Task.sleep(for: duration) } catch { return }
+                expire()
+            }
+            return { timer.cancel() }
+        }
+    }
+
+    init(scheduleExpiry: @escaping ExpiryScheduler) {
+        self.scheduleExpiry = scheduleExpiry
+    }
 
     public func show(_ toast: ShToast) {
         if current == nil { present(toast) }
@@ -47,8 +62,8 @@ public struct ShToast: Identifiable {
             waiting.removeAll { $0.id == id }
             return
         }
-        timer?.cancel()
-        timer = nil
+        cancelExpiry?()
+        cancelExpiry = nil
         if let next = waiting.first {
             waiting.removeFirst()
             present(next)
@@ -63,8 +78,7 @@ public struct ShToast: Identifiable {
 
     private func present(_ toast: ShToast) {
         current = toast
-        timer = Task { [weak self] in
-            do { try await Task.sleep(for: toast.duration) } catch { return }
+        cancelExpiry = scheduleExpiry(toast.duration) { [weak self] in
             self?.dismiss(toast.id)
         }
     }

@@ -1,5 +1,5 @@
-import RashyClient
 import Testing
+@testable import RashyClient
 
 @Test func commandSearchMatchesGroupsKeywordsAndAccents() {
     let rows = [ShChoice(1, "Open Settings", group: "Rashy", keywords: ["Preferences"]),
@@ -70,23 +70,28 @@ import Testing
     #expect(queue.current == nil)
 }
 
-@MainActor @Test func toastExpiryStartsOnlyWhenAnItemBecomesVisible() async throws {
-    let queue = ShToastQueue()
+@MainActor @Test func toastExpiryStartsOnlyWhenAnItemBecomesVisible() throws {
+    var scheduled: [(duration: Duration, expire: @MainActor () -> Void)] = []
+    var cancelled: [Duration] = []
+    let queue = ShToastQueue { duration, expire in
+        scheduled.append((duration, expire))
+        return { cancelled.append(duration) }
+    }
     let first = ShToast("First", duration: .seconds(60))
     let second = ShToast("Second", duration: .zero)
-    let third = ShToast("Third", duration: .seconds(60))
+    let third = ShToast("Third", duration: .seconds(30))
     queue.show(first)
     queue.show(second)
     queue.show(third)
-    await Task.yield()
     #expect(queue.current?.id == first.id)
+    #expect(scheduled.map(\.duration) == [.seconds(60)])
     queue.dismiss(first.id)
     #expect(queue.current?.id == second.id)
-    let clock = ContinuousClock()
-    let deadline = clock.now + .seconds(1)
-    while queue.current?.id == second.id && clock.now < deadline {
-        try await Task.sleep(for: .milliseconds(5))
-    }
+    #expect(scheduled.map(\.duration) == [.seconds(60), .zero])
+    #expect(cancelled == [.seconds(60)])
+    let expireSecond = try #require(scheduled.last?.expire)
+    expireSecond()
     #expect(queue.current?.id == third.id)
+    #expect(scheduled.map(\.duration) == [.seconds(60), .zero, .seconds(30)])
     queue.dismiss(third.id)
 }
