@@ -28,9 +28,6 @@ cd "$(dirname "$0")/.."
 
 CONFIG="${RASHY_CONFIG:-release}"
 SIGN_ID="${RASHY_SIGN_ID:-}"
-# identity.json at the repo root is the only place the bundle identifiers live.
-BUNDLE_ID="$(plutil -extract bundle_id raw -o - ../identity.json)"
-FIXTURE_BUNDLE_ID="$(plutil -extract fixture_bundle_id raw -o - ../identity.json)"
 OUT="build"
 # A secure timestamp needs a certificate Apple's timestamp server accepts; a local one has none.
 TIMESTAMP="--timestamp"
@@ -67,6 +64,9 @@ case "$SIGNING" in
   adhoc|stable) ;;
   *) echo "error: RASHY_SIGNING must be adhoc or stable, not $SIGNING" >&2; exit 2 ;;
 esac
+# identity.json at the repo root is the only place the bundle identifiers live.
+BUNDLE_ID="$(plutil -extract bundle_id raw -o - ../identity.json)"
+FIXTURE_BUNDLE_ID="$(plutil -extract fixture_bundle_id raw -o - ../identity.json)"
 LOCAL_KC="$HOME/Library/Keychains/rashy-signing.keychain-db"
 SIGNED_WITH=""
 if [ -n "$SIGN_ID" ]; then
