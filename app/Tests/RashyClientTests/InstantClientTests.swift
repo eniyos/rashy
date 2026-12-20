@@ -75,7 +75,7 @@ import Testing
     @Test func namedBrowserFallbackMatchesOnlyTheRequestedBundle() {
         let opens = Opens()
         let e = executor(.drive, opens: opens)
-        let firefox = URL(fileURLWithPath: "/Users/me/Applications/Renamed Firefox.app")
+        let firefox = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications/Renamed Firefox.app")
         let other = URL(fileURLWithPath: "/Applications/Google Chrome.app")
         e.browserByBundleID = { _ in nil }
         e.webHandlers = { _ in [other, firefox] }
