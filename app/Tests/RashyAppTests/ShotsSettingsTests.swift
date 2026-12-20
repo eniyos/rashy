@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import RashyApp
+import RashyCore
 
 /// Settings kept in memory, so the test touches no file in ~/Library/Preferences.
 private final class MemoryDefaults: UserDefaults {

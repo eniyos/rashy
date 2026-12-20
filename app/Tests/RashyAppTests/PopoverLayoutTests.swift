@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import Testing
 @testable import RashyApp
+import RashyCore
 
 /// Public #854, #1007: the real SwiftUI command box, laid out off screen with
 /// the height limit of a 1920x1080 display (CommandBox.maxHeight). It has its
