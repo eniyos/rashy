@@ -99,7 +99,7 @@ def test_default_key_id_is_current_month(tmp_path):
 def test_load_private_key_rejects_world_readable_and_garbage(tmp_path):
     path = tmp_path / "k.key"
     update_sign.keygen(path, "x")
-    os.chmod(path, 0o644)
+    os.chmod(path, 0o640)
     with pytest.raises(update_sign.SignError, match="chmod 600"):
         update_sign.load_private_key(path)
     garbage = tmp_path / "bad.key"
