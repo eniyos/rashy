@@ -3,6 +3,8 @@
 #
 #   curl -fsSL https://eniyos.github.io/rashy/install.sh | sh
 #
+# Homebrew alternative: brew install --cask eniyos/rashy/rashy
+#
 # macOS 14+: downloads Rashy-macOS.dmg from the latest release of
 # https://github.com/eniyos/rashy, checks it against SHA256SUMS from the same release, copies
 # Rashy.app to /Applications (or ~/Applications when /Applications is not

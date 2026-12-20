@@ -620,7 +620,7 @@
         </details>
         <details>
           <summary>How do I install it today?<span class="faq-plus" aria-hidden="true"><svg class="i"><use href="#i-plus"></use></svg></span></summary>
-          <div class="faq-a"><p>One line in Terminal: <code>curl -fsSL https://eniyos.github.io/rashy/install.sh | sh</code>. It checks the download against the release's <code>SHA256SUMS</code> before it installs anything. Or download <code>Rashy-macOS.dmg</code> from <a href="https://github.com/eniyos/rashy/releases">Releases</a>; the app is not signed with an Apple Developer ID yet, so open it once with Open Anyway. <a href="#install">The install section</a> has both.</p></div>
+          <div class="faq-a"><p>One line in Terminal: <code>curl -fsSL https://eniyos.github.io/rashy/install.sh | sh</code>. It checks the download against the release's <code>SHA256SUMS</code> before it installs anything. Or with Homebrew: <code>brew install --cask eniyos/rashy/rashy</code> from the tap. Or download <code>Rashy-macOS.dmg</code> from <a href="https://github.com/eniyos/rashy/releases">Releases</a>; no notarized release has shipped yet, so open it once with Open Anyway. <a href="#install">The install section</a> has all three.</p></div>
         </details>
       </div>
     </div>
@@ -633,7 +633,7 @@
           <p class="mono-label">07 / Install</p>
           <h2 id="install-title">Install Rashy in one line.</h2>
         </div>
-        <p class="section-lede">Version 0.3.0 is published: one line in Terminal on the Mac, or the installer for your platform from Releases.</p>
+        <p class="section-lede">Version 0.3.0 is published: one line in Terminal on the Mac, Homebrew, or the installer for your platform from Releases.</p>
       </div>
 
       <div class="install-grid">
@@ -658,9 +658,21 @@
           <div class="install-card">
             <span class="mono-tag">Direct download</span>
             <h3>The DMG</h3>
-            <p>Rashy and its brain in one app: no Python, no command line tools. It is not signed with an Apple Developer ID yet, so open it once, then <b>Open Anyway</b> in System Settings &gt; Privacy &amp; Security.</p>
+            <p>Rashy and its brain in one app: no Python, no command line tools. No notarized release has shipped yet, so open it once, then <b>Open Anyway</b> in System Settings &gt; Privacy &amp; Security.</p>
             <a class="btn btn-outline" href="https://github.com/eniyos/rashy/releases/latest/download/Rashy-macOS.dmg">Download for macOS <svg class="i" aria-hidden="true"><use href="#i-ext"></use></svg></a>
             <p class="install-fine">Auto-update is off in this build. Rashy will not install an update it cannot verify.</p>
+          </div>
+          <div class="install-card">
+            <span class="mono-tag">Homebrew</span>
+            <h3>The tap</h3>
+            <p>Installs <code>Rashy.app</code> from <a href="https://github.com/eniyos/homebrew-rashy">eniyos/homebrew-rashy</a>. The tap is live and currently lists v0.3.0, which is not notarized yet, so use <b>Open Anyway</b> once as above. A published, notarized release updates the tap automatically.</p>
+            <div class="cmd">
+              <pre><code id="homebrew-command">brew install --cask eniyos/rashy/rashy</code></pre>
+              <button class="copy-btn" type="button" data-copy-target="homebrew-command" aria-label="Copy the Homebrew install command">
+                <svg class="i" aria-hidden="true"><use href="#i-copy"></use></svg>
+                <span aria-hidden="true">Copy</span>
+              </button>
+            </div>
           </div>
           <div class="install-card">
             <span class="mono-tag">Preview</span>

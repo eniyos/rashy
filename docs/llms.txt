@@ -21,11 +21,13 @@ Benchmarks: https://github.com/eniyos/rashy/blob/main/BENCHMARKS.md
 - Install: one line in Terminal on the Mac:
   curl -fsSL https://eniyos.github.io/rashy/install.sh | sh. It checks the
   download against the release's SHA256SUMS before it installs anything. Or
-  download Rashy-macOS.dmg from the latest release:
+  with Homebrew: brew install --cask eniyos/rashy/rashy (the tap
+  https://github.com/eniyos/homebrew-rashy is live and currently lists v0.3.0).
+  Or download Rashy-macOS.dmg from the latest release:
   https://github.com/eniyos/rashy/releases. Windows x64 gets
   Rashy-windows-x64.msi and Linux x86_64 gets Rashy-linux-x86_64.AppImage; both
   are unsigned previews, and the Mac app is not signed with an Apple Developer
-  ID yet, so open it once with Open Anyway.
+  ID yet (no notarized release has shipped), so open it once with Open Anyway.
   Source build: git clone https://github.com/eniyos/rashy, then make app, then
   open app/build/Rashy.app. Needs the Command Line Tools (xcode-select --install)
   and Python 3.11 or later, or uv.
@@ -66,8 +68,9 @@ preserved in LICENSE and NOTICE. Rashy is not affiliated with OpenAI.
   benchmarks, privacy and the install steps.
 - [What leaves your Mac](https://eniyos.github.io/rashy/what-leaves-your-computer/):
   screen frames, voice and accessibility text, per provider and per mode.
-- [Install](https://eniyos.github.io/rashy/#install): one line in Terminal, or
-  the DMG, MSI and AppImage from the latest release.
+- [Install](https://eniyos.github.io/rashy/#install): one line in Terminal,
+  Homebrew (brew install --cask eniyos/rashy/rashy), or the DMG, MSI and
+  AppImage from the latest release.
 - [How it works](https://github.com/eniyos/rashy#how-it-works): capture, planner,
   decision model, safety gate.
 - [Benchmarks](https://github.com/eniyos/rashy/blob/main/BENCHMARKS.md): planner

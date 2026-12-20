@@ -61,6 +61,14 @@ curl -fsSL https://eniyos.github.io/rashy/install.sh | sh
  
 The app is not signed with an Apple Developer ID yet, so macOS blocks the first launch. Drag Rashy to Applications and open it once, then go to **System Settings > Privacy & Security** and click **Open Anyway** (on macOS 14 you can right-click the app and choose **Open**). Once is enough.
  
+**Homebrew.**
+
+```bash
+brew install --cask eniyos/rashy/rashy
+```
+
+The tap ([eniyos/homebrew-rashy](https://github.com/eniyos/homebrew-rashy)) installs `Rashy.app` with its brain inside. The tap is live; its cask currently lists v0.3.0, which is not notarized yet, so open it once with **Open Anyway** as above. When a notarized release is published the tap updates itself and the caveat is dropped.
+
 **From source.** Needs the Command Line Tools (`xcode-select --install`, no Xcode) and Python 3.11+ or [uv](https://docs.astral.sh/uv/).
  
 ```bash
@@ -69,7 +77,7 @@ make app                      # Python brain in .venv and app/build/Rashy.app
 open app/build/Rashy.app
 ```
  
-**Windows and Linux (preview).** An unsigned Windows MSI and a Linux AppImage are on the [releases page](https://github.com/eniyos/rashy/releases/latest). Homebrew is not published yet. Auto-update is off in this build: Rashy will not install an update it cannot verify.
+**Windows and Linux (preview).** An unsigned Windows MSI and a Linux AppImage are on the [releases page](https://github.com/eniyos/rashy/releases/latest). On macOS, `brew install --cask eniyos/rashy/rashy` installs from the [Homebrew tap](https://github.com/eniyos/homebrew-rashy). Auto-update is off in this build: Rashy will not install an update it cannot verify.
  
 ## Quick start
  
