@@ -63,6 +63,9 @@ install -m 0755 "$CARGO_TARGET_DIR/release/rashy-linux" "$APPDIR/usr/bin/rashy-l
 install -m 0755 "$ROOT/clients/linux/packaging/AppRun" "$APPDIR/AppRun"
 install -m 0644 "$ROOT/clients/linux/packaging/rashy.desktop" "$APPDIR/rashy.desktop"
 install -m 0644 "$ROOT/clients/linux/packaging/rashy.svg" "$APPDIR/rashy.svg"
+install -d "$APPDIR/usr/share/licenses/rashy"
+install -m 0644 "$ROOT/LICENSE" "$APPDIR/usr/share/licenses/rashy/LICENSE"
+install -m 0644 "$ROOT/NOTICE" "$APPDIR/usr/share/licenses/rashy/NOTICE"
 if [ -n "$FEATURES" ]; then
   # AppRun checks for the host's libpipewire before it starts the client
   # and prints the install command when it is missing.

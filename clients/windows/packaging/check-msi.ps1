@@ -65,7 +65,7 @@ if ($Entry.Publisher -ne "Rashy") { throw "Apps and features: publisher '$($Entr
 if (-not ($Entry.UninstallString -match "MsiExec\.exe")) { throw "Apps and features: no uninstall command ($($Entry.UninstallString))" }
 Write-Host "Apps and features: $($Entry.DisplayName) $($Entry.DisplayVersion)"
 
-foreach ($f in @("rashy.cmd", "rashy-brain.cmd", "bin\rashy-brain.cmd", "bin\rashy-windows.exe", "brain\python\python.exe", "LICENSE.txt")) {
+foreach ($f in @("rashy.cmd", "rashy-brain.cmd", "bin\rashy-brain.cmd", "bin\rashy-windows.exe", "brain\python\python.exe", "LICENSE.txt", "NOTICE.txt")) {
   if (-not (Test-Path -LiteralPath (Join-Path $InstallDir $f))) { throw "missing after install: $f" }
 }
 

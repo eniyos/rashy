@@ -54,6 +54,7 @@ def good() -> dict:
             f("fBinBrain", "cBinBrain", "ijkl.cmd|rashy-brain.cmd"),
             f("fExe", "cExe", "mnop.exe|rashy-windows.exe"),
             f("fPy", "cPy", "python.exe"),
+            f("fNotice", "cLic", "NOTICE.txt"),
         ],
         "Shortcut": [
             {

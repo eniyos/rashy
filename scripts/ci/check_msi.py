@@ -11,8 +11,8 @@ clean Windows does not have.
 
 `tables` reads the MSI's own database, so it sees what the package ships, not
 what the sources say. It fails unless the package has:
-  - the launchers, the client, the brain's python.exe and LICENSE.txt, at
-    their paths under the install folder;
+  - the launchers, the client, the brain's python.exe, LICENSE.txt and
+    NOTICE.txt, at their paths under the install folder;
   - the Start menu entry "Rashy" running rashy.cmd;
   - bin\\ added to PATH;
   - the setup pages (license, progress, a last page naming the folder);
@@ -44,6 +44,7 @@ REQUIRED_FILES = (
     "bin\\rashy-windows.exe",
     "brain\\python\\python.exe",
     "LICENSE.txt",
+    "NOTICE.txt",
 )
 # WixUI_Minimal: the license page first, then progress, then the last page.
 REQUIRED_DIALOGS = ("WelcomeEulaDlg", "ProgressDlg", "ExitDialog")

@@ -126,6 +126,8 @@ make_app() {
     # The benchmark's model picks (best overall, best value, best local per
     # provider), read by the app for its defaults and the Models page.
     cp ../src/rashy/model_picks.json "$app/Contents/Resources/model_picks.json"
+    # Plain license text, shown from Settings > About and shipped with the app.
+    cp ../LICENSE ../NOTICE "$app/Contents/Resources/"
   fi
   printf 'APPL????' > "$app/Contents/PkgInfo"
   if [ -n "$SIGN_ID" ]; then
