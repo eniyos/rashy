@@ -64,7 +64,7 @@ def test_home_page_has_a_dated_this_build_linking_the_release():
     assert "<h2>In this build</h2>" in text
     section = text.split("<h2>In this build</h2>", 1)[1].split("<h2>", 1)[0]
     assert "0.3.0" in section
-    assert "17 Dec 2026" in section
+    assert "19 Dec 2026" in section
     assert re.search(REPO_URL + r"/releases/tag/v0\.3\.0", section)
 
 

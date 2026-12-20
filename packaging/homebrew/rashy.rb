@@ -6,6 +6,7 @@ cask "rashy" do
   version "0.0.0"
   sha256 "0000000000000000000000000000000000000000000000000000000000000000"
 
+  # TODO(RASHY_DOMAIN): confirm the final homepage domain and release download host.
   url "https://github.com/eniyos/rashy/releases/download/v#{version}/Rashy-macOS.dmg",
       verified: "github.com/eniyos/rashy/"
   name "Rashy"

@@ -1,3 +1,4 @@
+<!-- TODO(RASHY_DOMAIN): confirm the final website domain and repository URLs; currently GitHub Pages and the GitHub repo. -->
 <h1 align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/rashy-logo-dark.png">
@@ -47,7 +48,7 @@ You stay in charge. Every action passes a safety gate on your Mac. Sending, dele
  
 ## Install
  
-Rashy 0.3.0, built from Freefall 0.3.0 (17 Dec 2026). Requires **macOS 14+ on Apple silicon**. Intel Macs are not supported ([details](#faq)).
+Rashy 0.3.1, based on the 19 Dec 2026 release. Requires **macOS 14+ on Apple silicon**. Intel Macs are not supported ([details](#faq)).
  
 **One-liner (recommended).** Verifies the SHA-256 against the release's `SHA256SUMS`, needs no sudo, and skips the first-open step below.
  
@@ -559,7 +560,7 @@ make test                     # Python tests, then Swift tests (CI runs the same
  
 MIT. See [LICENSE](LICENSE).
  
-Rashy is built on Freefall, the voice-and-screen agent by Walid Boulanouar and the Freefall contributors, also MIT. The original copyright notice is preserved in [NOTICE](NOTICE); Rashy is an independent product and is not affiliated with OpenAI.
+Rashy is open source under the MIT license. Upstream copyright and attribution notices are preserved in [LICENSE](LICENSE) and [NOTICE](NOTICE); Rashy is an independent product and is not affiliated with OpenAI.
  
 The optional pointer lane talks to [Dexter-1 0.8B](https://huggingface.co/SteelmanLabs/Dexter-1-0.8B) by Steelman Labs, whose model and [server code](https://github.com/Steelman-Labs/dexter) are Apache 2.0. Neither is bundled.
  

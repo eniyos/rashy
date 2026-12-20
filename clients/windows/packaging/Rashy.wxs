@@ -31,6 +31,7 @@
     <!-- Apps and features: links. No Modify button (there is one feature):
          WixUI_Minimal below sets ARPNOMODIFY itself, and setting it here too
          fails the build (WIX0091, duplicate property). -->
+    <!-- TODO(RASHY_DOMAIN): confirm the final project website and support URLs. -->
     <Property Id="ARPURLINFOABOUT" Value="https://github.com/eniyos/rashy" />
     <Property Id="ARPHELPLINK" Value="https://github.com/eniyos/rashy/issues" />
 

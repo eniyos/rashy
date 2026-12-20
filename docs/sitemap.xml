@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- TODO(RASHY_DOMAIN): confirm the final website domain and URLs. -->
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-  <url><loc>https://eniyos.github.io/rashy/</loc><lastmod>2026-12-17</lastmod></url>
-  <url><loc>https://eniyos.github.io/rashy/what-leaves-your-computer/</loc><lastmod>2026-12-17</lastmod></url>
+  <url><loc>https://eniyos.github.io/rashy/</loc><lastmod>2026-12-19</lastmod></url>
+  <url><loc>https://eniyos.github.io/rashy/what-leaves-your-computer/</loc><lastmod>2026-12-19</lastmod></url>
 </urlset>
