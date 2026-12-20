@@ -129,12 +129,12 @@ struct HistoryView: View {
         HStack(spacing: 12) {
             ForEach(0..<6) { i in
                 HStack(spacing: 4) {
-                    RoundedRectangle(cornerRadius: 2).fill(Self.clockColors[i]).frame(width: 8, height: 8)
+                    Rectangle().fill(Self.clockColors[i]).frame(width: 8, height: 8)
                     Text(Self.clockNames[i]).font(T.caption).foregroundStyle(P.ink2)
                 }
             }
             HStack(spacing: 4) {
-                Hatch().frame(width: 8, height: 8).clipShape(RoundedRectangle(cornerRadius: 2))
+                Hatch().frame(width: 8, height: 8).clipShape(Rectangle())
                 Text("Waited for you").font(T.caption).foregroundStyle(P.ink2)
             }
         }
@@ -160,11 +160,11 @@ struct HistoryView: View {
                             if i == 3, let waited = s.waitedMs, waited > 0 {
                                 let ww = min(w, waited / scale * width)
                                 HStack(spacing: 0) {
-                                    RoundedRectangle(cornerRadius: 2).fill(Self.clockColors[3]).frame(width: max(1, w - ww))
-                                    Hatch().frame(width: ww).clipShape(RoundedRectangle(cornerRadius: 2))
+                                    Rectangle().fill(Self.clockColors[3]).frame(width: max(1, w - ww))
+                                    Hatch().frame(width: ww).clipShape(Rectangle())
                                 }
                             } else {
-                                RoundedRectangle(cornerRadius: 2).fill(Self.clockColors[i]).frame(width: max(1.5, w))
+                                Rectangle().fill(Self.clockColors[i]).frame(width: max(1.5, w))
                             }
                         }
                     }

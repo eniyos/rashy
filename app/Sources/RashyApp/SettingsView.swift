@@ -38,7 +38,7 @@ struct SettingsView: View {
                 } icon: {
                     Image(systemName: p.icon.0).font(.system(size: 10, weight: .semibold)).foregroundStyle(.white)
                         .frame(width: 20, height: 20)
-                        .background(RoundedRectangle(cornerRadius: 5).fill(p.icon.1.opacity(0.85)))
+                        .background(Rectangle().fill(p.icon.1.opacity(0.85)))
                 }
                 .tag(p)
             }

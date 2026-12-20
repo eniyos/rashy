@@ -113,7 +113,7 @@ extension OnboardingView {
     @ViewBuilder var signedInSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("Signed in on this Mac").font(.system(.headline)).foregroundStyle(OB.ink)
+                OB.Eyebrow("Signed in on this Mac")
                     .obLabel("Signed in on this Mac").accessibilityAddTraits(.isHeader)
                 Spacer()
                 Button("Check again") { state.checkAgentAccounts() }
@@ -138,8 +138,8 @@ extension OnboardingView {
                         accountRow(cli)
                     }
                 }
-                .background(RoundedRectangle(cornerRadius: 14).fill(OB.card))
-                .overlay(RoundedRectangle(cornerRadius: 14).stroke(OB.line, lineWidth: 1))
+                .background(Rectangle().fill(OB.card))
+                .overlay(Rectangle().stroke(OB.line, lineWidth: 1))
             }
             if !checkingAccounts, [.signedOut, .apiKeyOnly].contains(state.agentAccounts[.codex]) || state.chatgptSigningIn != .idle {
                 VStack(alignment: .leading, spacing: 6) {
@@ -172,7 +172,7 @@ extension OnboardingView {
             Image(systemName: accountIcon(cli)).font(.system(size: 16, weight: .semibold))
                 .foregroundStyle(selected ? OB.actionText : OB.ink)
                 .frame(width: 34, height: 34)
-                .background(RoundedRectangle(cornerRadius: 9).fill(selected ? OB.action : OB.surface))
+                .background(Rectangle().fill(selected ? OB.action : OB.surface))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
@@ -240,7 +240,7 @@ extension OnboardingView {
                     }
                 }
                 .padding(14)
-                .background(RoundedRectangle(cornerRadius: 14).fill(OB.card))
+                .background(Rectangle().fill(OB.card))
             }
         }
     }

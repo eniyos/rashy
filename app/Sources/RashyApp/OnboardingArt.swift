@@ -7,10 +7,10 @@ import SwiftUI
 // All of it is hidden from VoiceOver; every fact it shows is also in text.
 
 private let paper = Color(nsColor: NSColor(hex: 0xFFFFFF))
-private let paperInk = Color(nsColor: NSColor(hex: 0x15171C))
-private let paperInk2 = Color(nsColor: NSColor(hex: 0x50555F))
-private let paperLine = Color(nsColor: NSColor(hex: 0xD5D8DE))
-private let orange = Color(nsColor: NSColor(hex: 0xC93C12))
+private let paperInk = Color(nsColor: NSColor(hex: 0x242424))
+private let paperInk2 = Color(nsColor: NSColor(hex: 0x6B6B6B))
+private let paperLine = Color(nsColor: NSColor(hex: 0xD2D2D2))
+private let orange = Color(nsColor: NSColor(hex: 0x3D6B58))
 
 /// White chip on the sky, with an optional selected ring and check.
 private struct SkyChip: View {
@@ -25,9 +25,8 @@ private struct SkyChip: View {
         }
         .foregroundStyle(paperInk)
         .padding(.horizontal, 13).frame(height: 32)
-        .background(Capsule().fill(paper.opacity(on ? 1 : 0.88)))
-        .overlay(Capsule().stroke(on ? orange : Color.clear, lineWidth: 2))
-        .shadow(color: .black.opacity(0.12), radius: 6, y: 3)
+        .background(Rectangle().fill(paper.opacity(on ? 1 : 0.9)))
+        .overlay(Rectangle().stroke(on ? orange : paperLine, lineWidth: on ? 2 : 1))
         .fixedSize()
     }
 }
@@ -48,14 +47,14 @@ private struct MiniWindow<Content: View>: View {
             content.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         .frame(width: width, height: height)
-        .background(RoundedRectangle(cornerRadius: 10).fill(paper))
-        .shadow(color: .black.opacity(0.16), radius: 14, y: 8)
+        .background(Rectangle().fill(paper))
+        .overlay(Rectangle().stroke(paperLine, lineWidth: 1))
     }
 }
 
 private func lines(_ widths: [CGFloat]) -> some View {
     VStack(alignment: .leading, spacing: 7) {
-        ForEach(widths.indices, id: \.self) { i in Capsule().fill(Color.black.opacity(0.10)).frame(width: widths[i], height: 5) }
+        ForEach(widths.indices, id: \.self) { i in Rectangle().fill(paperLine).frame(width: widths[i], height: 4) }
     }
 }
 
@@ -67,14 +66,14 @@ struct ShareArt: View {
             ZStack {
                 if privateApp != nil {
                     // Every other window is blacked out before anything is sent.
-                    RoundedRectangle(cornerRadius: 10).fill(Color.black.opacity(0.82))
+                    Rectangle().fill(Color.black.opacity(0.82))
                         .frame(width: 150, height: 96).offset(x: -46, y: -18)
-                    RoundedRectangle(cornerRadius: 10).fill(Color.black.opacity(0.82))
+                    Rectangle().fill(Color.black.opacity(0.82))
                         .frame(width: 120, height: 80).offset(x: 62, y: 26)
                 }
                 MiniWindow(width: 190, height: 112) {
                     HStack(alignment: .top, spacing: 8) {
-                        RoundedRectangle(cornerRadius: 5).fill(Color.black.opacity(0.06)).frame(width: 56, height: 72)
+                        Rectangle().fill(Color.black.opacity(0.06)).frame(width: 56, height: 72)
                         lines([96, 80, 104, 60])
                     }
                     .padding(10)
@@ -82,7 +81,7 @@ struct ShareArt: View {
                 Text(privateApp.map { "Only \($0)" } ?? "Your screen")
                     .font(.system(size: 12, weight: .bold)).foregroundStyle(paperInk)
                     .padding(.horizontal, 9).frame(height: 22)
-                    .background(Capsule().fill(paper)).overlay(Capsule().stroke(paperLine))
+                    .background(Rectangle().fill(paper)).overlay(Rectangle().stroke(paperLine))
                     .offset(y: 64)
             }
             HStack(spacing: 6) {
@@ -124,9 +123,8 @@ struct PermissionsArt: View {
                         .background(Circle().fill(paper))
                         .offset(x: 7, y: -7)
                 }
-                .shadow(color: .black.opacity(0.14), radius: 10, y: 5)
             Text(word).font(.system(size: 13, weight: .bold)).foregroundStyle(paperInk)
-                .padding(.horizontal, 9).frame(height: 22).background(Capsule().fill(paper.opacity(0.9)))
+                .padding(.horizontal, 9).frame(height: 22).background(Rectangle().fill(paper.opacity(0.9)))
         }
     }
 }
@@ -200,15 +198,13 @@ struct PracticeStage: View {
             .padding(.horizontal, 16).padding(.top, 14)
             .frame(width: Self.card.width, height: Self.card.height, alignment: .topLeading)
             .background(RoundedRectangle(cornerRadius: 12).fill(paper))
-            .shadow(color: .black.opacity(0.18), radius: 18, y: 10)
             .offset(x: Self.card.minX, y: Self.card.minY)
 
             if phase == .asked {
                 Text("\u{201C}Search the directory for Jev\u{201D}")
                     .font(.system(size: 13, weight: .semibold)).foregroundStyle(paperInk)
                     .padding(.horizontal, 12).frame(height: 32)
-                    .background(Capsule().fill(paper))
-                    .shadow(color: .black.opacity(0.14), radius: 8, y: 4)
+                    .background(Rectangle().fill(paper))
                     .fixedSize()
                     .offset(x: 470, y: 64)
             }
@@ -219,7 +215,7 @@ struct PracticeStage: View {
             if phase.running && phase != .asked {
                 Text(phase.caption).font(.system(size: 12, weight: .semibold)).foregroundStyle(.white)
                     .padding(.horizontal, 10).frame(height: 26)
-                    .background(Capsule().fill(orange))
+                    .background(Rectangle().fill(orange))
                     .fixedSize()
                     .offset(x: target.x + 30, y: target.y + 22)
             }

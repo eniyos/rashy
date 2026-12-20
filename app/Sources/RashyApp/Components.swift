@@ -25,8 +25,8 @@ struct Keycap: View {
             .foregroundStyle(P.ink2)
             .padding(.horizontal, 6)
             .frame(height: 20)
-            .background(RoundedRectangle(cornerRadius: 5).fill(P.surface))
-            .overlay(RoundedRectangle(cornerRadius: 5).stroke(lit ? P.canopy : P.hairlineStrong, lineWidth: lit ? 1.5 : 0.5))
+            .background(Rectangle().fill(P.elevated))
+            .overlay(Rectangle().stroke(lit ? P.canopyDeep : P.hairline, lineWidth: lit ? 1.5 : 1))
     }
 }
 
@@ -41,13 +41,12 @@ struct ModeSegments: View {
                 Button { if !disabled { mode = m } } label: {
                     Text(m.title)
                         .font(.system(size: 12, weight: mode == m ? .semibold : .regular))
-                        .foregroundStyle(disabled ? P.ink3 : P.ink)
+                        .foregroundStyle(disabled ? P.ink3 : (mode == m ? Color.white : P.ink))
                         .frame(maxWidth: .infinity)
                         .frame(height: 24)
                         .background {
                             if mode == m {
-                                RoundedRectangle(cornerRadius: Theme.Radius.segment).fill(P.surface)
-                                    .shadow(color: .black.opacity(0.08), radius: 1.5, y: 1)
+                                Rectangle().fill(mode == m ? P.canopyDeep : Color.clear)
                             }
                         }
                         .contentShape(Rectangle())
@@ -59,7 +58,7 @@ struct ModeSegments: View {
             }
         }
         .padding(2)
-        .background(RoundedRectangle(cornerRadius: 9).fill(P.surfaceSunken))
+        .background(Rectangle().fill(P.surfaceSunken))
         .animation(Theme.Motion.snappy, value: mode)
     }
 }
@@ -116,7 +115,7 @@ struct SectionHeader: View {
     var trailing: AnyView? = nil
     var body: some View {
         HStack {
-            Text(text).font(T.caption).foregroundStyle(P.ink3)
+            Text(text.uppercased()).font(T.eyebrow).tracking(0.08).foregroundStyle(P.ink2)
             Spacer()
             trailing
         }
@@ -126,25 +125,24 @@ struct SectionHeader: View {
 struct PrimaryButton: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 12.5, weight: .semibold))
+            .font(.system(size: 13, weight: .semibold)).tracking(0.04)
             .foregroundStyle(.white)
-            .padding(.horizontal, 12)
-            .frame(height: 28)
-            .background(RoundedRectangle(cornerRadius: Theme.Radius.button)
-                .fill(LinearGradient(colors: [P.canopyHi, configuration.isPressed ? P.canopyDeep : P.canopy], startPoint: .top, endPoint: .bottom)))
-            .shadow(color: P.canopy.opacity(0.35), radius: 4, y: 2)
+            .padding(.horizontal, 14)
+            .frame(height: 30)
+            .background(Rectangle().fill(configuration.isPressed ? P.canopyHi : P.canopyDeep))
+            .opacity(configuration.isPressed ? 0.85 : 1)
     }
 }
 
 struct SecondaryButton: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 12.5, weight: .medium))
+            .font(.system(size: 13, weight: .semibold)).tracking(0.04)
             .foregroundStyle(P.ink)
-            .padding(.horizontal, 12)
-            .frame(height: 28)
-            .background(RoundedRectangle(cornerRadius: Theme.Radius.button).fill(P.surface))
-            .overlay(RoundedRectangle(cornerRadius: Theme.Radius.button).stroke(P.hairlineStrong, lineWidth: 0.5))
+            .padding(.horizontal, 14)
+            .frame(height: 30)
+            .background(Rectangle().fill(P.elevated))
+            .overlay(Rectangle().stroke(P.hairline, lineWidth: 1))
             .opacity(configuration.isPressed ? 0.7 : 1)
     }
 }
@@ -165,8 +163,9 @@ struct CanopySwitch: ToggleStyle {
             Spacer()
             Button { configuration.isOn.toggle() } label: {
                 ZStack(alignment: configuration.isOn ? .trailing : .leading) {
-                    Capsule().fill(configuration.isOn ? P.canopy : P.ink.opacity(0.12)).frame(width: 32, height: 19)
-                    Circle().fill(.white).shadow(color: .black.opacity(0.2), radius: 1, y: 0.5).frame(width: 17, height: 17).padding(1)
+                    Rectangle().fill(configuration.isOn ? P.canopyDeep : P.elevated).frame(width: 34, height: 20)
+                        .overlay(Rectangle().stroke(configuration.isOn ? P.canopyDeep : P.hairline, lineWidth: 1))
+                    Rectangle().fill(configuration.isOn ? .white : P.ink3).frame(width: 14, height: 14).padding(3)
                 }
                 .animation(Theme.Motion.snappy, value: configuration.isOn)
             }
@@ -182,7 +181,7 @@ struct CanopySwitch: ToggleStyle {
 struct FormHeader: View {
     let text: String
     init(_ text: String) { self.text = text }
-    var body: some View { Text(text).font(T.caption).foregroundStyle(P.ink3) }
+    var body: some View { Text(text.uppercased()).font(T.eyebrow).tracking(0.08).foregroundStyle(P.ink2) }
 }
 
 func formatDuration(_ s: Double) -> String {

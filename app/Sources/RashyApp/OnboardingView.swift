@@ -199,15 +199,14 @@ struct OnboardingView: View {
     /// filled; finished ones carry a check (never colour alone).
     var topBar: some View {
         HStack(spacing: 12) {
-            Text("Rashy").font(.system(.title3, weight: .bold)).foregroundStyle(OB.ink)
+            Text("Rashy").font(OB.display(21)).foregroundStyle(OB.ink)
                 .accessibilityHidden(true)
             Spacer()
-            HStack(spacing: 2) {
+            HStack(spacing: 0) {
                 ForEach(OnboardingTab.allCases, id: \.self) { tab in tabPill(tab) }
             }
-            .padding(3)
-            .background(Capsule().fill(OB.card))
-            .overlay(Capsule().stroke(OB.line, lineWidth: 1))
+            .background(Rectangle().fill(OB.card))
+            .overlay(Rectangle().stroke(OB.line, lineWidth: 1))
             .accessibilityElement(children: .ignore)
             .obLabel(progressLabel)
         }
@@ -218,15 +217,15 @@ struct OnboardingView: View {
         let done = flow.step.tab.map { tab.rawValue < $0.rawValue } ?? true
         return HStack(spacing: 5) {
             if done && !current {
-                Image(systemName: "checkmark").font(.system(size: 10, weight: .bold))
+                Image(systemName: "checkmark").font(.system(size: 9, weight: .bold))
             } else {
-                Text("\(tab.number)").font(.system(.callout, weight: .bold)).monospacedDigit()
+                Text("\(tab.number)").font(OB.mono(11, weight: .semibold)).monospacedDigit()
             }
-            Text(tab.name).font(.system(.callout, weight: current ? .semibold : .medium))
+            Text(tab.name).font(.system(size: 12.5, weight: current ? .semibold : .regular)).tracking(0.02)
         }
         .foregroundStyle(current ? OB.actionText : OB.ink2)
-        .padding(.horizontal, 12).frame(minHeight: 28)
-        .background(Capsule().fill(current ? OB.action : Color.clear))
+        .padding(.horizontal, 13).frame(minHeight: 30)
+        .background(Rectangle().fill(current ? OB.action : Color.clear))
     }
 
     var progressLabel: String {
@@ -238,7 +237,7 @@ struct OnboardingView: View {
     var header: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(copy.title)
-                .font(.system(size: titleSize, weight: .bold)).tracking(-0.5)
+                .font(OB.display(titleSize + 6)).tracking(-0.4)
                 .foregroundStyle(OB.ink)
                 .fixedSize(horizontal: false, vertical: true)
                 .obLabel(copy.title)
@@ -323,15 +322,15 @@ struct OnboardingView: View {
         VStack(alignment: .leading, spacing: 14) {
             // The disclosure itself, word for word (Disclosure.firstRun).
             Text(state.disclosureText)
-                .font(.system(.title3, weight: .medium)).foregroundStyle(OB.ink)
+                .font(OB.display(19)).lineSpacing(3).foregroundStyle(OB.ink)
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
                 .obLabel(state.disclosureText)
                 .padding(16)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 14).fill(OB.card))
+                .background(Rectangle().fill(OB.card))
                 .overlay(alignment: .leading) {
-                    RoundedRectangle(cornerRadius: 2).fill(OB.action).frame(width: 4).padding(.vertical, 14)
+                    Rectangle().fill(OB.action).frame(width: 4).padding(.vertical, 14)
                         .accessibilityHidden(true)
                 }
             Text(Disclosure.onDeviceSpeech)
@@ -342,7 +341,7 @@ struct OnboardingView: View {
                     .font(.system(.body, weight: .semibold)).foregroundStyle(OB.ink)
             }
             HStack(spacing: 12) {
-                Text("Share").font(.system(.callout, weight: .semibold)).foregroundStyle(OB.ink2)
+                OB.Eyebrow("Share")
                 OBSegments(label: "Share", options: [(CaptureMode.screen, "Whole screen"), (CaptureMode.app, "Private mode: one app")],
                            selection: $state.captureMode)
             }
@@ -358,7 +357,7 @@ struct OnboardingView: View {
 
     var privateAppRow: some View {
         HStack(spacing: 10) {
-            Text("App to share").font(.system(.callout, weight: .semibold)).foregroundStyle(OB.ink2)
+            OB.Eyebrow("App to share")
             Group {
                 if isStatic {
                     OBFieldLook(text: state.privateApp.isEmpty ? "Pick an app" : state.privateApp, placeholder: state.privateApp.isEmpty,
@@ -423,8 +422,8 @@ struct OnboardingView: View {
             OBStatusTag(on: true, onText: "Allowed")
         }
         .padding(.horizontal, 14).padding(.vertical, 8)
-        .background(RoundedRectangle(cornerRadius: 12).fill(OB.card))
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(OB.ok, lineWidth: 1.5))
+        .background(Rectangle().fill(OB.card))
+        .overlay(Rectangle().stroke(OB.ok, lineWidth: 1.5))
         .accessibilityElement(children: .ignore)
         .obLabel("\(p.name): allowed")
     }
@@ -436,10 +435,10 @@ struct OnboardingView: View {
         return HStack(spacing: 14) {
             Image(systemName: p.icon).font(.system(size: 17, weight: .semibold)).foregroundStyle(OB.ink)
                 .frame(width: 40, height: 40)
-                .background(RoundedRectangle(cornerRadius: 10).fill(OB.surface))
+                .background(Rectangle().fill(OB.surface))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
-                Text(p.name).font(.system(.title3, weight: .semibold)).foregroundStyle(OB.ink)
+                Text(p.name).font(OB.display(20)).foregroundStyle(OB.ink)
                 Text(p.why).font(.callout).foregroundStyle(OB.ink2).fixedSize(horizontal: false, vertical: true)
                 if isMic, let note = micNote { Text(note).font(.system(.callout, weight: .semibold)).foregroundStyle(OB.ink) }
                 if i == 0, let note = ControlPermission.note() {
@@ -464,8 +463,8 @@ struct OnboardingView: View {
                        hint: button == "Allow" ? "macOS asks you once" : "Opens Privacy & Security > \(p.name). Turn on Rashy there.")
         }
         .padding(14)
-        .background(RoundedRectangle(cornerRadius: 14).fill(current ? OB.cardOn : OB.card))
-        .overlay(RoundedRectangle(cornerRadius: 14).stroke(current ? OB.action : OB.line, lineWidth: current ? 2 : 1))
+        .background(Rectangle().fill(current ? OB.cardOn : OB.card))
+        .overlay(Rectangle().stroke(current ? OB.action : OB.line, lineWidth: current ? 2 : 1))
     }
 
     var micNote: String? {
@@ -502,7 +501,7 @@ struct OnboardingView: View {
                 if let line = demoLine { Text(line).font(.callout).foregroundStyle(OB.ink2).lineLimit(2) }
             }
             HStack(spacing: 12) {
-                Text("Mode").font(.system(.callout, weight: .semibold)).foregroundStyle(OB.ink2)
+                OB.Eyebrow("Mode")
                 OBSegments(label: "Mode", options: [(InputMode.background, "Background: acts for you"),
                                                     (.guide, "Guide: points, you click")],
                            selection: $state.mode)
@@ -527,7 +526,7 @@ struct OnboardingView: View {
                          isOn: $state.companion.memoryEnabled, hint: "Memory of your recent tasks and stated preferences")
             }
             .padding(12)
-            .background(RoundedRectangle(cornerRadius: 14).fill(OB.card))
+            .background(Rectangle().fill(OB.card))
             openLine
         }
     }
@@ -659,7 +658,7 @@ struct OBFieldLook: View {
             if menu { Image(systemName: "chevron.up.chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(OB.ink2) }
         }
         .padding(.horizontal, 8).frame(height: 26)
-        .background(RoundedRectangle(cornerRadius: 6).fill(OB.surface))
-        .overlay(RoundedRectangle(cornerRadius: 6).stroke(OB.line, lineWidth: 1))
+        .background(Rectangle().fill(OB.surface))
+        .overlay(Rectangle().stroke(OB.line, lineWidth: 1))
     }
 }

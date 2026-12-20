@@ -13,15 +13,15 @@ extension OnboardingView {
     @ViewBuilder var voiceStep: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 10) {
-                Text("Hold").font(.system(.title3, weight: .semibold)).foregroundStyle(OB.ink)
+                Text("Hold").font(OB.display(21)).foregroundStyle(OB.ink)
                 if state.companion.talk == .defaultTalk {
                     OBKeycap(text: "⌃ control")
-                    Text("+").font(.title3).foregroundStyle(OB.ink2)
+                    Text("+").font(OB.display(19)).foregroundStyle(OB.ink2)
                     OBKeycap(text: "space")
                 } else {
                     OBKeycap(text: state.companion.talk.display)
                 }
-                Text("to talk, in any app.").font(.system(.title3, weight: .semibold)).foregroundStyle(OB.ink)
+                Text("to talk, in any app.").font(OB.display(21)).foregroundStyle(OB.ink)
             }
             .accessibilityElement(children: .ignore)
             .obLabel("Hold \(state.companion.talk.words) to talk, in any app. Change it in Settings > Shortcuts.")
@@ -59,7 +59,7 @@ extension OnboardingView {
 
     @ViewBuilder var speechModelList: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("Speech to text").font(.system(.headline)).foregroundStyle(OB.ink)
+            OB.Eyebrow("Speech to text")
                 .obLabel("Speech to text").accessibilityAddTraits(.isHeader)
             if !speech.available {
                 Text("On-device speech needs Python 3.12 or 3.13 in this brain. You can still use the cloud, or set it up later in Settings > Voice.")
@@ -76,8 +76,8 @@ extension OnboardingView {
                 Rectangle().fill(OB.line).frame(height: 1).padding(.leading, 14)
                 cloudRow
             }
-            .background(RoundedRectangle(cornerRadius: 14).fill(OB.card))
-            .overlay(RoundedRectangle(cornerRadius: 14).stroke(OB.line, lineWidth: 1))
+            .background(Rectangle().fill(OB.card))
+            .overlay(Rectangle().stroke(OB.line, lineWidth: 1))
             Text(speechNote).font(.callout).foregroundStyle(OB.ink2).fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -179,8 +179,8 @@ struct OBProgressBar: View {
     var body: some View {
         GeometryReader { g in
             ZStack(alignment: .leading) {
-                Capsule().fill(OB.line)
-                Capsule().fill(OB.action).frame(width: g.size.width * min(1, max(0, value)))
+                Rectangle().fill(OB.line)
+                Rectangle().fill(OB.action).frame(width: g.size.width * min(1, max(0, value)))
             }
         }
         .frame(height: 6)

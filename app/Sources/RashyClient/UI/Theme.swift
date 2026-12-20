@@ -13,23 +13,25 @@ public enum Theme {
     }
 
     public enum Palette {
-        public static let canopy = dynamic(0xFF6233, 0xFF7246)
-        public static let canopyHi = dynamic(0xFF8F61, 0xFF9C73)
-        public static let canopyDeep = dynamic(0xE34A1C, 0xF0582B)
-        public static let canopySoft = dynamic(0xFF6233, 0xFF7246, la: 0.12, da: 0.16)
-        public static let sky = dynamic(0x5E9BFF, 0x7EAFFF)
-        public static let hold = dynamic(0xF2A600, 0xFFBB2E)
-        public static let holdDeep = dynamic(0xD48A00, 0xE8A010)
-        public static let cutaway = dynamic(0xE3365A, 0xFF5577)
-        public static let landed = dynamic(0x1FA971, 0x38C98B)
-        public static let ink = dynamic(0x15171C, 0xF3F4F7)
-        public static let ink2 = dynamic(0x5A606C, 0xA4A9B5)
-        public static let ink3 = dynamic(0x8C919C, 0x6D7380)
-        public static let hairline = dynamic(0x15171C, 0xFFFFFF, la: 0.10, da: 0.09)
-        public static let hairlineStrong = dynamic(0x15171C, 0xFFFFFF, la: 0.16, da: 0.16)
-        public static let surface = dynamic(0xFFFFFF, 0x1D1F26)
-        public static let surfaceSunken = dynamic(0xF2F3F5, 0x15171C)
-        public static let materialTint = dynamic(0xFFFFFF, 0x1E2028, la: 0.72, da: 0.78)
+        // Site palette (site-aesthetics.md): sage accent, warm light canvas, flat 1px borders.
+        public static let canopy = dynamic(0x7CA994, 0x78A58F)
+        public static let canopyHi = dynamic(0x9BC1AE, 0x95BAA6)
+        public static let canopyDeep = dynamic(0x3D6B58, 0x4E806B)
+        public static let canopySoft = dynamic(0x7CA994, 0x78A58F, la: 0.14, da: 0.18)
+        public static let sky = dynamic(0x0063BA, 0x6BA6DE)
+        public static let hold = dynamic(0xEB653F, 0xF07A55)
+        public static let holdDeep = dynamic(0xC24C2B, 0xD9613E)
+        public static let cutaway = dynamic(0xCF4A35, 0xE66A55)
+        public static let landed = dynamic(0x3D6B58, 0x6EB493)
+        public static let ink = dynamic(0x242424, 0xFFFFFF)
+        public static let ink2 = dynamic(0x6B6B6B, 0xB8BCC4)
+        public static let ink3 = dynamic(0xA1A1A1, 0x8B909B)
+        public static let hairline = dynamic(0xD2D2D2, 0x3B414D)
+        public static let hairlineStrong = dynamic(0xA9A9A9, 0x525A68)
+        public static let surface = dynamic(0xF8F8F8, 0x1F2229)
+        public static let surfaceSunken = dynamic(0xECECEC, 0x171A20)
+        public static let elevated = dynamic(0xFFFFFF, 0x262B35)
+        public static let materialTint = dynamic(0xFFFFFF, 0x1F2229, la: 0.86, da: 0.86)
         public static let stratos = Color(nsColor: NSColor(hex: 0x0E1222))
     }
 
@@ -46,17 +48,18 @@ public enum Theme {
         }
         /// Altitude: high (cool) to horizon (warm), for onboarding art.
         public static let altitude = LinearGradient(
-            colors: [Color(nsColor: NSColor(hex: 0x8DB3EC)), Color(nsColor: NSColor(hex: 0xC9D3EA)), Color(nsColor: NSColor(hex: 0xF6C9A8)), Color(nsColor: NSColor(hex: 0xF4A27C))],
+            colors: [Color(nsColor: NSColor(hex: 0xB7D2C5)), Color(nsColor: NSColor(hex: 0xD6E5DD)), Color(nsColor: NSColor(hex: 0xF1F3EF)), Color(nsColor: NSColor(hex: 0xEFE3D8))],
             startPoint: .top, endPoint: .bottom)
     }
 
     public enum Typography {
-        public static let display = Font.system(size: 26, weight: .semibold)
-        public static let title = Font.system(size: 15, weight: .semibold)
+        public static let display = Font.system(size: 26, weight: .regular, design: .serif)
+        public static let title = Font.system(size: 20, weight: .regular, design: .serif)
         public static let headline = Font.system(size: 13, weight: .semibold)
         public static let body = Font.system(size: 13)
         public static let bubble = Font.system(size: 13.5, weight: .medium)
-        public static let label = Font.system(size: 12, weight: .semibold)
+        public static let label = Font.system(size: 11, weight: .medium)
+        public static let eyebrow = Font.system(size: 10.5, weight: .medium, design: .monospaced)
         public static let callout = Font.system(size: 12)
         public static let caption = Font.system(size: 11, weight: .medium)
         public static let mono = Font.system(size: 11, design: .monospaced)
@@ -64,8 +67,8 @@ public enum Theme {
     }
 
     public enum Radius {
-        public static let bubble: CGFloat = 14, popover: CGFloat = 14, window: CGFloat = 12, card: CGFloat = 10
-        public static let field: CGFloat = 8, button: CGFloat = 7, segment: CGFloat = 7, keycap: CGFloat = 8
+        public static let bubble: CGFloat = 14, popover: CGFloat = 0, window: CGFloat = 0, card: CGFloat = 0
+        public static let field: CGFloat = 0, button: CGFloat = 0, segment: CGFloat = 0, keycap: CGFloat = 0
     }
 
     public enum Space {
@@ -176,10 +179,7 @@ public struct FloatingSurface<S: Shape>: ViewModifier {
                     shape.fill(material).overlay(shape.fill(Theme.Palette.materialTint))
                 }
             }
-            .overlay(shape.stroke(Theme.Accessibility.increaseContrast ? Theme.Palette.ink.opacity(0.35) : Theme.Palette.hairline,
-                                  lineWidth: Theme.Accessibility.increaseContrast ? 1 : 0.5))
-            .shadow(color: .black.opacity(0.16), radius: 9, y: 6)
-            .shadow(color: .black.opacity(0.10), radius: 1, y: 1)
+            .overlay(shape.stroke(Theme.Palette.hairlineStrong, lineWidth: 1))
     }
 }
 
