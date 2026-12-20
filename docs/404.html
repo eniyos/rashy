@@ -1,20 +1,106 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Page not found · Rashy</title>
 <meta name="robots" content="noindex">
-<link rel="icon" href="https://eniyos.github.io/rashy/favicon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="https://eniyos.github.io/rashy/style.css">
+<link rel="icon" href="/rashy/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="/rashy/assets/fonts/instrument-sans-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/rashy/assets/fonts/instrument-serif-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/rashy/style.css">
+<script>document.documentElement.classList.add('js');</script>
 </head>
 <body>
-<main>
-  <section class="hero wrap">
-    <h1>Page not found</h1>
-    <p class="lede">That page is not here. The home page has the install steps and what Rashy does.</p>
-    <a class="btn" href="https://eniyos.github.io/rashy/">Go to the home page</a>
+<a class="skip" href="#main">Skip to content</a>
+
+<svg class="sprite" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="i-github" viewBox="0 0 24 24"><path fill="currentColor" d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.11.79-.25.79-.56v-2.17c-3.2.7-3.87-1.36-3.87-1.36-.52-1.33-1.28-1.68-1.28-1.68-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.23-1.28-5.23-5.69 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.18 1.18a11 11 0 0 1 5.8 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.84 1.19 3.1 0 4.42-2.69 5.39-5.25 5.68.41.36.78 1.06.78 2.13v3.16c0 .31.21.68.8.56A10.52 10.52 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/></symbol>
+  <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+  <symbol id="i-ext" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+</svg>
+
+<header class="site-header">
+  <section class="announcement" aria-label="Announcement">
+    <p>Rashy 0.3.0 is here. <a href="https://github.com/eniyos/rashy/blob/main/docs/release-notes/v0.3.0.md">What changed in 0.3.0</a></p>
+  </section>
+  <div class="header-bar container">
+    <a class="brand" href="/rashy/" aria-label="Rashy home">
+      <img src="/rashy/assets/rashy-logo-green.svg" alt="Rashy" width="97" height="32">
+    </a>
+    <nav class="nav" aria-label="Main">
+      <a href="/rashy/#how-it-works">How it works</a>
+      <a href="/rashy/#modes">Modes</a>
+      <a href="/rashy/#benchmarks">Benchmarks</a>
+      <a href="/rashy/what-leaves-your-computer/">Privacy</a>
+      <a href="/rashy/#faq">FAQ</a>
+      <a href="/rashy/#install">Install</a>
+      <a class="nav-gh" href="https://github.com/eniyos/rashy">GitHub</a>
+    </nav>
+    <div class="header-actions">
+      <a class="icon-link header-gh" href="https://github.com/eniyos/rashy" aria-label="Rashy on GitHub">
+        <svg class="i" aria-hidden="true"><use href="#i-github"></use></svg>
+      </a>
+      <a class="btn btn-primary btn-sm header-cta" href="/rashy/#install">Install</a>
+      <details class="mobile-menu">
+        <summary aria-label="Menu">
+          <svg class="i" aria-hidden="true"><use href="#i-menu"></use></svg>
+          <span class="sr-only">Menu</span>
+        </summary>
+        <nav class="mobile-panel" aria-label="Mobile">
+          <a href="/rashy/#how-it-works">How it works</a>
+          <a href="/rashy/#modes">Modes</a>
+          <a href="/rashy/#benchmarks">Benchmarks</a>
+          <a href="/rashy/what-leaves-your-computer/">Privacy</a>
+          <a href="/rashy/#faq">FAQ</a>
+          <a href="/rashy/#install">Install</a>
+          <a href="https://github.com/eniyos/rashy">GitHub</a>
+          <a href="https://github.com/eniyos/rashy/releases">Releases</a>
+        </nav>
+      </details>
+    </div>
+  </div>
+</header>
+
+<main id="main" tabindex="-1">
+  <section class="hero hero--compact" aria-labelledby="notfound-title">
+    <div class="container hero-inner">
+      <p class="mono-label">404 / Not found</p>
+      <h1 id="notfound-title">This page is not here.</h1>
+      <p class="hero-lede">The link may be old or mistyped. The home page has what Rashy does, the install steps and the benchmarks.</p>
+      <div class="cta-row hero-ctas">
+        <a class="btn btn-primary" href="/rashy/"><span class="btn-dot" aria-hidden="true"></span>Go to the home page</a>
+        <a class="btn btn-outline" href="/rashy/#install"><span class="btn-dot" aria-hidden="true"></span>Install from source</a>
+      </div>
+    </div>
+  </section>
+
+  <section class="section section--links" aria-labelledby="links-title">
+    <div class="container">
+      <div class="section-head">
+        <p class="mono-label">Where to go next</p>
+        <h2 id="links-title">The parts people come for.</h2>
+      </div>
+      <ul class="link-list">
+        <li><a href="/rashy/#how-it-works">How it works <svg class="i" aria-hidden="true"><use href="#i-ext"></use></svg></a><span>Frames, the planner and the safety gate.</span></li>
+        <li><a href="/rashy/#benchmarks">Benchmarks <svg class="i" aria-hidden="true"><use href="#i-ext"></use></svg></a><span>Measured success, safety and speed.</span></li>
+        <li><a href="/rashy/what-leaves-your-computer/">What leaves your Mac <svg class="i" aria-hidden="true"><use href="#i-ext"></use></svg></a><span>Frames, audio and accessibility text, per provider.</span></li>
+        <li><a href="/rashy/#install">Install <svg class="i" aria-hidden="true"><use href="#i-ext"></use></svg></a><span>One line in Terminal, or the DMG from Releases.</span></li>
+        <li><a href="https://github.com/eniyos/rashy/issues">Report a broken link <svg class="i" aria-hidden="true"><use href="#i-ext"></use></svg></a><span>Tell us the page you expected.</span></li>
+      </ul>
+    </div>
   </section>
 </main>
+
+<footer class="site-footer">
+  <div class="container">
+    <div class="footer-legal">
+      <p>Rashy is open source under the MIT license. Built on Freefall 0.3.0 by Walid Boulanouar and the Freefall contributors. Not affiliated with OpenAI.</p>
+      <p>© 2026 Rashy contributors</p>
+    </div>
+  </div>
+</footer>
+
+<script src="/rashy/site.js" defer></script>
 </body>
 </html>
