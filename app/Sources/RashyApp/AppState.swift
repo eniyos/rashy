@@ -154,6 +154,9 @@ final class AppState: ObservableObject {
         }
     }
     @Published var brainURL: String { didSet { defaults.set(brainURL, forKey: "brainURL") } }
+    @Published var customEndpoint: CustomEndpoint {
+        didSet { defaults.set(["baseURL": customEndpoint.baseURL, "model": customEndpoint.model], forKey: "customEndpoint") }
+    }
     @Published var provider: String {
         didSet {
             defaults.set(provider, forKey: "provider")
@@ -478,9 +481,13 @@ final class AppState: ObservableObject {
         }
         mode = InputMode(rawValue: d.string(forKey: "mode") ?? "") ?? .background
         brainURL = d.string(forKey: "brainURL") ?? Rashy.defaultBrainURL
+        let endpoint = d.dictionary(forKey: "customEndpoint")
+        let savedEndpoint = CustomEndpoint(baseURL: endpoint?["baseURL"] as? String ?? "", model: endpoint?["model"] as? String ?? "")
+        customEndpoint = savedEndpoint
         if let saved = d.string(forKey: "provider") {
             provider = saved
-            model = d.string(forKey: "model") ?? BrainLaunch.provider(named: saved).defaultModel
+            model = saved == CustomEndpoint.providerName ? savedEndpoint.model
+                : d.string(forKey: "model") ?? BrainLaunch.provider(named: saved).defaultModel
         } else if Self.existingInstall(d) {
             // An install from before the first-model pick saved the provider
             // only when it changed: its implicit choice was OpenAI. Keep it
@@ -558,12 +565,33 @@ final class AppState: ObservableObject {
             UserDefaults(suiteName: "com.apple.HIToolbox")?.array(forKey: "AppleEnabledInputSources") as? [[String: Any]])
     }
 
-    var providerSpec: String { BrainLaunch.spec(provider: provider, model: model) }
+    var providerSpec: String {
+        BrainLaunch.spec(provider: provider, model: provider == CustomEndpoint.providerName ? customEndpoint.model : model)
+    }
 
     func selectSettingsProvider(_ name: String) {
+        guard name != CustomEndpoint.providerName else {
+            applyCustomEndpoint(customEndpoint)
+            return
+        }
         provider = name
         model = ModelChoice.preselectedModel(provider: name)
         brainSettingsChanged()
+    }
+
+    var customCleartextAllowed: Bool { ProcessInfo.processInfo.environment["RASHY_ALLOW_CLEARTEXT_BASE_URL"] == "1" }
+
+    var selectedCustomEndpoint: CustomEndpoint? {
+        guard provider == CustomEndpoint.providerName else { return nil }
+        return customEndpoint.normalized(allowCleartext: customCleartextAllowed)
+    }
+
+    func applyCustomEndpoint(_ endpoint: CustomEndpoint) {
+        guard let endpoint = endpoint.normalized(allowCleartext: customCleartextAllowed) else { return }
+        customEndpoint = endpoint
+        provider = CustomEndpoint.providerName
+        model = endpoint.model
+        applyBrainSettings()
     }
 
     func settingsModelChoices(picks: ModelPicks = .shared) -> [ShChoice<String>] {
@@ -638,12 +666,20 @@ final class AppState: ObservableObject {
     /// its config file); nil for the company's own API. The onboarding key
     /// check sends the key there, as the brain will.
     func brainBaseURL(vendor: String) -> String? {
-        Disclosure.baseURL(vendor: vendor, env: ProcessInfo.processInfo.environment, configText: brainConfigText)
+        if vendor == "custom" {
+            guard autoStartBrain, BrainLaunch.localEndpoint(brainURL) != nil else { return nil }
+            if firstLook { return nil }
+            if let endpoint = selectedCustomEndpoint { return endpoint.baseURL }
+        }
+        return Disclosure.baseURL(vendor: vendor, env: ProcessInfo.processInfo.environment, configText: brainConfigText)
     }
 
     /// Who receives per-app notes (the planner only), named like the disclosure.
     var notesRecipient: String? {
-        Disclosure.notesRecipient(provider: provider, model: model, localBaseURL: localBaseURL)
+        if provider == CustomEndpoint.providerName {
+            return Disclosure.recipient(spec: providerSpec, baseURL: { self.brainBaseURL(vendor: $0) })
+        }
+        return Disclosure.notesRecipient(provider: provider, model: model, localBaseURL: localBaseURL)
     }
 
     var disclosureText: String {
@@ -736,6 +772,9 @@ final class AppState: ObservableObject {
 
     /// What to say when the app uses a brain it did not start.
     var externalBrainNote: String {
+        if provider == CustomEndpoint.providerName {
+            return "Using the brain already running at \(brainURL). It uses its own endpoint, model, and key."
+        }
         let account = BrainLaunch.provider(named: provider).keyAccount
         return BrainLaunch.externalBrainNote(brainURL: brainURL, provider: provider,
                                              keySaved: account.map { KeychainStore.has(account: $0) } ?? false)
@@ -763,7 +802,11 @@ final class AppState: ObservableObject {
     /// Writes the status file `rashy-client doctor` reads (no keys, no text).
     func recordStatus(_ permissions: InputReadiness.Permissions? = nil) {
         let account = BrainLaunch.provider(named: provider).keyAccount
-        let key = account.map { keyIsSaved($0) ? "saved" : "missing" } ?? "not-needed"
+        let key = if let endpoint = selectedCustomEndpoint {
+            keyIsSaved(endpoint.keychainAccount) ? "saved" : "not-needed"
+        } else {
+            account.map { keyIsSaved($0) ? "saved" : "missing" } ?? "not-needed"
+        }
         recordReadiness(InputReadiness.Status(checkedAt: Date(), appPath: Bundle.main.bundlePath,
                                               permissions: permissions ?? currentPermissions(), provider: provider,
                                               modelKey: key, talkShortcutProblem: shortcutNote))
@@ -823,6 +866,14 @@ final class AppState: ObservableObject {
             openSession(at: url)
             return
         }
+        if !firstLook && provider == CustomEndpoint.providerName && selectedCustomEndpoint == nil {
+            let why = "Enter a valid base URL and model ID in Settings > Models."
+            brainNote = why
+            status = .unreachable(why)
+            failPending(why)
+            endLiveWithoutSession()
+            return
+        }
         brainNote = brain.running ? nil : "Starting the brain"
         ensureBrain(url.absoluteString) { [weak self] outcome in
             // A newer connect() owns the session now; this completion is stale.
@@ -860,8 +911,15 @@ final class AppState: ObservableObject {
     lazy var ensureBrain: (String, @escaping (BrainProcess.Outcome) -> Void) -> Void = { [unowned self] url, done in
         let accounts = self.brainAccounts
         let read = self.brainKeys
+        let endpoint = self.firstLook ? nil : self.selectedCustomEndpoint
         self.brain.ensure(brainURL: url, providerSpec: self.brainProviderSpec, arguments: self.brainArguments,
-                          keys: { read(accounts) }, done: done)
+                          customBaseURL: endpoint?.baseURL, keys: {
+                              guard let endpoint else { return read(accounts) }
+                              let account = endpoint.keychainAccount
+                              var keys = read(accounts + [account])
+                              keys[CustomEndpoint.keyEnv] = keys.removeValue(forKey: account)
+                              return keys
+                          }, done: done)
     }
 
     /// No session can open (the brain did not start, for example after a

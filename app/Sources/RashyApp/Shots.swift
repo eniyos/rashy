@@ -55,7 +55,11 @@ enum Shots {
             w.contentViewController = NSHostingController(rootView: OnboardingView(state: state, flow: .walked(to: step)))
             w.titlebarAppearsTransparent = true
             w.titleVisibility = .hidden
-        case "settings-models":
+        case "settings-models", "settings-custom-endpoint":
+            if name == "settings-custom-endpoint" {
+                state.applyBrainSettings = {}
+                state.applyCustomEndpoint(CustomEndpoint(baseURL: "http://127.0.0.1:8000/v1", model: "qwen3-vl:8b"))
+            }
             w = AppWindows.make("settings", state: state)
             w.contentViewController = NSHostingController(rootView: SettingsView(state: state, pane: .models))
         case "history-empty":

@@ -26,6 +26,7 @@ struct SettingsView: View {
     @StateObject var appNotes = AppNotesModel()
     @ViewState var noteApp = ""
     @ViewState var noteText = ""
+    @ViewState var editingCustomEndpoint = false
     /// The app whose notes Remove is about to delete (asks first).
     @ViewState var removeNotesApp: String?
 
@@ -166,52 +167,68 @@ struct SettingsView: View {
 
     var brainSection: some View {
         Section(header: FormHeader("Brain")) {
-            let invalid = BrainLaunch.sessionURL(state.brainURL) == nil
-            ShField("Brain address", error: invalid ? "Enter a valid ws:// or wss:// address." : nil) {
-                ShInputGroup("Brain address", text: $state.brainURL, icon: "link", mono: true, invalid: invalid) {
-                    statusDot
-                    if case .unreachable = state.status {
-                        Button("Retry") { state.connect() }.buttonStyle(ShButtonStyle(.ghost, compact: true))
-                    }
-                }
-            }
-            if let note = state.brainNote {
-                Text(note).font(T.callout).foregroundStyle(P.ink2).textSelection(.enabled)
-            }
-            Toggle(isOn: $state.autoStartBrain) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Start the brain automatically")
-                    Text("When nothing answers at a local brain URL, Rashy starts one with your model and keys.")
-                        .font(T.callout).foregroundStyle(P.ink2)
-                }
-            }
+            if settingsProvider != CustomEndpoint.providerName { brainConnectionFields }
             VStack(alignment: .leading, spacing: Theme.Space.s6) {
                 HStack(alignment: .top, spacing: Theme.Space.s12) {
                     ShField("Provider") {
                         ShSelect("Provider", choices: BrainLaunch.providers.map { ShChoice($0.name, $0.name) },
-                                 selection: state.provider, placeholder: state.provider, searchable: true) {
-                            state.selectSettingsProvider($0)
+                                 selection: settingsProvider, placeholder: settingsProvider, searchable: true) { name in
+                            editingCustomEndpoint = name == CustomEndpoint.providerName
+                            if !editingCustomEndpoint && name != state.provider { state.selectSettingsProvider(name) }
                         }
                     }
-                    .frame(width: 142)
-                    ShField("Model") {
-                        HStack(spacing: Theme.Space.s8) {
-                            ShInput("Model ID", text: $state.model, mono: true)
-                                .onSubmit { state.brainSettingsChanged() }
-                            ShSelect("Model suggestions", choices: state.settingsModelChoices(), selection: nil,
-                                     placeholder: "Browse", searchable: true) { model in
-                                state.model = model
-                                state.brainSettingsChanged()
+                    .frame(width: settingsProvider == CustomEndpoint.providerName ? 185 : 142)
+                    if settingsProvider != CustomEndpoint.providerName {
+                        ShField("Model") {
+                            HStack(spacing: Theme.Space.s8) {
+                                ShInput("Model ID", text: $state.model, mono: true)
+                                    .onSubmit { state.brainSettingsChanged() }
+                                ShSelect("Model suggestions", choices: state.settingsModelChoices(), selection: nil,
+                                         placeholder: "Browse", searchable: true) { model in
+                                    state.model = model
+                                    state.brainSettingsChanged()
+                                }
+                                .frame(width: 96)
+                                .shTooltip("Browse models for \(state.provider)")
                             }
-                            .frame(width: 96)
-                            .shTooltip("Browse models for \(state.provider)")
                         }
                     }
                 }
-                Text("Choose a suggestion or enter a model ID and press Return.").font(T.callout).foregroundStyle(P.ink2)
+                if settingsProvider != CustomEndpoint.providerName {
+                    Text("Choose a suggestion or enter a model ID and press Return.").font(T.callout).foregroundStyle(P.ink2)
+                }
             }
-            ModelPicksNote(provider: state.provider, model: state.model)
-            ChatGPTPlanRow(state: state)
+            if settingsProvider == CustomEndpoint.providerName {
+                CustomEndpointFields(state: state, draftBaseURL: state.customEndpoint.baseURL, draftModel: state.customEndpoint.model)
+                brainConnectionFields
+            } else {
+                ModelPicksNote(provider: state.provider, model: state.model)
+                ChatGPTPlanRow(state: state)
+            }
+        }
+    }
+
+    var settingsProvider: String { editingCustomEndpoint ? CustomEndpoint.providerName : state.provider }
+
+    @ViewBuilder var brainConnectionFields: some View {
+        let invalid = BrainLaunch.sessionURL(state.brainURL) == nil
+        ShField("Brain address", error: invalid ? "Enter a valid ws:// or wss:// address." : nil) {
+            ShInputGroup("Brain address", text: $state.brainURL, icon: "link", mono: true, invalid: invalid) {
+                statusDot
+                if case .unreachable = state.status {
+                    Button("Retry") { state.connect() }.buttonStyle(ShButtonStyle(.ghost, compact: true))
+                }
+            }
+        }
+        if let note = state.brainNote {
+            Text(note).font(T.callout).foregroundStyle(P.ink2).textSelection(.enabled)
+        }
+        Toggle(isOn: $state.autoStartBrain) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Start the brain automatically")
+                Text("When nothing answers at a local brain URL, Rashy starts one with your model and keys.")
+                    .font(T.callout).foregroundStyle(P.ink2)
+            }
         }
     }
 

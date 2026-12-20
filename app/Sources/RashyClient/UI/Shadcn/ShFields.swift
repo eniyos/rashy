@@ -98,16 +98,18 @@ public struct ShInput: View {
     @Binding var text: String
     let prompt: String?
     let mono: Bool
+    let invalid: Bool
 
-    public init(_ label: String, text: Binding<String>, prompt: String? = nil, mono: Bool = false) {
+    public init(_ label: String, text: Binding<String>, prompt: String? = nil, mono: Bool = false, invalid: Bool = false) {
         self.label = label
         _text = text
         self.prompt = prompt
         self.mono = mono
+        self.invalid = invalid
     }
 
     public var body: some View {
-        ShInputGroup(label, text: $text, prompt: prompt, mono: mono) { EmptyView() }
+        ShInputGroup(label, text: $text, prompt: prompt, mono: mono, invalid: invalid) { EmptyView() }
     }
 }
 
