@@ -255,7 +255,7 @@ def test_the_launcher_stops_when_the_client_fails_and_never_says_ready(tmp_path)
     assert script.count('call "%CLIENT%" --fake') == 2 and "TASK-PROMPT" in script and 'start "' not in script
 
     def run(codes, default=0, *, client=True, brain=True, python=True, env=None):
-        here = tmp_path / f"case {len(list(tmp_path.iterdir()))}" / "Free fall (x86) & co"
+        here = tmp_path / f"case {len(list(tmp_path.iterdir()))}" / "Acme App (x86) & co"
         (here / "bin").mkdir(parents=True)
         (here / "rashy.cmd").write_text(script, encoding="ascii")
         if client:
@@ -292,7 +292,7 @@ def test_the_launcher_stops_when_the_client_fails_and_never_says_ready(tmp_path)
         for text in named:
             assert text in out, (text, out)
 
-    client = "Free fall (x86) & co\\bin\\rashy-windows.cmd"
+    client = "Acme App (x86) & co\\bin\\rashy-windows.cmd"
     stopped(run([], client=False), "client is missing", client)
     stopped(run([2]), "code 2:", client)
     stopped(run([-1073741515]), "code -1073741515:", client)
@@ -304,8 +304,8 @@ def test_the_launcher_stops_when_the_client_fails_and_never_says_ready(tmp_path)
     # A token left in the environment is cleared: only the fresh one reaches the brain.
     code, _, _, started = run([1, 0], env={"RASHY_OWNER_TOKEN": "stale" * 8})
     assert code == 0 and started
-    stopped(run([1], brain=False), "Free fall (x86) & co\\rashy-brain.cmd")
-    stopped(run([1], python=False), "Free fall (x86) & co\\brain\\python\\python.exe")
+    stopped(run([1], brain=False), "Acme App (x86) & co\\rashy-brain.cmd")
+    stopped(run([1], python=False), "Acme App (x86) & co\\brain\\python\\python.exe")
     # Unchanged: a brain that answers is reused without its files; one that
     # starts is waited for, through a crash on a retry; 61 probes then stop.
     code, out, probes, started = run([0], brain=False, python=False)

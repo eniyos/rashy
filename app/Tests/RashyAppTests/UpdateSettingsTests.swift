@@ -8,7 +8,7 @@ import Testing
 /// turned on, and with it off the daily tick never starts a check.
 @MainActor
 @Test func dailyUpdateCheckIsOffByDefaultAndTickDoesNothing() {
-    let suite = "ai.rashy.app.update-default-tests"
+    let suite = "\(Identity.bundleID).update-default-tests"
     guard let store = UserDefaults(suiteName: suite) else { return }
     store.removePersistentDomain(forName: suite)
     defer { store.removePersistentDomain(forName: suite) }
@@ -30,7 +30,7 @@ import Testing
 
 @MainActor
 @Test func updateMenuFollowsThePhase() {
-    let suite = "ai.rashy.app.update-menu-tests"
+    let suite = "\(Identity.bundleID).update-menu-tests"
     guard let store = UserDefaults(suiteName: suite) else { return }
     store.removePersistentDomain(forName: suite)
     defer { store.removePersistentDomain(forName: suite) }
@@ -41,7 +41,7 @@ import Testing
 
 @MainActor
 @Test func installGateAllowsRestingAndPausedConnectedSessions() {
-    let suite = "ai.rashy.app.update-gate-resting-tests"
+    let suite = "\(Identity.bundleID).update-gate-resting-tests"
     guard let store = UserDefaults(suiteName: suite) else { return }
     store.removePersistentDomain(forName: suite)
     defer { store.removePersistentDomain(forName: suite) }
@@ -65,7 +65,7 @@ import Testing
 
 @MainActor
 @Test func installGateWaitsForActiveTasksAndOpenMicrophone() {
-    let suite = "ai.rashy.app.update-gate-active-tests"
+    let suite = "\(Identity.bundleID).update-gate-active-tests"
     guard let store = UserDefaults(suiteName: suite) else { return }
     store.removePersistentDomain(forName: suite)
     defer { store.removePersistentDomain(forName: suite) }
@@ -98,7 +98,7 @@ import Testing
 /// mid-task) never finishes: it must not block Restart for good.
 @MainActor
 @Test func installGateIgnoresAnUnfinishedTaskOfAnEarlierSession() throws {
-    let suite = "ai.rashy.app.update-gate-stale-tests"
+    let suite = "\(Identity.bundleID).update-gate-stale-tests"
     let (state, u) = try #require(restingUpdate(suite))
     defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
     state.status = .connected
@@ -139,7 +139,7 @@ private let restingStates: [(ConnectionStatus, BuddyState)] = [
 
 @MainActor
 @Test func installGateWaitsForAConfirmationOnScreen() throws {
-    let suite = "ai.rashy.app.update-gate-confirm-tests"
+    let suite = "\(Identity.bundleID).update-gate-confirm-tests"
     let (state, u) = try #require(restingUpdate(suite))
     defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
     // Stop (Paused) or a dropped brain leaves the pill up until it is answered or times out.
@@ -158,7 +158,7 @@ private let restingStates: [(ConnectionStatus, BuddyState)] = [
 
 @MainActor
 @Test func installGateWaitsForAQueuedOrRunningBatch() throws {
-    let suite = "ai.rashy.app.update-gate-batch-tests"
+    let suite = "\(Identity.bundleID).update-gate-batch-tests"
     let (state, u) = try #require(restingUpdate(suite))
     defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
     var cfg = SessionConfig()
@@ -188,7 +188,7 @@ private let restingStates: [(ConnectionStatus, BuddyState)] = [
 
 @MainActor
 @Test func installGateWaitsForAHeldKey() throws {
-    let suite = "ai.rashy.app.update-gate-held-tests"
+    let suite = "\(Identity.bundleID).update-gate-held-tests"
     let (state, u) = try #require(restingUpdate(suite))
     defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
     var cfg = SessionConfig()

@@ -27,7 +27,7 @@ cask "rashy" do
     "~/.rashy",
     "~/Library/Application Support/Rashy",
     "~/Library/Logs/Rashy",
-    "~/Library/Preferences/ai.rashy.app.plist",
+    "~/Library/Preferences/__BUNDLE_ID__.plist",
   ]
 
   caveats <<~EOS

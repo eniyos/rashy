@@ -10,12 +10,23 @@ so a cask is never published half filled.
 
 from __future__ import annotations
 
+import json
 import re
 import sys
 from pathlib import Path
 
+ROOT = Path(__file__).resolve().parents[2]
 
-def fill(text: str, version: str, sha256: str) -> str:
+
+def bundle_id() -> str:
+    """The bundle identifier from the repo's single identity config (TODO(RASHY_DOMAIN))."""
+    return json.loads((ROOT / "identity.json").read_text(encoding="utf-8"))["bundle_id"]
+
+
+def fill(text: str, version: str, sha256: str, bundle: str | None = None) -> str:
+    bundle = bundle or bundle_id()
+    if "__BUNDLE_ID__" in text:
+        text = text.replace("__BUNDLE_ID__", bundle)
     if not re.fullmatch(r"\d+\.\d+\.\d+(?:[-.][0-9A-Za-z.]+)?", version):
         raise SystemExit(f"not a release version: {version!r}")
     if not re.fullmatch(r"[0-9a-f]{64}", sha256):
@@ -24,6 +35,8 @@ def fill(text: str, version: str, sha256: str) -> str:
         text, n = re.subn(rf'^(\s*){key} "[^"]*"', rf'\g<1>{key} "{value}"', text, flags=re.M)
         if n != 1:
             raise SystemExit(f"expected one {key} line in the cask, found {n}")
+    if "__BUNDLE_ID__" in text:
+        raise SystemExit("unfilled __BUNDLE_ID__ in the cask")
     return text
 
 

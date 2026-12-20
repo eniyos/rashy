@@ -76,7 +76,7 @@ import Testing
     @Test(.enabled(if: KeysEndToEndTests.enabled)) func demoThenRealProviderThroughTheKeychain() throws {
         let key = try #require(Self.env["OPENROUTER_API_KEY"])
         let saved = KeychainStore.service
-        KeychainStore.service = "ai.rashy.test.\(UUID().uuidString)"
+        KeychainStore.service = "\(Identity.bundleID).test.\(UUID().uuidString)"
         defer {
             KeychainStore.delete(account: "OPENROUTER_API_KEY")
             KeychainStore.service = saved

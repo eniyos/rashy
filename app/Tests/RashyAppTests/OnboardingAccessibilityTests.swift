@@ -38,8 +38,8 @@ import Testing
 
 @MainActor
 func onboardingState() -> AppState {
-    KeychainStore.service = "ai.rashy.onboarding-tests"  // never the real keys
-    let suite = "ai.rashy.app.onboarding-tests"
+    KeychainStore.service = "\(Identity.bundleID).onboarding-tests"  // never the real keys
+    let suite = "\(Identity.bundleID).onboarding-tests"
     let store = UserDefaults(suiteName: suite)!  // never the real settings
     store.removePersistentDomain(forName: suite)
     let s = AppState(store: store)

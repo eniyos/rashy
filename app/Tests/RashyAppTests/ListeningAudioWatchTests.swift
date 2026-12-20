@@ -26,8 +26,8 @@ private final class FakeMic: MicrophoneStreaming {
 
 @MainActor
 private func watchState(_ mic: FakeMic) -> AppState {
-    KeychainStore.service = "ai.rashy.listening-watch-tests"
-    let suite = "ai.rashy.app.listening-watch-tests"
+    KeychainStore.service = "\(Identity.bundleID).listening-watch-tests"
+    let suite = "\(Identity.bundleID).listening-watch-tests"
     let store = UserDefaults(suiteName: suite)!
     store.removePersistentDomain(forName: suite)
     let s = AppState(store: store, mic: mic)

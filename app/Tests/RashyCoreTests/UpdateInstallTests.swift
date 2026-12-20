@@ -49,7 +49,7 @@ import Testing
     }
 
     @discardableResult
-    static func makeApp(at url: URL, version: String, sig: String, id: String = "ai.rashy.app") throws -> URL {
+    static func makeApp(at url: URL, version: String, sig: String, id: String = Identity.bundleID) throws -> URL {
         let fm = FileManager.default
         try fm.createDirectory(at: url.appendingPathComponent("Contents/MacOS"), withIntermediateDirectories: true)
         try fm.createDirectory(at: url.appendingPathComponent("Contents/Resources"), withIntermediateDirectories: true)
@@ -63,7 +63,7 @@ import Testing
         return url
     }
 
-    func dmg(version: String, sig: String, id: String = "ai.rashy.app") throws -> URL {
+    func dmg(version: String, sig: String, id: String = Identity.bundleID) throws -> URL {
         let d = root.appendingPathComponent("dmg-\(version)-\(UUID().uuidString.prefix(4))")
         try Self.makeApp(at: d.appendingPathComponent("Rashy.app"), version: version, sig: sig, id: id)
         return d

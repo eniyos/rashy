@@ -42,7 +42,7 @@ public final class BrainProcess {
     public var bundlePath = Bundle.main.bundlePath
     public var logURL = BrainProcess.defaultLogURL
     public var baseEnvironment = ProcessInfo.processInfo.environment
-    let queue = DispatchQueue(label: "ai.rashy.brain")
+    let queue = DispatchQueue(label: "\(Identity.bundleID).brain")
 
     public static var defaultLogURL: URL {
         let dir = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0]

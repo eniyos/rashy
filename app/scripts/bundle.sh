@@ -28,6 +28,9 @@ cd "$(dirname "$0")/.."
 
 CONFIG="${RASHY_CONFIG:-release}"
 SIGN_ID="${RASHY_SIGN_ID:-}"
+# identity.json at the repo root is the only place the bundle identifiers live.
+BUNDLE_ID="$(plutil -extract bundle_id raw -o - ../identity.json)"
+FIXTURE_BUNDLE_ID="$(plutil -extract fixture_bundle_id raw -o - ../identity.json)"
 OUT="build"
 # A secure timestamp needs a certificate Apple's timestamp server accepts; a local one has none.
 TIMESTAMP="--timestamp"
@@ -111,6 +114,11 @@ make_app() {
   mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
   cp "$BIN/$exe" "$app/Contents/MacOS/$name"
   cp "$plist" "$app/Contents/Info.plist"
+  if [ "$name" = Rashy ]; then
+    plutil -replace CFBundleIdentifier -string "$BUNDLE_ID" "$app/Contents/Info.plist"
+  else
+    plutil -replace CFBundleIdentifier -string "$FIXTURE_BUNDLE_ID" "$app/Contents/Info.plist"
+  fi
   if [ -n "$icon" ]; then
     cp "$icon" "$app/Contents/Resources/$(basename "$icon")"
   fi

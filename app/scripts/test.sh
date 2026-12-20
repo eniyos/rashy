@@ -9,10 +9,11 @@
 # folder, which needs its own rpath. Extra arguments go to swift test
 # (for example: scripts/test.sh --filter ParserTests).
 set -eu
-# Never the real ai.rashy.app Keychain items: a suite that forgets to set
+# Never the real app Keychain items (identity.json): a suite that forgets to set
 # KeychainStore.service still reads and writes a throwaway one.
-export RASHY_KEYCHAIN_SERVICE="${RASHY_KEYCHAIN_SERVICE:-ai.rashy.tests}"
 cd "$(dirname "$0")/.."
+BUNDLE_ID="$(plutil -extract bundle_id raw -o - ../identity.json)"
+export RASHY_KEYCHAIN_SERVICE="${RASHY_KEYCHAIN_SERVICE:-$BUNDLE_ID.tests}"
 CLT_FW=/Library/Developer/CommandLineTools/Library/Developer/Frameworks
 CLT_LIB=/Library/Developer/CommandLineTools/Library/Developer/usr/lib
 if [ -d "$CLT_FW/Testing.framework" ] && ! xcrun --show-sdk-platform-path >/dev/null 2>&1; then

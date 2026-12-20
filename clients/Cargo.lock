@@ -848,7 +848,7 @@ checksum = "63b8176103e19a2643978565ca18b50549f6101881c443590420e4dc998a3c69"
 
 [[package]]
 name = "rashy-client-core"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "getrandom",
  "rashy-protocol",
@@ -859,7 +859,7 @@ dependencies = [
 
 [[package]]
 name = "rashy-gate"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "fancy-regex",
  "rashy-lines",
@@ -871,7 +871,7 @@ dependencies = [
 
 [[package]]
 name = "rashy-lines"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "rashy-pycompat",
  "serde_json",
@@ -879,7 +879,7 @@ dependencies = [
 
 [[package]]
 name = "rashy-linux"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "jpeg-encoder",
  "pipewire",
@@ -892,7 +892,7 @@ dependencies = [
 
 [[package]]
 name = "rashy-protocol"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -900,14 +900,14 @@ dependencies = [
 
 [[package]]
 name = "rashy-pycompat"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "fancy-regex",
 ]
 
 [[package]]
 name = "rashy-windows"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "rashy-client-core",
  "windows",

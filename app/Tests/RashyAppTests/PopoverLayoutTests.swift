@@ -11,7 +11,7 @@ import Testing
 @MainActor
 @Test func commandBoxGrowsToFitThenScrollsWithinTheScreenAndShrinks() async throws {
     _ = NSApplication.shared
-    let suite = "ai.rashy.popover-layout-tests"
+    let suite = "\(Identity.bundleID).popover-layout-tests"
     let store = try #require(UserDefaults(suiteName: suite))
     store.removePersistentDomain(forName: suite)
     defer { store.removePersistentDomain(forName: suite) }
