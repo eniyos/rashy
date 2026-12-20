@@ -21,6 +21,7 @@ extension OnboardingView {
     var chosen: BrainLaunch.Provider { BrainLaunch.provider(named: setupProvider ?? state.provider) }
     var hasKey: Bool { chosen.keyAccount.map { state.keyIsSaved($0) } ?? true }
     var checkingAccounts: Bool { state.agentAccounts.isEmpty || state.agentAccounts.values.contains(.checking) }
+    var configuredEndpoint: CustomEndpoint? { state.customEndpoint.normalized(allowCleartext: state.customCleartextAllowed) }
 
     var agentCanContinue: Bool {
         guard let agentSelection, agentSelection == state.provider else { return false }
@@ -43,7 +44,8 @@ extension OnboardingView {
 
     func pick(_ name: String) {
         agentSelection = name
-        state.chooseModel(name)
+        if name == CustomEndpoint.providerName, let endpoint = configuredEndpoint { state.applyCustomEndpoint(endpoint) }
+        else { state.chooseModel(name) }
     }
 
     func configure(_ name: String) {
@@ -56,6 +58,7 @@ extension OnboardingView {
 
     static let firstLookHint = "A dry run with no model, no key and no permission: Rashy turns the words into a "
         + "scroll and shows it. Nothing moves, nothing is captured and nothing leaves this Mac."
+    static let demoLine = "Demo runs on this Mac and never acts. No account needed; it only shows what Rashy would do."
 
     /// What the first look did, in one line; nil before it ran.
     var firstLookLine: String? {
@@ -90,8 +93,13 @@ extension OnboardingView {
     var agentStep: some View {
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 8) {
+                OB.Eyebrow("Detected on this Mac").obLabel("Detected on this Mac").accessibilityAddTraits(.isHeader)
+                VStack(spacing: 0) {
+                    ForEach(AgentCLI.allCases, id: \.self) { cli in detectedRow(cli) }
+                }
                 HStack {
-                    OB.Eyebrow("Detected on this Mac").obLabel("Detected on this Mac").accessibilityAddTraits(.isHeader)
+                    Label("Rashy only asks each tool whether it’s signed in. It never opens their sign-in files.", systemImage: "lock")
+                        .font(.system(size: 13)).foregroundStyle(OB.ink2)
                     Spacer()
                     Button { refreshAgents() } label: {
                         HStack(spacing: 8) {
@@ -106,18 +114,13 @@ extension OnboardingView {
                     .disabled(checkingAccounts)
                     .obControl(checkingAccounts ? "Checking for agents" : "Check again", hint: "Asks each installed agent whether it’s signed in.")
                 }
-                VStack(spacing: 0) {
-                    ForEach(AgentCLI.allCases, id: \.self) { cli in detectedRow(cli) }
-                }
-                Label("Rashy only asks each tool whether it’s signed in. It never opens their sign-in files.", systemImage: "lock")
-                    .font(.system(size: 13)).foregroundStyle(OB.ink2)
             }
             VStack(alignment: .leading, spacing: 8) {
                 OB.Eyebrow("Other options").accessibilityAddTraits(.isHeader)
                 VStack(spacing: 0) {
                     providerRow(CustomEndpoint.providerName, "OpenAI-compatible endpoint", "Use GMI or another compatible server.", "point.3.connected.trianglepath.dotted")
                     providerRow("Local", "Ollama", "Use a vision model served by Ollama.", "desktopcomputer")
-                    agentRow("Demo", "Demo model", "No account needed. Shows what Rashy would do without taking action.", "play.rectangle", .usable)
+                    agentRow("Demo", "Demo model", Self.demoLine, "play.rectangle", .usable)
                 }
                 firstLookSection
                 DisclosureGroup("More API providers", isExpanded: Binding(get: { manualOpen == true }, set: { manualOpen = $0 })) {
@@ -199,7 +202,7 @@ extension OnboardingView {
 
     @ViewBuilder func providerRow(_ name: String, _ title: String, _ detail: String, _ icon: String) -> some View {
         let status: OnboardingAgentAvailability = if name == CustomEndpoint.providerName {
-            state.selectedCustomEndpoint == nil ? .setup : .usable
+            configuredEndpoint == nil ? .setup : .usable
         } else if name == "Local" {
             ollamaModels.isEmpty ? .setup : .usable
         } else {
@@ -255,7 +258,7 @@ extension OnboardingView {
         if state.agentAccounts[.codex] == .signedIn { entries.append(("ChatGPT", ChatGPTPlan.providerName)) }
         if state.agentAccounts[.claude] == .signedIn && saved("Anthropic") { entries.append(("Claude", "Anthropic")) }
         if state.agentAccounts[.antigravity] == .signedIn && saved("Gemini") { entries.append(("Antigravity", "Gemini")) }
-        if state.selectedCustomEndpoint != nil { entries.append(("OpenAI-compatible endpoint", CustomEndpoint.providerName)) }
+        if configuredEndpoint != nil { entries.append(("OpenAI-compatible endpoint", CustomEndpoint.providerName)) }
         if !ollamaModels.isEmpty { entries.append(("Ollama", "Local")) }
         entries.append(("Demo model", "Demo"))
         if manualOpen == true { entries += Self.manualProviders.filter { $0.value != "Local" && saved($0.value) }.map { ($0.title, $0.value) } }
