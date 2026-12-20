@@ -703,7 +703,7 @@ public struct ErrorEvent: Codable, Equatable, Sendable {
 }
 
 public enum Rashy {
-    public static let version = "0.3.0"
+    public static let version = "0.3.1"
     public static let clientName = "Rashy.app/0.3"
     /// Value put in kCGEventSourceUserData on every event Rashy posts, so the
     /// listen-only tap can tell agent input from user input. Same as the Python core.

@@ -32,6 +32,10 @@ trap 'hdiutil detach -quiet "$MNT" 2>/dev/null || hdiutil detach -quiet -force "
 APP="$MNT/Rashy.app"
 PY="$APP/Contents/Resources/brain/python/bin/python3"
 [ -x "$PY" ] || fail "no bundled brain at $PY"
+for f in LICENSE NOTICE; do
+  [ -f "$MNT/$f" ] || fail "no $f at the DMG root"
+  [ -f "$APP/Contents/Resources/$f" ] || fail "no $f inside Rashy.app"
+done
 codesign --verify --strict --deep "$APP" || fail "the app's signature does not verify"
 echo "   signature ok: $(codesign -dv "$APP" 2>&1 | grep -E '^(Authority|Signature)=' | head -1)"
 echo "   runtime flags: $(codesign -dv "$APP" 2>&1 | grep -o 'flags=[^ ]*' | head -1)"

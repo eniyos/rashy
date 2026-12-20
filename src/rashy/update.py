@@ -42,6 +42,7 @@ from urllib.parse import urljoin, urlsplit
 
 # The repo the releases come from. Its releases page is also where a build
 # without an update key sends the user.
+# TODO(RASHY_DOMAIN): confirm the final GitHub repo/domain before signed releases.
 FEED_REPO = "eniyos/rashy"
 USER_AGENT = "Rashy-update-check"
 TIMEOUT = 10.0  # seconds per connect and per read

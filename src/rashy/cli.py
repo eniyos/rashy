@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import TextIO
 
 from . import __version__, app_status
+from .identity import BUNDLE_ID
 from .config import Config, ConfigError, load_config, split_spec
 
 DEFAULT_PING_MODELS = {
@@ -387,9 +388,9 @@ KEY_ENV_FOR = {
 }
 
 # Rashy.app: provider names in Settings -> brain vendor. Keys live in the
-# login Keychain (service ai.rashy.app, account = env var name) and reach
+# login Keychain (service Identity.bundleID, account = env var name) and reach
 # only the brain the app starts, as that process's environment.
-APP_ID = "ai.rashy.app"
+APP_ID = BUNDLE_ID
 APP_PROVIDERS = {
     "openrouter": "openrouter",
     "openai": "openai",

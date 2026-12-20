@@ -1,4 +1,5 @@
 import Foundation
+import RashyCore
 import Security
 
 public enum KeychainWrite {
@@ -10,11 +11,11 @@ public enum KeychainWrite {
 }
 
 /// API keys live in the login Keychain as generic passwords (service
-/// `ai.rashy.app`, account = the env var name). They are never read back
+/// `Identity.bundleID`, account = the env var name). They are never read back
 /// into the UI, only "Saved in Keychain", and never written to files.
 /// `RASHY_KEYCHAIN_SERVICE` points tests at a throwaway service.
 public enum KeychainStore {
-    public static var service = ProcessInfo.processInfo.environment["RASHY_KEYCHAIN_SERVICE"] ?? "ai.rashy.app"
+    public static var service = ProcessInfo.processInfo.environment["RASHY_KEYCHAIN_SERVICE"] ?? Identity.bundleID
 
     @discardableResult
     public static func save(_ value: String, account: String) -> Bool {

@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import RashyApp
+import RashyCore
 
 /// Settings kept in memory, so the test touches no file in ~/Library/Preferences.
 private final class MemoryDefaults: UserDefaults {
@@ -19,7 +20,7 @@ private final class MemoryDefaults: UserDefaults {
     let marker = "shots-isolation-\(UUID().uuidString)"
 
     // A shot's own store is a named throwaway suite, never the standard settings.
-    #expect(Shots.suite == "ai.rashy.app.shots")
+    #expect(Shots.suite == "\(Identity.bundleID).shots")
     #expect(Shots.suite != Bundle.main.bundleIdentifier)
 
     Shots.isolateSettings(store: MemoryDefaults())

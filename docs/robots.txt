@@ -1,3 +1,4 @@
+# TODO(RASHY_DOMAIN): confirm the final sitemap domain.
 User-agent: *
 Allow: /
 

@@ -17,6 +17,8 @@ use std::time::Instant;
 
 use rashy_client_core::safety::{EVENT_TAG, UserEvent, UserEventKind};
 
+use crate::identity::DEFAULT_APP_ID;
+
 /// XInput2 raw event types (XI2.h).
 pub const XI_RAW_KEY_PRESS: u16 = 13;
 pub const XI_RAW_KEY_RELEASE: u16 = 14;
@@ -82,8 +84,7 @@ pub fn bound_trigger(shortcuts: &[(String, String)]) -> Result<String, String> {
 /// host app with "An app id is required". The portal accepts an id only when
 /// a `.desktop` file of that basename is installed, so RASHY_APP_ID names
 /// another one (for example the id a package manager gave the AppImage).
-pub const DEFAULT_APP_ID: &str = "ai.rashy.app";
-
+/// DEFAULT_APP_ID comes from identity.rs, generated from identity.json.
 pub fn app_id(env: Option<String>) -> String {
     env.map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
@@ -192,9 +193,12 @@ mod tests {
         // public #906: GNOME refuses BindShortcuts with "An app id is required".
         let bind = "An app id is required".to_string();
         assert_eq!(bind_error(bind.clone(), DEFAULT_APP_ID, &Ok(())), bind);
-        let e = bind_error(bind, "ai.rashy.app", &Err("App info not found".into()));
+        let e = bind_error(bind, DEFAULT_APP_ID, &Err("App info not found".into()));
         assert!(e.starts_with("An app id is required; registering"), "{e}");
-        assert!(e.contains("ai.rashy.app.desktop") && e.contains("RASHY_APP_ID"), "{e}");
+        assert!(
+            e.contains(&format!("{DEFAULT_APP_ID}.desktop")) && e.contains("RASHY_APP_ID"),
+            "{e}"
+        );
     }
     use rashy_client_core::safety::{Decision, InputArbiter};
 

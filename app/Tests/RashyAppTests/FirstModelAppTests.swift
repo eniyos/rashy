@@ -5,8 +5,8 @@ import Testing
 @testable import RashyApp
 
 @MainActor
-private func freshState(suite: String = "ai.rashy.app.first-model-tests") -> (AppState, UserDefaults) {
-    KeychainStore.service = "ai.rashy.first-model-tests"  // never the real keys
+private func freshState(suite: String = "\(Identity.bundleID).first-model-tests") -> (AppState, UserDefaults) {
+    KeychainStore.service = "\(Identity.bundleID).first-model-tests"  // never the real keys
     AppState.keyPresence.clear()
     let store = UserDefaults(suiteName: suite)!
     store.removePersistentDomain(forName: suite)
@@ -94,8 +94,8 @@ private func freshState(suite: String = "ai.rashy.app.first-model-tests") -> (Ap
 /// it keeps OpenAI and its model, and is never picked for.
 @MainActor @Test func anExistingInstallWithNoSavedProviderKeepsOpenAI() {
     for seed in [("onboarded", true as Any), ("model", "gpt-6-luna" as Any), ("disclosureRecipients", ["OpenAI"] as Any)] {
-        KeychainStore.service = "ai.rashy.first-model-tests"
-        let suite = "ai.rashy.app.first-model-existing"
+        KeychainStore.service = "\(Identity.bundleID).first-model-tests"
+        let suite = "\(Identity.bundleID).first-model-existing"
         let store = UserDefaults(suiteName: suite)!
         store.removePersistentDomain(forName: suite)
         store.set(seed.1, forKey: seed.0)
@@ -110,8 +110,8 @@ private func freshState(suite: String = "ai.rashy.app.first-model-tests") -> (Ap
 /// The old disclosureAccepted flag becomes consent to the companies of the
 /// provider the install used (OpenAI), never to one a pick would choose.
 @MainActor @Test func legacyConsentNeverNamesACompanyTheUserDidNotSee() {
-    KeychainStore.service = "ai.rashy.first-model-tests"
-    let suite = "ai.rashy.app.first-model-legacy"
+    KeychainStore.service = "\(Identity.bundleID).first-model-tests"
+    let suite = "\(Identity.bundleID).first-model-legacy"
     let store = UserDefaults(suiteName: suite)!
     store.removePersistentDomain(forName: suite)
     store.set(true, forKey: "disclosureAccepted")
@@ -155,7 +155,7 @@ private func freshState(suite: String = "ai.rashy.app.first-model-tests") -> (Ap
 }
 
 @MainActor @Test func theFreshPickSurvivesOnboardingAndTheNextLaunch() {
-    let (s, store) = freshState(suite: "ai.rashy.app.first-model-relaunch")
+    let (s, store) = freshState(suite: "\(Identity.bundleID).first-model-relaunch")
     var finished = false
     s.pickFirstModel { finished = true }
     #expect(finished)
@@ -167,7 +167,7 @@ private func freshState(suite: String = "ai.rashy.app.first-model-tests") -> (Ap
 }
 
 @MainActor @Test func aFreshPickChangedByTheSlowChecksSurvivesTheNextLaunch() {
-    let (s, store) = freshState(suite: "ai.rashy.app.first-model-relaunch")
+    let (s, store) = freshState(suite: "\(Identity.bundleID).first-model-relaunch")
     s.keyIsSaved = { $0 == "OPENROUTER_API_KEY" }
     var finished = false
     s.pickFirstModel { finished = true }
@@ -179,7 +179,7 @@ private func freshState(suite: String = "ai.rashy.app.first-model-tests") -> (Ap
 }
 
 @MainActor @Test func aTypedModelSurvivesTheNextLaunch() {
-    let (s, store) = freshState(suite: "ai.rashy.app.first-model-relaunch")
+    let (s, store) = freshState(suite: "\(Identity.bundleID).first-model-relaunch")
     s.model = "my-own-model"
     s.onboarded = true
     let next = nextLaunch(store)
@@ -189,7 +189,7 @@ private func freshState(suite: String = "ai.rashy.app.first-model-tests") -> (Ap
 }
 
 @MainActor @Test func tappingTheAlreadyPickedCardSurvivesTheNextLaunch() {
-    let (s, store) = freshState(suite: "ai.rashy.app.first-model-relaunch")
+    let (s, store) = freshState(suite: "\(Identity.bundleID).first-model-relaunch")
     s.chooseModel(s.provider)
     s.onboarded = true
     let next = nextLaunch(store)

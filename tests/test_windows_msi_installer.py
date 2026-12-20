@@ -38,10 +38,16 @@ def wxs() -> ET.Element:
 
 def test_the_package_keeps_its_identity():
     pkg = wxs().find(f"{W}Package")
-    # The same upgrade code, so a new MSI upgrades the v0.2.0 one in place.
-    assert pkg.get("UpgradeCode") == "8CE23E8A-4ACA-422D-93C7-FC73103F1D20"
+    # Rashy's own upgrade code (new in 0.3.1): it never upgrades or removes an
+    # upstream install or the 0.3.0 MSI that reused the upstream identity.
+    assert pkg.get("UpgradeCode") == "6956D037-B7F3-4DED-812D-F0E8BB77687C"
+    assert pkg.get("UpgradeCode") != "8CE23E8A-4ACA-422D-93C7-FC73103F1D20"
     assert pkg.get("Scope") == "perMachine" and pkg.get("Name") == pkg.get("Manufacturer") == "Rashy"
     assert pkg.find(f"{W}MajorUpgrade") is not None
+    guids = [c.get("Guid") for c in pkg.iter(f"{W}Component")]
+    assert guids == ["E69E0E15-0805-467C-AAAB-F24B408BB14D", "3CA6B250-94A6-4DD6-9BB8-83D3A83D3C46"]
+    assert "5B0D6E43-2C55-4B7A-9E0E-4C1E8F0B9A21" not in guids
+    assert "3F6C1B7A-9D2E-4E51-A8C4-6B0F2D9E7C13" not in guids
 
 
 def test_a_start_menu_entry_runs_the_launcher():
@@ -255,7 +261,7 @@ def test_the_launcher_stops_when_the_client_fails_and_never_says_ready(tmp_path)
     assert script.count('call "%CLIENT%" --fake') == 2 and "TASK-PROMPT" in script and 'start "' not in script
 
     def run(codes, default=0, *, client=True, brain=True, python=True, env=None):
-        here = tmp_path / f"case {len(list(tmp_path.iterdir()))}" / "Free fall (x86) & co"
+        here = tmp_path / f"case {len(list(tmp_path.iterdir()))}" / "Acme App (x86) & co"
         (here / "bin").mkdir(parents=True)
         (here / "rashy.cmd").write_text(script, encoding="ascii")
         if client:
@@ -292,7 +298,7 @@ def test_the_launcher_stops_when_the_client_fails_and_never_says_ready(tmp_path)
         for text in named:
             assert text in out, (text, out)
 
-    client = "Free fall (x86) & co\\bin\\rashy-windows.cmd"
+    client = "Acme App (x86) & co\\bin\\rashy-windows.cmd"
     stopped(run([], client=False), "client is missing", client)
     stopped(run([2]), "code 2:", client)
     stopped(run([-1073741515]), "code -1073741515:", client)
@@ -304,8 +310,8 @@ def test_the_launcher_stops_when_the_client_fails_and_never_says_ready(tmp_path)
     # A token left in the environment is cleared: only the fresh one reaches the brain.
     code, _, _, started = run([1, 0], env={"RASHY_OWNER_TOKEN": "stale" * 8})
     assert code == 0 and started
-    stopped(run([1], brain=False), "Free fall (x86) & co\\rashy-brain.cmd")
-    stopped(run([1], python=False), "Free fall (x86) & co\\brain\\python\\python.exe")
+    stopped(run([1], brain=False), "Acme App (x86) & co\\rashy-brain.cmd")
+    stopped(run([1], python=False), "Acme App (x86) & co\\brain\\python\\python.exe")
     # Unchanged: a brain that answers is reused without its files; one that
     # starts is waited for, through a crash on a retry; 61 probes then stop.
     code, out, probes, started = run([0], brain=False, python=False)

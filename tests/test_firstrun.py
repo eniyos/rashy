@@ -189,14 +189,14 @@ class _Run:
 
 def test_doctor_names_the_selected_model_and_its_key(monkeypatch):
     _clear_keys(monkeypatch)
-    monkeypatch.setenv("RASHY_KEYCHAIN_SERVICE", "ai.rashy.test")
+    monkeypatch.setenv("RASHY_KEYCHAIN_SERVICE", "rashy-test-keychain")
     run = _Run("OpenRouter", True)
     app = app_selection(run)
     assert app == ("OpenRouter", True)
     keychain_call = run.calls[1]
     assert keychain_call[:2] == ["/usr/bin/security", "find-generic-password"]
     assert "-w" not in keychain_call and "-g" not in keychain_call  # never reads the secret
-    assert keychain_call[keychain_call.index("-s") + 1] == "ai.rashy.test"
+    assert keychain_call[keychain_call.index("-s") + 1] == "rashy-test-keychain"
     lines = selected_key_report(Config(provider="openrouter:x/y"), *app)
     assert lines[0] == (
         "Selected model: openrouter:x/y. FAIL: its key OPENROUTER_API_KEY is NOT set in this terminal, "

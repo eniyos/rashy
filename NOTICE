@@ -1,9 +1,2 @@
-Rashy is derived from Freefall (https://github.com/walidboulanouar/freefall),
-Copyright (c) 2026 Freefall contributors, MIT.
-
-The upstream project's copyright notice:
-
-    Copyright (c) 2026 Freefall contributors
-
-The MIT License text in LICENSE applies to Rashy, including the work derived
-from Freefall.
+Rashy is derived from Freefall 0.3.0 (MIT).
+Copyright (c) Freefall contributors / Walid Boulanouar

@@ -54,6 +54,8 @@ jobs:
         run: |
           python3 scripts/dmg_brain.py check-lock --target macos
           python3 scripts/dmg_brain.py check-lock --target windows
+      - name: No old brand terms outside LICENSE and NOTICE
+        run: python3 scripts/ci/check_rebrand.py
 
   schema:
     name: schema
