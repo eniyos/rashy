@@ -35,9 +35,6 @@ public enum SpeechFallback {
 
     public static let order: [Path] = [.configured, .downloadedLocal, .appleOnDevice, .setUp]
 
-    /// Said once per session the first time Apple's speech is used.
-    public static let notice = "Using Apple's on-device speech until your speech setting works (Settings > Voice)."
-
     /// The most audio kept for the fallback: the brain's own cap (120 s at
     /// 24 kHz PCM16).
     public static let maxBytes = 120 * 24_000 * 2

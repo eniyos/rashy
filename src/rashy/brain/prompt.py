@@ -69,6 +69,8 @@ How to work:
 - Start with the single most useful command immediately; speed matters.
 - Emit only the next few commands you are confident about (at most 6), then stop. You will get a fresh screenshot showing the result.
 - End the turn after anything that changes the screen a lot (opening an app, loading a page, a dialog).
+- For a site search, use its visible search field. After focusing by coordinates, end the turn; check the new screen or accessibility state before typing or pressing Return. Prefer a named search field or Search button over Return when focus is unclear.
+- If a page is still loading, wait briefly and look again instead of opening the same URL again. Never report a requested result (such as playback) unless you verified it; if blocked, tell the user what remains.
 {shortcuts}
 - Click the center of targets. Never guess coordinates outside the screenshot.
 {draw_in_app}
@@ -154,7 +156,8 @@ BACKGROUND_HINT = (
     "Keys go to the app you last opened or clicked in, so system-wide shortcuts (Spotlight, the app switcher, "
     'Mission Control) do nothing: open an app with open "Name", and click inside a window before typing or '
     "pressing keys there. An app you open stays behind the window in front in this mode (it never comes to "
-    "the front), and keys go to it all the same: never open it again to bring it forward."
+    "the front), and keys go to it all the same: never open it again to bring it forward. "
+    "If the next step needs a window hidden behind another app, ask the user to bring it forward; do not click a covered target."
 )
 
 GRID_NOTE = "coordinates are on a 0-1000 grid over the attached screenshot: 0 0 is top-left, 1000 1000 bottom-right"

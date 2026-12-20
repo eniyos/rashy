@@ -393,6 +393,20 @@ RECOVERY_HINTS = {
 MAX_RECOVERIES = 2  # refusals in a row before the task stops
 FOCUS_REPORT_LAG_S = 1.2  # a client.state this long after a focus move reflects it
 
+STOP_REASONS = {
+    "no_target_app": "no app was ready to receive input",
+    "off_target_app": "the action was outside the shared app",
+    "off_target_window": "the target was not on a visible part of the app's window",
+    "off_target_element": "the element was outside the target app",
+    "element_disabled": "the target control was disabled",
+    "background_focus": "the app needed to come to the front; bring it forward or use Drive mode",
+    "target_changed": "the target app changed while the action was running",
+    "no acknowledgement": "the app did not report whether the action ran",
+    "open_not_found": "no app or folder matched the requested name",
+    "open_failed": "macOS could not open the requested item",
+    "open_browser_not_found": "the requested browser is not installed",
+}
+
 
 def _cmd_serial(cmd_id) -> int:
     """c_000000000012 -> 12; 0 for anything else (no command run yet)."""
@@ -567,7 +581,10 @@ class SessionBrain(Brain):
             # A previous click may have succeeded. Its screen cannot verify the refused step.
             self._refused_turn = True
             self.interrupt("command rejected")
-            if error == "stale_target":
+            if timing.extra.get("verdict") == "deny":
+                why = "confirmation was not granted" if timing.extra.get("not_confirmed") else "the safety check blocked the action"
+                self.killswitch.trigger(f"{cmd.verb} did not run: {why}")
+            elif error == "stale_target":
                 if not await s.ring.wait_for(lambda f: f.seq > frame.seq, 5):
                     self.killswitch.trigger("no fresh frame")
             elif (hint := recoverable(error, s.mode)) and self._recoveries < MAX_RECOVERIES:
@@ -576,7 +593,8 @@ class SessionBrain(Brain):
                 self._recoveries += 1
                 self.feedback.append(f"{cmd.raw} did not run ({error.split(':')[0]}): {hint}")
             else:
-                self.killswitch.trigger("command failed or denied")
+                why = STOP_REASONS.get(error.split(":", 1)[0]) if isinstance(error, str) else None
+                self.killswitch.trigger(f"{cmd.verb} failed: {why or 'the app could not complete the action'}")
         elif cmd.verb == "note":
             await s.publish_tasks()
         elif cmd.verb in MUTATING:

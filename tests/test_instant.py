@@ -526,14 +526,18 @@ def test_again_repeats_the_last_scroll_and_click_uses_the_pointer(monkeypatch):
     asyncio.run(run())
 
 
-def test_spoken_click_lands_at_the_pointer_from_push_to_talk(monkeypatch):
+@pytest.mark.parametrize("on_device", [False, True])
+def test_spoken_click_lands_at_the_pointer_from_push_to_talk(monkeypatch, on_device):
     """Voice: synthesized PCM and a fake recognizer, never the microphone."""
     NoNetwork(monkeypatch)
 
     async def run():
         async with client("dry-run", stt="fake:click") as (ws, s):
-            await ws.send(HEADER.pack(2, 0, 1) + b"\x00\x10\x00\xf0" * 1200)  # a square wave, not silence
-            await send(ws, "input.audio.end", pointer=dict(x=132, y=74))
+            if on_device:
+                await send(ws, "input.text.append", text="click", spoken=True, pointer=dict(x=132, y=74))
+            else:
+                await ws.send(HEADER.pack(2, 0, 1) + b"\x00\x10\x00\xf0" * 1200)  # a square wave, not silence
+                await send(ws, "input.audio.end", pointer=dict(x=132, y=74))
             c = (await until(ws, "computer.commands"))["cmds"][0]
             assert c["line"] == "click 64 48" and c["mode"] == "dry-run"
             await ack(ws, c)

@@ -804,9 +804,8 @@ class Session:
                 ):
                     raise ValueError("unknown routine")
                 if spoken:
-                    # The app's on-device transcript of the push to talk this
-                    # brain could not transcribe (`speech_fallback`): handled
-                    # as speech, with the pointer from its input.audio.end.
+                    if "pointer" in d:
+                        self.request_pointer = _point(d["pointer"])
                     await self.heard(d["text"])
                 else:
                     self.request_pointer = _point(d.get("pointer"))

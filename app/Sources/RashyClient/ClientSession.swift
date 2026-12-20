@@ -556,13 +556,12 @@ public final class ClientSession {
     let talk = TalkAudio()
     /// The kept recording (tests).
     var talkPCM: Data { talk.copy }
-    var saidOnDeviceNotice = false
 
     /// The brain could not transcribe this recording (`speech_fallback`):
     /// Apple's on-device speech tries the copy kept on this Mac. The text goes
     /// to the brain like a typed request; when nothing on this Mac can
     /// transcribe it, the brain's message (which says what to set up) shows.
-    func transcribeOnDevice(_ pcm: Data, after e: ErrorEvent) async {
+    func transcribeOnDevice(_ pcm: Data, after e: ErrorEvent, pointer: ClientState.Point? = nil) async {
         let recognizer = config.onDeviceSpeech
         let locale = config.speechLocale
         let choice = await SpeechFallback.choose(brainAsked: e.speech_fallback == true, recognizer: recognizer,
@@ -572,24 +571,19 @@ public final class ClientSession {
             text = try? await recognizer.transcribe(pcm, locale: locale)
         }
         let heard = text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        await MainActor.run { self.finishOnDevice(heard, after: e) }
+        await MainActor.run { self.finishOnDevice(heard, after: e, pointer: pointer) }
     }
 
-    func finishOnDevice(_ text: String, after e: ErrorEvent) {
+    func finishOnDevice(_ text: String, after e: ErrorEvent, pointer: ClientState.Point?) {
         guard !text.isEmpty else {
             overlay?.model.showError(CompanionNotice.error(code: e.code, message: e.message).short)
             events.error(e)
             return
         }
         events.log("push to talk: transcribed with Apple's on-device speech (\(e.message))")
-        if saidOnDeviceNotice {
-            overlay?.model.transcript(text)
-        } else {
-            saidOnDeviceNotice = true
-            overlay?.model.say(SpeechFallback.notice)
-        }
         resumeInput()
-        send(EventType.inputTextAppend, InputTextAppend(text: text, spoken: true))
+        overlay?.model.transcript(text)
+        send(EventType.inputTextAppend, InputTextAppend(text: text, spoken: true, pointer: pointer))
     }
 
     /// Push to talk pressed (not Live, which streams continuously).
@@ -601,16 +595,20 @@ public final class ClientSession {
     /// "click" (an instant command) lands where the user points. Typed text
     /// carries none: the pointer is then on the popover, not on the app.
     public func endAudio() {
+        let p = Displays.pointer
+        endAudio(at: ClientState.Point(x: Double(p.x).rounded(), y: Double(p.y).rounded()))
+    }
+
+    func endAudio(at pointer: ClientState.Point) {
         talk.end()
         if config.transcribeBeforeSendingAudio {
             let pcm = talk.take()
             Task {
-                await transcribeOnDevice(pcm, after: ErrorEvent(code: "audio", message: "No on-device transcript. Check Settings > Voice.", speech_fallback: true))
+                await transcribeOnDevice(pcm, after: ErrorEvent(code: "audio", message: "Rashy didn’t hear a command. Hold the talk keys while speaking, or check Settings > Voice.", speech_fallback: true), pointer: pointer)
             }
             return
         }
-        let p = Displays.pointer
-        send(EventType.inputAudioEnd, ["pointer": ClientState.Point(x: Double(p.x).rounded(), y: Double(p.y).rounded())])
+        send(EventType.inputAudioEnd, ["pointer": pointer])
     }
 
     public func taskAction(_ type: String, id: String) { send(type, ["task_id": id]) }

@@ -74,12 +74,13 @@ final class FakeRecognizer: OnDeviceRecognizer {
 
     // MARK: - Through the session
 
-    func session(_ r: FakeRecognizer?) -> (ClientSession, () -> [Envelope], () -> [ErrorEvent]) {
+    func session(_ r: FakeRecognizer?, appleOnly: Bool = false) -> (ClientSession, () -> [Envelope], () -> [ErrorEvent]) {
         var cfg = SessionConfig()
         cfg.mode = .dryRun
         cfg.inputTap = false
         cfg.captureEnabled = false
         cfg.onDeviceSpeech = r
+        cfg.transcribeBeforeSendingAudio = appleOnly
         let s = ClientSession(config: cfg, overlay: OverlayController())
         var sent: [Envelope] = []
         var errors: [ErrorEvent] = []
@@ -126,6 +127,20 @@ final class FakeRecognizer: OnDeviceRecognizer {
         try await waitFor { !errors().isEmpty }
         #expect(errors().map(\.message) == ["No key for OpenAI speech. See Settings."])
         #expect(!sent().contains { $0.type == EventType.inputTextAppend })
+    }
+
+    @Test func appleOnlySendsTheReleasePointerWithTheFirstTranscript() async throws {
+        let (s, sent, errors) = session(FakeRecognizer(result: .success("click here")), appleOnly: true)
+        s.beginTalk()
+        s.sendAudio(PCMChunker.littleEndian([100, -100, 200]), seq: 1)
+        let pointer = ClientState.Point(x: -32, y: 74)
+        s.endAudio(at: pointer)
+        try await waitFor { sent().contains { $0.type == EventType.inputTextAppend } }
+        let text = try #require(sent().last { $0.type == EventType.inputTextAppend }).payload(InputTextAppend.self)
+        #expect(text == InputTextAppend(text: "click here", spoken: true, pointer: pointer))
+        #expect(s.overlay?.model.bubble?.text == "click here")
+        #expect(!sent().contains { $0.type == EventType.inputAudioEnd })
+        #expect(errors().isEmpty)
     }
 
     @Test func withoutTheBrainsFlagNothingIsTranscribedHere() {
