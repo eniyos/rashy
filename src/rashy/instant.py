@@ -62,7 +62,9 @@ MAX_PAGES = 10
 
 # Words that make a phrase a task for the model rather than an instant command.
 _TASKY = re.compile(
-    r"\b(and|then|in|into|on|onto|to|with|for|from|at|about|after|before|until|so|that|which|if)\b|[,;:!?]", re.I
+    r"\b(and|then|in|into|on|onto|to|with|using|via|through|for|from|at|about|after|before|until|so|that|which|if)\b"
+    r"|[,;:!?]",
+    re.I,
 )
 _ARTICLE = re.compile(r"^(a|an|the|my|some|this|that|new)\b", re.I)
 _OPEN_NAME = re.compile(r"^[\w .'&+~/-]+$")
