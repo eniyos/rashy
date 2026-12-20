@@ -31,9 +31,11 @@ MARKERS = (b"TODO(" + b"RASHY_DOMAIN)", b"PLACE" + b"HOLDER")
 
 
 def test_no_placeholder_markers_remain():
-    listed = subprocess.run(
-        ["git", "-C", str(ROOT), "ls-files", "-z"], check=True, capture_output=True
-    ).stdout.decode("utf-8").split("\0")
+    listed = (
+        subprocess.run(["git", "-C", str(ROOT), "ls-files", "-z"], check=True, capture_output=True)
+        .stdout.decode("utf-8")
+        .split("\0")
+    )
     offenders = []
     for rel in filter(None, listed):
         path = ROOT / rel
