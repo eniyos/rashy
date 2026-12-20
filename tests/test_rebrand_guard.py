@@ -23,8 +23,16 @@ def test_the_tree_has_no_old_brand_outside_license_and_notice():
 
 
 def test_the_pattern_catches_old_brand_variants():
-    variants = [OLD, OLD.lower(), OLD.upper(), "free" + " " + "fall", "free" + "-" + "fall",
-                "free" + "_" + "fall", AUTHOR, AUTHOR.lower()]
+    variants = [
+        OLD,
+        OLD.lower(),
+        OLD.upper(),
+        "free" + " " + "fall",
+        "free" + "-" + "fall",
+        "free" + "_" + "fall",
+        AUTHOR,
+        AUTHOR.lower(),
+    ]
     for text in variants:
         assert check_rebrand.PATTERN.search(text.encode()) is not None, text
     assert check_rebrand.PATTERN.search(b"Rashy is a voice and screen agent") is None

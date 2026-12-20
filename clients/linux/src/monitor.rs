@@ -196,7 +196,10 @@ mod tests {
         assert_eq!(bind_error(bind.clone(), DEFAULT_APP_ID, &Ok(())), bind);
         let e = bind_error(bind, DEFAULT_APP_ID, &Err("App info not found".into()));
         assert!(e.starts_with("An app id is required; registering"), "{e}");
-        assert!(e.contains(&format!("{DEFAULT_APP_ID}.desktop")) && e.contains("RASHY_APP_ID"), "{e}");
+        assert!(
+            e.contains(&format!("{DEFAULT_APP_ID}.desktop")) && e.contains("RASHY_APP_ID"),
+            "{e}"
+        );
     }
     use rashy_client_core::safety::{Decision, InputArbiter};
 

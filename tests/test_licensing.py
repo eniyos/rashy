@@ -14,12 +14,10 @@ AUTHOR = "Walid " + "Boulan" + "ouar"
 def test_license_keeps_both_copyright_lines_and_the_mit_text():
     text = (ROOT / "LICENSE").read_text(encoding="utf-8")
     assert text.startswith(
-        "MIT License\n\n"
-        f"Copyright (c) {UPSTREAM} contributors / {AUTHOR}\n"
-        "Copyright (c) eniyan yosuva\n"
+        f"MIT License\n\nCopyright (c) {UPSTREAM} contributors / {AUTHOR}\nCopyright (c) eniyan yosuva\n"
     )
     assert "Permission is hereby granted, free of charge" in text
-    assert "THE SOFTWARE IS PROVIDED \"AS IS\"" in text
+    assert 'THE SOFTWARE IS PROVIDED "AS IS"' in text
 
 
 def test_notice_is_minimal_and_link_free():

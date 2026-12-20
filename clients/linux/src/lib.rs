@@ -30,8 +30,8 @@
 pub mod atspi;
 pub mod ax;
 pub mod display;
-pub mod input;
 pub mod identity;
+pub mod input;
 pub mod keysyms;
 pub mod monitor;
 pub mod pixels;
