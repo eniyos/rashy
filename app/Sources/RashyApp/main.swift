@@ -36,13 +36,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     var updates: UpdateController?
     let updateItem = NSMenuItem(title: "Check for Updates…", action: nil, keyEquivalent: "")
 
-    /// An accessory app shows no menu bar, but AppKit still finds the editing shortcuts
-    /// (Cmd+V, Cmd+C, Cmd+A, Cmd+Z) through the main menu's key equivalents. Without one,
-    /// nothing sends them to the focused field, so a key could not be pasted.
+    /// AppKit looks up editing shortcuts in this menu even in menu-bar-only mode.
     func installMenu() {
         let main = NSMenu()
         let appItem = NSMenuItem()
-        let appMenu = NSMenu()
+        let appMenu = NSMenu(title: "Rashy")
         updateItem.target = updates
         updateItem.action = #selector(UpdateController.menuAction)
         appMenu.addItem(updateItem)
@@ -134,10 +132,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         show("onboarding")
     }
 
-    /// Opening Rashy again (Dock, Finder, Spotlight) opens the command box,
-    /// so it is reachable even when the menu-bar icon hides behind the notch.
+    /// Dock, Finder and Spotlight reopen the frontmost Rashy window or the command box.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if !state.onboarded { show("onboarding") } else { openCommandBox() }
+        if !state.onboarded {
+            show("onboarding")
+        } else if let window = sender.orderedWindows.first(where: { window in
+            window.isVisible && (windows.values.contains { $0 === window } || window === paletteWindow || window === commandPanel)
+        }) {
+            window.makeKeyAndOrderFront(nil)
+        } else if let minimized = sender.windows.first(where: { window in
+            window.isMiniaturized && windows.values.contains { $0 === window }
+        }) {
+            minimized.deminiaturize(nil)
+            minimized.makeKeyAndOrderFront(nil)
+        } else {
+            openCommandBox()
+        }
         return false
     }
 
@@ -590,6 +600,7 @@ if let i = argv.firstIndex(of: "--render-onboarding"), i + 1 < argv.count {
 } else {
     let delegate = AppDelegate()
     app.delegate = delegate
-    app.setActivationPolicy(.accessory)
+    app.setActivationPolicy(delegate.state.activationPolicy)
+    delegate.state.dockPreferenceChanged = { [weak app] policy in app?.setActivationPolicy(policy) }
     withExtendedLifetime(delegate) { app.run() }
 }

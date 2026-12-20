@@ -86,6 +86,7 @@ struct SettingsView: View {
                 }
                 Toggle("Show the companion", isOn: $state.showBuddy)
                 Toggle("Follow my cursor when idle", isOn: $state.followCursor)
+                Toggle("Show Rashy in the Dock", isOn: $state.showInDock)
             }
             Section(header: FormHeader("Drawing on screen")) {
                 Toggle(isOn: $state.drawingOn) {

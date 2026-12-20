@@ -206,6 +206,14 @@ final class AppState: ObservableObject {
         }
     }
     @Published var showBuddy: Bool { didSet { defaults.set(showBuddy, forKey: "showBuddy"); overlay.model.visible = showBuddy } }
+    @Published var showInDock: Bool {
+        didSet {
+            defaults.set(showInDock, forKey: "showInDock")
+            if oldValue != showInDock { dockPreferenceChanged(activationPolicy) }
+        }
+    }
+    var activationPolicy: NSApplication.ActivationPolicy { showInDock ? .regular : .accessory }
+    var dockPreferenceChanged: (NSApplication.ActivationPolicy) -> Void = { _ in }
     @Published var followCursor: Bool { didSet { defaults.set(followCursor, forKey: "followCursor"); overlay.model.followPointer = followCursor } }
     @Published var speed: Double { didSet { defaults.set(speed, forKey: "speed") } }
     @Published var letModelSeeRashy: Bool { didSet { defaults.set(letModelSeeRashy, forKey: "seeRashy") } }
@@ -517,6 +525,7 @@ final class AppState: ObservableObject {
         let storedCountdown = d.object(forKey: "countdown") as? Int ?? 3
         countdown = min(10, max(1, storedCountdown))
         showBuddy = d.object(forKey: "showBuddy") as? Bool ?? true
+        showInDock = d.object(forKey: "showInDock") as? Bool ?? true
         followCursor = d.object(forKey: "followCursor") as? Bool ?? true
         speed = d.object(forKey: "speed") as? Double ?? 0.5
         letModelSeeRashy = d.bool(forKey: "seeRashy")
