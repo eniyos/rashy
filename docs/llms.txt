@@ -56,7 +56,11 @@ Benchmarks: https://github.com/eniyos/rashy/blob/main/BENCHMARKS.md
 - Benchmarks: latency from releasing the talk keys to the first action, measured
   offline on an M1 Pro, and planner results with dates and test routes, in
   BENCHMARKS.md.
-- Auto-update is off in this build, until Rashy has its own signing keys.
+- Auto-update verifies a signed manifest with Rashy's offline update key. Builds
+  now ship the public key; v0.3.0 has no signed manifest, so Check for Updates
+  reports no verified update, and a signed manifest is attached starting with
+  v0.3.1. Nothing is installed unless the manifest verifies and the installer
+  matches its signed SHA-256.
 - Every release carries SHA256SUMS and rashy-sbom.spdx.json, its software bill
   of materials.
 

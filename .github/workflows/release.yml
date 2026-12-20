@@ -13,11 +13,12 @@
 # all of them fails the job. MACOS_SIGN_ID is optional: without it the
 # identity is the one Developer ID Application certificate in the .p12.
 #
-# The signed update manifest (rashy-update.json and its .sig) is not attached:
-# this tree has no update key (`src/rashy/update_keys.json` is {"keys": []}), so
-# `rashy update check` answers `no_key` without asking GitHub, and a manifest
-# signed by anything else would be refused. Attach both once Rashy has its own
-# key; update.py already points the feed at eniyos/rashy.
+# The signed update manifest (rashy-update.json and its .sig) is made offline
+# by a maintainer with scripts/update_sign.py and uploaded to the draft release
+# after this workflow creates it (runbook: docs/update-signing.md). The private
+# key is not in CI. This tree ships the public key in
+# src/rashy/update_keys.json; a release without a signed manifest is ignored by
+# `rashy update check`, which never fetches one from an unsigned release.
 name: Release
 
 on:
