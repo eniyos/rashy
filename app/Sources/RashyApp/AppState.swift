@@ -137,6 +137,8 @@ final class AppState: ObservableObject {
     static var memoryDirectory = MemoryStore.defaultDirectory
     static let shared = AppState(memory: MemoryStore(directory: memoryDirectory))
 
+    @MainActor private(set) lazy var toasts = ShToastQueue()
+
     @Published var mode: InputMode {
         didSet {
             defaults.set(mode.rawValue, forKey: "mode")
@@ -557,6 +559,20 @@ final class AppState: ObservableObject {
     }
 
     var providerSpec: String { BrainLaunch.spec(provider: provider, model: model) }
+
+    func selectSettingsProvider(_ name: String) {
+        provider = name
+        model = ModelChoice.preselectedModel(provider: name)
+        brainSettingsChanged()
+    }
+
+    func settingsModelChoices(picks: ModelPicks = .shared) -> [ShChoice<String>] {
+        let current = BrainLaunch.provider(named: provider)
+        let names = [ModelChoice.preselectedModel(provider: provider, picks: picks), current.defaultModel]
+            + picks.models.filter { $0.provider == current.vendor && $0.safe }.map(\.model)
+        var seen = Set<String>()
+        return names.filter { !$0.isEmpty && seen.insert($0).inserted }.map { ShChoice($0, $0, keywords: [provider]) }
+    }
 
     /// Voice flags for the brain we start (a brain someone else runs keeps its own).
     /// The voice is set to stay on this Mac: the Whisper server or a speech

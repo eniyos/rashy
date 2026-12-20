@@ -40,7 +40,9 @@ struct HistoryView: View {
             List(selection: $selection) {
                 ForEach(groups, id: \.0) { g in
                     Section(g.0) {
-                        ForEach(g.1) { t in row(t).tag(t.id) }
+                        ForEach(g.1) { t in
+                            row(t).tag(t.id).contextMenu { taskActions(t) }
+                        }
                     }
                 }
             }
@@ -50,7 +52,12 @@ struct HistoryView: View {
             if let t = Self.detailTask(from: state.tasks, matching: query, selection: selection) {
                 detail(t)
             } else {
-                Text(Self.searchTerm(query).isEmpty ? "No tasks yet" : "No tasks match your search").font(T.body).foregroundStyle(P.ink2)
+                let searching = !Self.searchTerm(query).isEmpty
+                ShEmpty(searching ? "No tasks match your search" : "No tasks yet",
+                        description: searching ? "Try a different search term." : "Tasks will appear here after you ask Rashy to do something.",
+                        icon: searching ? "magnifyingglass" : "clock")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(P.surface)
             }
         }
         .tint(P.canopy)
@@ -80,7 +87,11 @@ struct HistoryView: View {
         return ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(t.title).font(T.title).foregroundStyle(P.ink)
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(t.title).font(T.title).foregroundStyle(P.ink).accessibilityAddTraits(.isHeader)
+                        Spacer(minLength: 4)
+                        taskBadge(t)
+                    }
                     Text(meta(t, waited: waited)).font(T.caption).foregroundStyle(P.ink2)
                 }
                 if !t.notes.isEmpty {
@@ -92,25 +103,47 @@ struct HistoryView: View {
                 VStack(spacing: 0) {
                     ForEach(Array(t.steps.enumerated()), id: \.1.id) { i, s in
                         actionRow(i + 1, s, scale: scale)
-                        if i < t.steps.count - 1 { Divider().overlay(P.hairline) }
+                        if i < t.steps.count - 1 { ShSeparator() }
                     }
                 }
                 HStack(spacing: 8) {
-                    Button("Replay in Dry-run") {
-                        state.mode = .dryRun
-                        state.ask(t.title, replay: true)  // never remembered: the title may be model text
-                    }.buttonStyle(SecondaryButton())
+                    Button("Replay in Dry-run") { replay(t) }.buttonStyle(ShButtonStyle(.outline))
                     Button("Copy log") {
-                        let log = t.steps.map { "\($0.line)\t\(String(format: "%.2f s", $0.totalMs / 1000))" }.joined(separator: "\n")
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(log, forType: .string)
-                    }.buttonStyle(SecondaryButton())
+                        copyLog(t)
+                    }.buttonStyle(ShButtonStyle(.outline))
                 }
             }
             .padding(20)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .background(P.surface)
+    }
+
+    @ViewBuilder private func taskActions(_ task: TaskRecord) -> some View {
+        Button("Replay in Dry-run") { replay(task) }
+        Button("Copy log") { copyLog(task) }
+    }
+
+    private func replay(_ task: TaskRecord) {
+        state.mode = .dryRun
+        state.ask(task.title, replay: true)
+    }
+
+    private func copyLog(_ task: TaskRecord) {
+        let log = task.steps.map { "\($0.line)\t\(String(format: "%.2f s", $0.totalMs / 1000))" }.joined(separator: "\n")
+        let copied = state.pasteboard.write(log)
+        state.toasts.show(ShToast(copied ? "Log copied" : "Could not copy the log",
+                                  icon: copied ? "checkmark.circle" : "exclamationmark.circle"))
+    }
+
+    private func taskBadge(_ task: TaskRecord) -> ShBadge {
+        if task.landed { return ShBadge("Done", variant: .default) }
+        switch task.state {
+        case "active": return ShBadge("In progress", variant: .outline)
+        case "stopped": return ShBadge("Stopped")
+        case "failed", "error": return ShBadge("Failed", variant: .destructive)
+        default: return ShBadge(task.state.capitalized)
+        }
     }
 
     func meta(_ t: TaskRecord, waited: Double) -> String {

@@ -103,7 +103,7 @@ extension OnboardingView {
                 }
                 if case .downloading(let p) = s {
                     HStack(spacing: 8) {
-                        OBProgressBar(value: p).frame(width: 180)
+                        ShProgress("Download progress", value: p, height: Theme.Space.s6).frame(width: 180)
                         Text("Downloading \(Int(p * 100))%").font(.callout.monospacedDigit()).foregroundStyle(OB.ink2)
                     }
                 } else if case .failed(let why) = s {
@@ -123,7 +123,7 @@ extension OnboardingView {
     @ViewBuilder func speechAction(_ m: LocalSpeechModel, _ s: SpeechModelState, inUse: Bool) -> some View {
         switch s {
         case .checking, .unavailable:
-            if speech.available && !speech.needsRuntime && !isStatic { ProgressView().controlSize(.small) }
+            if speech.available && !speech.needsRuntime && !isStatic { ShSpinner("Checking speech models") }
         case .missing, .failed:
             Button(s == .missing ? "Download" : "Try again") { download(m) }
                 .buttonStyle(OBSecondaryButton())
@@ -170,22 +170,5 @@ extension OnboardingView {
             }
         }
         .padding(.horizontal, 12).padding(.vertical, 8)
-    }
-}
-
-/// A thin progress bar drawn in SwiftUI (so it also renders to PNG).
-struct OBProgressBar: View {
-    let value: Double
-    var body: some View {
-        GeometryReader { g in
-            ZStack(alignment: .leading) {
-                Rectangle().fill(OB.line)
-                Rectangle().fill(OB.action).frame(width: g.size.width * min(1, max(0, value)))
-            }
-        }
-        .frame(height: 6)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Download progress")
-        .accessibilityValue("\(Int(value * 100)) percent")
     }
 }

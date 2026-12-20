@@ -180,7 +180,7 @@ struct OnboardingView: View {
                 .padding(.bottom, 12)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            Rectangle().fill(OB.line).frame(height: 1).accessibilityHidden(true)
+            ShSeparator()
             footer.padding(.horizontal, 40).padding(.vertical, 14)
         }
     }

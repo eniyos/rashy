@@ -24,6 +24,7 @@ public enum Theme {
         public static let cutaway = dynamic(0xCF4A35, 0xE66A55)
         public static let landed = dynamic(0x3D6B58, 0x6EB493)
         public static let ink = dynamic(0x242424, 0xFFFFFF)
+        public static let onAction = dynamic(0x0E1222, 0x0E1222)
         public static let ink2 = dynamic(0x6B6B6B, 0xB8BCC4)
         public static let ink3 = dynamic(0xA1A1A1, 0x8B909B)
         public static let hairline = dynamic(0xD2D2D2, 0x3B414D)

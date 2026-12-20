@@ -123,7 +123,7 @@ extension OnboardingView {
             }
             if checkingAccounts {
                 HStack(spacing: 8) {
-                    if isStatic { Image(systemName: "hourglass").foregroundStyle(OB.ink2) } else { ProgressView().controlSize(.small) }
+                    if isStatic { Image(systemName: "hourglass").foregroundStyle(OB.ink2) } else { ShSpinner("Checking signed-in tools") }
                     Text("Looking for agents signed in on this Mac").font(.callout).foregroundStyle(OB.ink2)
                 }
                 .obLabel("Looking for agents signed in on this Mac")

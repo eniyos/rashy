@@ -24,7 +24,6 @@ struct SettingsView: View {
     @ViewState var pane: Pane? = .general
     @StateObject var mic = MicrophonePermission()
     @StateObject var appNotes = AppNotesModel()
-    @ViewState var reportNote: String?
     @ViewState var noteApp = ""
     @ViewState var noteText = ""
     /// The app whose notes Remove is about to delete (asks first).
@@ -167,11 +166,13 @@ struct SettingsView: View {
 
     var brainSection: some View {
         Section(header: FormHeader("Brain")) {
-            LabeledContent("Brain") {
-                HStack(spacing: 8) {
+            let invalid = BrainLaunch.sessionURL(state.brainURL) == nil
+            ShField("Brain address", error: invalid ? "Enter a valid ws:// or wss:// address." : nil) {
+                ShInputGroup("Brain address", text: $state.brainURL, icon: "link", mono: true, invalid: invalid) {
                     statusDot
-                    TextField("", text: $state.brainURL).font(T.mono).textFieldStyle(.roundedBorder).frame(width: 230)
-                    if case .unreachable = state.status { Button("Retry") { state.connect() } }
+                    if case .unreachable = state.status {
+                        Button("Retry") { state.connect() }.buttonStyle(ShButtonStyle(.ghost, compact: true))
+                    }
                 }
             }
             if let note = state.brainNote {
@@ -184,18 +185,30 @@ struct SettingsView: View {
                         .font(T.callout).foregroundStyle(P.ink2)
                 }
             }
-            LabeledContent("Provider and model") {
-                HStack {
-                    Picker("", selection: Binding(get: { state.provider }, set: { name in
-                        state.provider = name
-                        state.model = ModelChoice.preselectedModel(provider: name)
-                        state.brainSettingsChanged()
-                    })) {
-                        ForEach(BrainLaunch.providers, id: \.name) { Text($0.name).tag($0.name) }
-                    }.labelsHidden().frame(width: 110)
-                    TextField("", text: $state.model).font(T.mono).textFieldStyle(.roundedBorder).frame(width: 130)
-                        .onSubmit { state.brainSettingsChanged() }
+            VStack(alignment: .leading, spacing: Theme.Space.s6) {
+                HStack(alignment: .top, spacing: Theme.Space.s12) {
+                    ShField("Provider") {
+                        ShSelect("Provider", choices: BrainLaunch.providers.map { ShChoice($0.name, $0.name) },
+                                 selection: state.provider, placeholder: state.provider, searchable: true) {
+                            state.selectSettingsProvider($0)
+                        }
+                    }
+                    .frame(width: 142)
+                    ShField("Model") {
+                        HStack(spacing: Theme.Space.s8) {
+                            ShInput("Model ID", text: $state.model, mono: true)
+                                .onSubmit { state.brainSettingsChanged() }
+                            ShSelect("Model suggestions", choices: state.settingsModelChoices(), selection: nil,
+                                     placeholder: "Browse", searchable: true) { model in
+                                state.model = model
+                                state.brainSettingsChanged()
+                            }
+                            .frame(width: 96)
+                            .shTooltip("Browse models for \(state.provider)")
+                        }
+                    }
                 }
+                Text("Choose a suggestion or enter a model ID and press Return.").font(T.callout).foregroundStyle(P.ink2)
             }
             ModelPicksNote(provider: state.provider, model: state.model)
             ChatGPTPlanRow(state: state)
@@ -230,23 +243,26 @@ struct SettingsView: View {
                 .onChange(of: keyAccount) { _, _ in
                     keyDraft = KeychainDraft()
                 }
-                if KeychainStore.has(account: keyAccount) && !keyDraft.replacing {
-                    LabeledContent("Saved in Keychain") {
-                        Button("Replace") { keyDraft.beginReplacement() }
-                    }
-                } else {
-                    HStack {
-                        SecureField("Paste the key", text: $keyDraft.value)
-                        Button("Save") {
-                            if keyDraft.save(using: { KeychainStore.save($0, account: keyAccount) }) {
-                                state.keySaved(account: keyAccount)
+                ShField("API key",
+                        description: "Keys stay in your login Keychain. Rashy hands the selected model's key (and the OpenAI key, for voice) only to the brain it starts on this Mac, as that process's environment: never over the network, never to files or logs. Saving a key or changing the model restarts that brain. A brain you start yourself, or a remote one, uses its own environment.",
+                        error: keyDraft.saveFailed ? "Could not save to Keychain. Try again." : nil) {
+                    if KeychainStore.has(account: keyAccount) && !keyDraft.replacing {
+                        LabeledContent("Saved in Keychain") {
+                            Button("Replace") { keyDraft.beginReplacement() }.buttonStyle(ShButtonStyle(.outline))
+                        }
+                    } else {
+                        ShInputGroup("API key", text: $keyDraft.value, prompt: "Paste the key", icon: "key",
+                                     secure: true, invalid: keyDraft.saveFailed) {
+                            Button("Save") {
+                                if keyDraft.save(using: { KeychainStore.save($0, account: keyAccount) }) {
+                                    state.keySaved(account: keyAccount)
+                                }
                             }
-                        }.disabled(!keyDraft.canSave)
+                            .buttonStyle(ShButtonStyle(compact: true))
+                            .disabled(!keyDraft.canSave)
+                        }
                     }
                 }
-                if keyDraft.saveFailed { Text("Could not save to Keychain. Try again.").foregroundStyle(.red) }
-                Text("Keys stay in your login Keychain. Rashy hands the selected model's key (and the OpenAI key, for voice) only to the brain it starts on this Mac, as that process's environment: never over the network, never to files or logs. Saving a key or changing the model restarts that brain. A brain you start yourself, or a remote one, uses its own environment.")
-                    .font(T.callout).foregroundStyle(P.ink2)
             }
         }
     }
@@ -536,25 +552,21 @@ struct SettingsView: View {
                 Text("Choose a running app").tag("")
                 ForEach(appNotes.choices, id: \.self) { Text($0).tag($0) }
             }
-            TextField("Note", text: $noteText, prompt: Text("One line, up to 200 characters"))
+            ShField("Note", error: appNotes.error) {
+                ShInput("Note", text: $noteText, prompt: "One line, up to 200 characters")
+            }
             Button("Add note") {
                 appNotes.add(app: noteApp, note: noteText) { ok in if ok { noteText = "" } }
             }
             .disabled(appNotes.working || noteApp.isEmpty || noteText.trimmingCharacters(in: .whitespaces).isEmpty)
-            if let why = appNotes.error { Text(why).font(T.callout).foregroundStyle(.red) }
         }
-        .confirmationDialog(
+        .shAlertDialog(
             "Remove all notes for \(removeNotesApp ?? "this app")?",
+            description: "Every note for this app is deleted. This cannot be undone.",
             isPresented: Binding(get: { removeNotesApp != nil }, set: { if !$0 { removeNotesApp = nil } }),
-            titleVisibility: .visible
+            actionTitle: "Remove all notes"
         ) {
-            Button("Remove all notes", role: .destructive) {
-                if let app = removeNotesApp { appNotes.remove(app: app) }
-                removeNotesApp = nil
-            }
-            Button("Cancel", role: .cancel) { removeNotesApp = nil }
-        } message: {
-            Text("Every note for this app is deleted. This cannot be undone.")
+            if let app = removeNotesApp { appNotes.remove(app: app) }
         }
         .onAppear {
             appNotes.refreshChoices()
@@ -574,10 +586,11 @@ struct SettingsView: View {
                 }
             }
             Section(header: FormHeader("Something not working?")) {
-                HStack {
-                    Button("Copy a report") { reportNote = state.pasteboard.write(state.diagnosticReport()) ? "Copied" : "Could not copy" }
-                    if let reportNote { Text(reportNote).font(T.caption).foregroundStyle(P.ink2) }
-                }
+                Button("Copy a report") {
+                    let copied = state.pasteboard.write(state.diagnosticReport())
+                    state.toasts.show(ShToast(copied ? "Report copied" : "Could not copy the report",
+                                              icon: copied ? "checkmark.circle" : "exclamationmark.circle"))
+                }.buttonStyle(ShButtonStyle(.outline))
                 Text(DiagnosticReport.contents).font(T.callout).foregroundStyle(P.ink2)
             }
         }

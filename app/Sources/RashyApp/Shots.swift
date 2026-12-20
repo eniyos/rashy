@@ -20,6 +20,7 @@ enum Shots {
     }
 
     static func run(name: String, argv: [String]) {
+        setenv("RASHY_KEYCHAIN_SERVICE", suite, 1)
         isolateSettings()
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
@@ -38,7 +39,7 @@ enum Shots {
                 state.chatgptSignIn = .chatgpt
                 state.keyIsSaved = { _ in false }
             }
-            let host = NSHostingView(rootView: PopoverView(state: state)
+            let host = NSHostingView(rootView: PopoverView(state: state, openPalette: {})
                 .background(P.surface)
                 .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.popover))
                 .overlay(RoundedRectangle(cornerRadius: Theme.Radius.popover).stroke(P.hairline, lineWidth: 0.5)))
@@ -54,13 +55,32 @@ enum Shots {
             w.contentViewController = NSHostingController(rootView: OnboardingView(state: state, flow: .walked(to: step)))
             w.titlebarAppearsTransparent = true
             w.titleVisibility = .hidden
+        case "settings-models":
+            w = AppWindows.make("settings", state: state)
+            w.contentViewController = NSHostingController(rootView: SettingsView(state: state, pane: .models))
+        case "history-empty":
+            state.tasks = []
+            w = AppWindows.make("history", state: state)
+        case "command-palette":
+            let window = NSWindow(contentRect: .zero, styleMask: [.titled, .closable], backing: .buffered, defer: false)
+            window.contentViewController = NSHostingController(rootView: AppCommandPalette(
+                state: state, canCheckForUpdates: true, cancel: { [weak window] in window?.close() }, perform: { [weak window] action in
+                    window?.title = switch action {
+                    case .settings: "Selected Open Settings"
+                    case .history: "Selected Open History"
+                    default: "Selected command"
+                    }
+                }))
+            w = window
+            w.title = "Command Palette"
         default:
             w = AppWindows.make(name, state: state)
         }
         w.level = .floating
         w.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         w.center()
-        w.orderFrontRegardless()
+        if argv.contains("--hold") { w.makeKeyAndOrderFront(nil) }
+        else { w.orderFrontRegardless() }
         keep.append(w)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
             let mainH = CGDisplayBounds(CGMainDisplayID()).height
@@ -70,9 +90,16 @@ enum Shots {
             if let i = argv.firstIndex(of: "--frame-file"), i + 1 < argv.count {
                 try? String(w.windowNumber).write(toFile: argv[i + 1], atomically: true, encoding: .utf8)
             }
+            if let i = argv.firstIndex(of: "--image-file"), i + 1 < argv.count {
+                guard let view = w.contentView, let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { exit(2) }
+                view.cacheDisplay(in: view.bounds, to: bitmap)
+                guard let png = bitmap.representation(using: .png, properties: [:]) else { exit(2) }
+                do { try png.write(to: URL(fileURLWithPath: argv[i + 1])); exit(0) }
+                catch { exit(2) }
+            }
             print("window \(w.windowNumber) \(s)")
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 4) { exit(0) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + (argv.contains("--hold") ? 120 : 4)) { exit(0) }
         app.run()
     }
 

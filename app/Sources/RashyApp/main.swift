@@ -28,6 +28,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     var openHotkey: Hotkey?
     /// The command box as a floating window, when the menu-bar icon cannot hold the popover.
     var commandPanel: NSPanel?
+    var paletteWindow: NSPanel?
+    private var toastHost: AppToastHost?
     private var indicatorObserver: AnyCancellable?
     /// Built-in updates (design: src/rashy/update.py): nothing is asked until the user clicks
     /// "Check for Updates…" or turns on the daily check.
@@ -44,6 +46,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         updateItem.target = updates
         updateItem.action = #selector(UpdateController.menuAction)
         appMenu.addItem(updateItem)
+        appMenu.addItem(paletteMenuItem())
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Quit Rashy", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = appMenu
@@ -74,6 +77,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             u?.menuAction()
         }
         updates = u
+        toastHost = AppToastHost(queue: state.toasts)
         installMenu()
         u.start()
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -167,6 +171,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     func commandView(on screen: NSScreen) -> PopoverView {
         PopoverView(state: state, openSettings: { [weak self] in self?.show("settings") },
                     openHistory: { [weak self] in self?.show("history") },
+                    openPalette: { [weak self] in self?.showPalette() },
                     maximumHeight: CommandBox.maxHeight(visibleFrame: screen.visibleFrame))
     }
 
@@ -385,11 +390,54 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         let settings = NSMenuItem(title: "Settings…", action: #selector(openSettingsWindow), keyEquivalent: ",")
         settings.target = self
         m.addItem(settings)
+        m.addItem(paletteMenuItem())
         m.addItem(withTitle: "Quit Rashy", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         return m
     }
 
     @objc func openSettingsWindow() { show("settings") }
+
+    private func paletteMenuItem() -> NSMenuItem {
+        let item = NSMenuItem(title: "Command Palette…", action: #selector(showPalette), keyEquivalent: "k")
+        item.target = self
+        return item
+    }
+
+    @objc func showPalette() {
+        if let paletteWindow, paletteWindow.isVisible { paletteWindow.makeKeyAndOrderFront(nil); return }
+        popover.performClose(nil)
+        commandPanel?.close()
+        let palette = NSPanel(contentRect: .zero, styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        palette.title = "Command Palette"
+        palette.isReleasedWhenClosed = false
+        palette.animationBehavior = .none
+        palette.contentViewController = NSHostingController(rootView: AppCommandPalette(
+            state: state, canCheckForUpdates: updates?.phase == .idle,
+            cancel: { [weak palette] in palette?.close() }, perform: { [weak self, weak palette] action in
+                palette?.close()
+                self?.performPaletteAction(action)
+            }))
+        palette.center()
+        paletteWindow = palette
+        NSApp.activate(ignoringOtherApps: true)
+        palette.makeKeyAndOrderFront(nil)
+    }
+
+    private func performPaletteAction(_ action: PaletteAction) {
+        switch action {
+        case .settings: show("settings")
+        case .history: show("history")
+        case .updates:
+            if updates?.phase == .idle { state.openUpdate() }
+        case .mode(let mode):
+            guard mode != .drive || state.driveConsent else { return }
+            state.mode = mode
+        case .model(let model):
+            guard state.model != model, state.settingsModelChoices().contains(where: { $0.id == model }) else { return }
+            state.model = model
+            state.brainSettingsChanged()
+        }
+    }
 
     /// The app menu's update item follows the update phase (title, progress, enabled).
     func refreshUpdateItem() {

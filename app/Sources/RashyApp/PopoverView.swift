@@ -7,6 +7,7 @@ struct PopoverView: View {
     @ObservedObject var state: AppState
     var openSettings: () -> Void = {}
     var openHistory: () -> Void = {}
+    var openPalette: (() -> Void)?
     /// The tallest the box may be on the screen it opens on
     /// (`CommandBox.maxHeight`); nil for previews and `--shot` renders.
     var maximumHeight: CGFloat?
@@ -361,6 +362,13 @@ struct PopoverView: View {
         HStack(spacing: 14) {
             Button("History", action: openHistory).buttonStyle(LinkButton())
             Button("Settings", action: openSettings).buttonStyle(LinkButton())
+            if let openPalette {
+                Button(action: openPalette) { Keycap(text: "⌘K").accessibilityHidden(true) }
+                    .buttonStyle(.plain)
+                    .keyboardShortcut("k", modifiers: .command)
+                    .accessibilityLabel("Command palette")
+                    .shTooltip("Open the command palette (⌘K)")
+            }
             Spacer()
             Button("Quit") { NSApp.terminate(nil) }.buttonStyle(LinkButton())
         }
