@@ -27,7 +27,7 @@ final class UpdateController: NSObject {
     /// The menu item to keep current (title and action), set by the app delegate.
     var changed: () -> Void = {}
     private var timer: Timer?
-    private let work = DispatchQueue(label: "ai.rashy.update")
+    private let work = DispatchQueue(label: "\(Identity.bundleID).update")
 
     /// The app's own folder; a dev or test run sets RASHY_UPDATE_PROFILE
     /// so it never touches the real one.

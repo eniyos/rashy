@@ -111,7 +111,7 @@ enum OnboardingRender {
     }
 
     static func run(to dir: String) -> Bool {
-        KeychainStore.service = "ai.rashy.onboarding-render"
+        KeychainStore.service = "\(Identity.bundleID).onboarding-render"
         let app = NSApplication.shared
         app.setActivationPolicy(.prohibited)
         let out = URL(fileURLWithPath: dir)
@@ -153,5 +153,5 @@ enum OnboardingRender {
         return ok
     }
 
-    static let suite = "ai.rashy.app.onboarding-render"
+    static let suite = "\(Identity.bundleID).onboarding-render"
 }

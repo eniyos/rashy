@@ -14,8 +14,8 @@ private final class CapturePasteboard: PasteboardWriting {
 
 @MainActor
 private func reportState(logDir: URL) -> (AppState, CapturePasteboard) {
-    KeychainStore.service = "ai.rashy.report-tests"
-    let suite = "ai.rashy.app.report-tests"
+    KeychainStore.service = "\(Identity.bundleID).report-tests"
+    let suite = "\(Identity.bundleID).report-tests"
     let store = UserDefaults(suiteName: suite)!
     store.removePersistentDomain(forName: suite)
     let s = AppState(store: store)

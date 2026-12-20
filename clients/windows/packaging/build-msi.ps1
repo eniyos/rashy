@@ -33,7 +33,7 @@ param(
   [ValidatePattern('^[0-9a-fA-F]{64}$')] [string] $PythonSha256 = "9e35319bffedab8b36ad44d8f377cb4f1733bcec257a0b6d04d94f01486ddb38",
   # A full Python of the same major.minor that runs pip (CI: actions/setup-python).
   [string] $HostPython = "python",
-  [string] $Version = "0.3.0",
+  [string] $Version = "0.3.1",
   [string] $WixVersion = "5.0.2"
 )
 
@@ -245,10 +245,11 @@ foreach ($Launcher in @("rashy.cmd", "rashy-brain.cmd", "bin\rashy-brain.cmd")) 
   [IO.File]::WriteAllText((Join-Path $Stage $Launcher), ($Text -replace "`r?`n", "`r`n"), [Text.Encoding]::ASCII)
 }
 Copy-Item -LiteralPath (Join-Path $Root "LICENSE") -Destination (Join-Path $Stage "LICENSE.txt")
-# The installer's license page needs RTF: the LICENSE text, escaped, one
-# paragraph per line.
-$LicenseText = [IO.File]::ReadAllText((Join-Path $Root "LICENSE"))
-if (-not (Test-Ascii $LicenseText)) { throw "LICENSE must be ASCII for the RTF license page" }
+Copy-Item -LiteralPath (Join-Path $Root "NOTICE") -Destination (Join-Path $Stage "NOTICE.txt")
+# The installer's license page needs RTF: the LICENSE and NOTICE text,
+# escaped, one paragraph per line.
+$LicenseText = [IO.File]::ReadAllText((Join-Path $Root "LICENSE")) + "`r`n`r`n" + [IO.File]::ReadAllText((Join-Path $Root "NOTICE"))
+if (-not (Test-Ascii $LicenseText)) { throw "LICENSE and NOTICE must be ASCII for the RTF license page" }
 $LicenseRtf = Join-Path $Out "license.rtf"
 $Body = $LicenseText.Replace('\', '\\').Replace('{', '\{').Replace('}', '\}') -replace "`r?`n", "\par`r`n"
 [IO.File]::WriteAllText($LicenseRtf, "{\rtf1\ansi\deff0{\fonttbl{\f0 Tahoma;}}\f0\fs16 " + $Body + "}", [Text.Encoding]::ASCII)

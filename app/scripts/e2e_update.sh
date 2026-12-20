@@ -17,7 +17,7 @@ W="$ROOT/.scratch/e2e-update"
 APPS="$W/Applications"
 APP="$APPS/Rashy.app"
 PROFILE="$W/profile"
-ID="ai.rashy.app.e2e-stub"
+ID="$(plutil -extract bundle_id raw -o - "$ROOT/identity.json").e2e-stub"
 
 [ -x "$PY" ] || { echo "missing $PY: run make venv" >&2; exit 2; }
 if [ ! -x "$RASHY_CLIENT" ]; then swift build --package-path "$ROOT/app" --product rashy-client >/dev/null; fi

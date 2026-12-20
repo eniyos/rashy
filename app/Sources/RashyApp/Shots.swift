@@ -7,7 +7,7 @@ import SwiftUI
 /// design can be checked against the mock. No brain, no microphone, no prompts.
 enum Shots {
     static var keep: [AnyObject] = []
-    static let suite = "ai.rashy.app.shots"
+    static let suite = "\(Identity.bundleID).shots"
 
     /// Sample settings go to a throwaway suite. They used to go to the user's
     /// own settings: a shot of the dry-run page left the real install on the
@@ -17,6 +17,55 @@ enum Shots {
         if given == nil { store.removePersistentDomain(forName: suite) }
         AppState.store = store
         HistoryStore.enabled = false
+    }
+
+    /// The PNG path from `--out`, if one was given.
+    static func outputPath(in argv: [String]) -> String? {
+        guard let i = argv.firstIndex(of: "--out") ?? argv.firstIndex(of: "--image-file"),
+              i + 1 < argv.count else { return nil }
+        return argv[i + 1].isEmpty ? nil : argv[i + 1]
+    }
+
+    /// Draws the window's content view into a 2x bitmap and writes it as a PNG.
+    /// `cacheDisplay(in:to:)` renders the view itself, so this needs no screen
+    /// recording grant and no `screencapture`; the window is only shown so
+    /// SwiftUI has laid it out and drawn its first frame.
+    ///
+    /// Returns the PNG's pixel size, or nil when the view has no size or the
+    /// file could not be written.
+    @discardableResult
+    static func writePNG(of window: NSWindow, to path: String) -> (width: Int, height: Int)? {
+        guard let view = window.contentView else { return nil }
+        view.layoutSubtreeIfNeeded()
+        let bounds = view.bounds
+        guard bounds.width >= 1, bounds.height >= 1 else { return nil }
+        // The view's own cached rep follows the display's backing scale; on a
+        // 1x display (CI) make the 2x explicit instead.
+        guard let cached = view.bitmapImageRepForCachingDisplay(in: bounds) else { return nil }
+        let wide = Int((bounds.width * 2).rounded())
+        let high = Int((bounds.height * 2).rounded())
+        let rep: NSBitmapImageRep
+        if cached.pixelsWide >= wide && cached.pixelsHigh >= high {
+            rep = cached
+        } else {
+            guard let scaled = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: wide, pixelsHigh: high,
+                                                bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+                                                isPlanar: false, colorSpaceName: .deviceRGB,
+                                                bytesPerRow: 0, bitsPerPixel: 0) else { return nil }
+            scaled.size = bounds.size
+            rep = scaled
+        }
+        view.cacheDisplay(in: bounds, to: rep)
+        guard let png = rep.representation(using: .png, properties: [:]), !png.isEmpty else { return nil }
+        let url = URL(fileURLWithPath: path)
+        do {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
+                                                    withIntermediateDirectories: true)
+            try png.write(to: url)
+        } catch {
+            return nil
+        }
+        return (rep.pixelsWide, rep.pixelsHigh)
     }
 
     static func run(name: String, argv: [String]) {
@@ -48,11 +97,26 @@ enum Shots {
             w.isOpaque = false
             w.backgroundColor = .clear
             w.contentView = host
+        case "settings-safety":
+            w = AppWindows.make("settings", state: state, pane: .safety)
+        case "companion":
+            // The buddy-state strip, drawn from the same view the overlay
+            // demo's sheet uses. OverlayDemo itself is a live window over a
+            // stage and still needs `screencapture`; this path does not.
+            let host = NSHostingView(rootView: BuddySheetView())
+            let size = host.fittingSize
+            w = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: false)
+            w.isOpaque = false
+            w.backgroundColor = .clear
+            w.contentView = host
         case _ where name == "onboarding" || name.hasPrefix("onboarding-"):
             // onboarding (agent), onboarding-share, -permissions, -voice, -practice (old names still work)
             let step = OnboardingRender.step(named: String(name.dropFirst("onboarding".count).drop { $0 == "-" }))
+            MainActor.assumeIsolated { OnboardingRender.reset(state) }  // a first launch, not the sample's task
             w = AppWindows.make("onboarding", state: state)
-            w.contentViewController = NSHostingController(rootView: OnboardingView(state: state, flow: .walked(to: step)))
+            w.contentViewController = NSHostingController(rootView: OnboardingView(
+                state: state, flow: .walked(to: step), previewGrants: [true, false, false])
+                .environment(\.onboardingStatic, true))
             w.titlebarAppearsTransparent = true
             w.titleVisibility = .hidden
         case "settings-models", "settings-custom-endpoint":
@@ -86,6 +150,8 @@ enum Shots {
         if argv.contains("--hold") { w.makeKeyAndOrderFront(nil) }
         else { w.orderFrontRegardless() }
         keep.append(w)
+        let out = outputPath(in: argv)
+        let failureCode: Int32 = argv.contains("--out") ? 1 : 2
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
             let mainH = CGDisplayBounds(CGMainDisplayID()).height
             let f = w.frame
@@ -94,16 +160,19 @@ enum Shots {
             if let i = argv.firstIndex(of: "--frame-file"), i + 1 < argv.count {
                 try? String(w.windowNumber).write(toFile: argv[i + 1], atomically: true, encoding: .utf8)
             }
-            if let i = argv.firstIndex(of: "--image-file"), i + 1 < argv.count {
-                guard let view = w.contentView, let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { exit(2) }
-                view.cacheDisplay(in: view.bounds, to: bitmap)
-                guard let png = bitmap.representation(using: .png, properties: [:]) else { exit(2) }
-                do { try png.write(to: URL(fileURLWithPath: argv[i + 1])); exit(0) }
-                catch { exit(2) }
-            }
             print("window \(w.windowNumber) \(s)")
+            if let out {
+                guard let size = writePNG(of: w, to: out) else {
+                    FileHandle.standardError.write(Data("shot failed: \(out)\n".utf8))
+                    exit(failureCode)
+                }
+                print("shot \(out) \(size.width)x\(size.height)")
+                exit(0)
+            }
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + (argv.contains("--hold") ? 120 : 4)) { exit(0) }
+        if out == nil {
+            DispatchQueue.main.asyncAfter(deadline: .now() + (argv.contains("--hold") ? 120 : 4)) { exit(0) }
+        }
         app.run()
     }
 
@@ -112,6 +181,10 @@ enum Shots {
         let s = AppState.shared
         s.keyIsSaved = { _ in true }  // the sample has a working model: no Keychain read, no offer
         s.chatgptSignIn = .missing  // and the Codex CLI is never run for a shot
+        // The provider at launch depends on which keys this Mac has in the
+        // Keychain; pick one so every shot looks the same on every Mac.
+        s.provider = "OpenAI"
+        s.model = "gpt-6-luna"
         s.status = .connected
         s.label = .waiting
         s.mode = .background

@@ -72,7 +72,7 @@ echo "    $("$VENV/bin/python" --version) at $VENV"
 # packages later: Settings > Voice only downloads the model files.
 TARGET="$ROOT"
 if "$VENV/bin/python" -c 'import sys; sys.exit(0 if (3, 12) <= sys.version_info[:2] < (3, 14) else 1)' 2>/dev/null; then
-  TARGET="$ROOT[local-stt]"
+  TARGET="${ROOT}[local-stt]"
 fi
 if [ -n "$UV" ]; then
   "$UV" pip install --quiet --python "$VENV/bin/python" -e "$TARGET"

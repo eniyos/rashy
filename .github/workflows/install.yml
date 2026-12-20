@@ -1,0 +1,38 @@
+# A clean Mac, the way a user starts from source: one command, then the
+# doctor. CI only: it writes the app's settings, so `make ci` never runs it on
+# a dev machine.
+#
+# macOS minutes are the slowest to come by, so this runs after a merge to
+# main and on manual dispatch, not on every pull request: a clean-Mac install
+# is a main-level smoke test, and the release build (release.yml) exercises
+# the same app build on a tag.
+name: Install
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: install-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  install:
+    name: install
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: One-command install (brain and Rashy.app, debug build)
+        run: scripts/install.sh --debug
+      - name: Doctor runs
+        run: make doctor

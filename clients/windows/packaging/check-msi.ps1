@@ -17,7 +17,7 @@
   Both msiexec logs are written next to the MSI.
 
 .EXAMPLE
-  pwsh clients/windows/packaging/check-msi.ps1 -Msi clients/windows/packaging/out/Rashy-0.3.0-x64.msi
+  pwsh clients/windows/packaging/check-msi.ps1 -Msi clients/windows/packaging/out/Rashy-0.3.1-x64.msi
 #>
 param(
   [Parameter(Mandatory = $true)] [string] $Msi,
@@ -65,7 +65,7 @@ if ($Entry.Publisher -ne "Rashy") { throw "Apps and features: publisher '$($Entr
 if (-not ($Entry.UninstallString -match "MsiExec\.exe")) { throw "Apps and features: no uninstall command ($($Entry.UninstallString))" }
 Write-Host "Apps and features: $($Entry.DisplayName) $($Entry.DisplayVersion)"
 
-foreach ($f in @("rashy.cmd", "rashy-brain.cmd", "bin\rashy-brain.cmd", "bin\rashy-windows.exe", "brain\python\python.exe", "LICENSE.txt")) {
+foreach ($f in @("rashy.cmd", "rashy-brain.cmd", "bin\rashy-brain.cmd", "bin\rashy-windows.exe", "brain\python\python.exe", "LICENSE.txt", "NOTICE.txt")) {
   if (-not (Test-Path -LiteralPath (Join-Path $InstallDir $f))) { throw "missing after install: $f" }
 }
 

@@ -7,7 +7,7 @@ import Testing
 /// Turning Drive on is the one moment the app asks macOS for post-event
 /// access. A grant already in place is not prompted again.
 @MainActor @Test func turningDriveOnAsksOnceAndKeepsTheStatus() {
-    let suite = "ai.rashy.app.drive-post-event-tests"
+    let suite = "\(Identity.bundleID).drive-post-event-tests"
     let store = UserDefaults(suiteName: suite)!
     store.removePersistentDomain(forName: suite)
     let s = AppState(store: store)
@@ -30,7 +30,7 @@ import Testing
 /// A refused prompt leaves Drive switched on but waiting: Settings shows the
 /// page and the relaunch, and turning it on again asks once more.
 @MainActor @Test func aRefusedRequestLeavesDriveWaitingForTheGrant() {
-    let suite = "ai.rashy.app.drive-post-event-refused-tests"
+    let suite = "\(Identity.bundleID).drive-post-event-refused-tests"
     let store = UserDefaults(suiteName: suite)!
     store.removePersistentDomain(forName: suite)
     let s = AppState(store: store)
@@ -50,7 +50,7 @@ import Testing
 /// A session refused before it opened does not retry, so the popover shows
 /// the refusal instead of a stale "Starting the brain" note.
 @MainActor @Test func aRefusedDriveSessionShowsTheReasonInThePopover() {
-    let suite = "ai.rashy.app.drive-post-event-popover-tests"
+    let suite = "\(Identity.bundleID).drive-post-event-popover-tests"
     let store = UserDefaults(suiteName: suite)!
     store.removePersistentDomain(forName: suite)
     let s = AppState(store: store)

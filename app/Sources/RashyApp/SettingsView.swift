@@ -29,6 +29,8 @@ struct SettingsView: View {
     @ViewState var editingCustomEndpoint = false
     /// The app whose notes Remove is about to delete (asks first).
     @ViewState var removeNotesApp: String?
+    @ViewState var showLicenses = false
+    @ViewState var licenseText = ""
 
     var body: some View {
         NavigationSplitView {
@@ -626,6 +628,12 @@ struct SettingsView: View {
                     }
                 }
             }
+            Section(header: FormHeader("License and attribution")) {
+                Button("View license and notices") {
+                    licenseText = Licenses.text()
+                    showLicenses = true
+                }
+            }
             Section(header: FormHeader("Something not working?")) {
                 Button("Copy a report") {
                     let copied = state.pasteboard.write(state.diagnosticReport())
@@ -634,6 +642,23 @@ struct SettingsView: View {
                 }.buttonStyle(ShButtonStyle(.outline))
                 Text(DiagnosticReport.contents).font(T.callout).foregroundStyle(P.ink2)
             }
+        }
+        .sheet(isPresented: $showLicenses) {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("License and notices").font(T.title)
+                ScrollView {
+                    Text(licenseText.isEmpty ? "The license files are missing from this build." : licenseText)
+                        .font(.system(.caption, design: .monospaced))
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                HStack {
+                    Spacer()
+                    Button("Close") { showLicenses = false }
+                }
+            }
+            .padding(20)
+            .frame(width: 560, height: 440)
         }
     }
 }

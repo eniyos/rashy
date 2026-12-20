@@ -4,8 +4,10 @@
 #
 #   scripts/ui-shots.sh [overlay|windows|all]
 #
-# Uses `rashy-client overlay-demo` (own backdrop, no input injected) and
-# `RashyApp --shot NAME` (renders one window offscreen-safe and exits).
+# Windows and the buddy-state sheet are drawn by the app itself into a PNG
+# (`--shot NAME --out FILE`), so they need no screen recording grant. The live
+# overlay states use `rashy-client overlay-demo` over its own backdrop and are
+# captured with `screencapture`, so those few files do need that one grant.
 set -eu
 cd "$(dirname "$0")/.."
 OUT="../.scratch/ui"
@@ -25,20 +27,12 @@ shot_overlay() {  # state theme delay
 }
 
 shot_sheet() {  # theme
-  "$RASHY_CLIENT" overlay-demo --sheet --theme "$1" --seconds 3.5 --frame-file "$FRAME" >/dev/null 2>&1 &
-  pid=$!
-  sleep 2
-  screencapture -x -o -l "$(cat "$FRAME")" "$OUT/buddy-states-$1.png"
-  wait "$pid" 2>/dev/null || true
+  "$APP" --shot companion --theme "$1" --out "$OUT/buddy-states-$1.png" >/dev/null
   echo "$OUT/buddy-states-$1.png"
 }
 
 shot_window() {  # name theme
-  "$APP" --shot "$1" --theme "$2" --frame-file "$FRAME" >/dev/null 2>&1 &
-  pid=$!
-  sleep 2.5
-  screencapture -x -o -l "$(cat "$FRAME")" "$OUT/$1-$2.png"
-  wait "$pid" 2>/dev/null || true
+  "$APP" --shot "$1" --theme "$2" --out "$OUT/$1-$2.png" >/dev/null
   echo "$OUT/$1-$2.png"
 }
 
@@ -55,7 +49,7 @@ if [ "$WHAT" = overlay ] || [ "$WHAT" = all ]; then
 fi
 if [ "$WHAT" = windows ] || [ "$WHAT" = all ]; then
   for theme in light dark; do
-    for w in popover popover-demo onboarding onboarding-model onboarding-share onboarding-permissions onboarding-voice onboarding-modes onboarding-try disclosure settings history; do shot_window "$w" "$theme"; done
+    for w in popover popover-demo onboarding onboarding-model onboarding-share onboarding-permissions onboarding-voice onboarding-modes onboarding-try disclosure settings settings-safety history; do shot_window "$w" "$theme"; done
   done
 fi
 rm -f "$FRAME"

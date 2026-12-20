@@ -1,10 +1,11 @@
 import AppKit
+import RashyCore
 import Testing
 @testable import RashyApp
 
 @MainActor
 @Test func dockVisibilityDefaultsOnAndPersistsPolicyChanges() throws {
-    let suite = "ai.rashy.app.dock-tests.\(UUID().uuidString)"
+    let suite = "\(Identity.bundleID).dock-tests.\(UUID().uuidString)"
     let store = try #require(UserDefaults(suiteName: suite))
     defer { store.removePersistentDomain(forName: suite) }
     let state = AppState(store: store)

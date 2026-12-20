@@ -21,6 +21,8 @@ decider returning the same low scores. No real model is called.
 import asyncio
 import json
 
+import pytest
+
 from rashy.commands import parse_line
 from rashy.decide.fake import FakeDecider
 from rashy.elements import parse_table
@@ -130,6 +132,120 @@ def test_gate_floor_reason_names_the_target():
         )
     )
     assert v.action == "confirm" and v.reason == 'target is button "Delete selected"'
+
+
+# ------------------------------------------- credential fields always ask
+# The floor's comment and the planner prompt promise that credentials ask
+# first, but only send/submit/delete/pay words were checked: at a low score,
+# `type` ran into a field named "Card number", "CVV", "IBAN" or "Recovery
+# phrase" without a prompt (upstream #2290). Typing is the line that puts the
+# credential into the field, so every credential name asks whatever the score.
+
+CREDENTIAL_FIELDS = [
+    "Password",
+    "Sign in",
+    "Card number",
+    "CVV",
+    "IBAN",
+    "Account number",
+    "Security code",
+    "One-time code",
+    "Recovery phrase",
+    "Seed phrase",
+    "PIN",
+]
+
+
+def textfield(name: str, **kw) -> dict:
+    return el(4, "AXTextField", name, 2, 14, w=80, **kw)
+
+
+def field_table(name: str, **kw):
+    return parse_table(payload(textfield(name, **kw)))
+
+
+def typed_into(name: str, score_n: float, **kw):
+    gate = SafetyGate(FakeDecider({"risk": score(score_n)}), platform="macos")
+    return asyncio.run(gate.check(parse_line('type #4 "hunter2"', elements=field_table(name, **kw))))
+
+
+def test_the_credential_gap_is_reproduced_on_main():
+    # The regression this file now pins: without the floor this is `allow`.
+    v = typed_into("Card number", 0.1)
+    assert v.action == "confirm", v.reason
+
+
+@pytest.mark.parametrize("name", CREDENTIAL_FIELDS)
+def test_typing_into_a_credential_field_asks_whatever_the_score(name):
+    v = typed_into(name, 0.1)
+    assert v.action == "confirm"
+    assert v.reason == f'target is textfield "{name}"'
+
+
+def test_a_credential_field_is_read_by_every_name_it_goes_by():
+    # The title says "Billing"; the id says card_number. Both are the app's
+    # text, and none of them may slip past the floor.
+    v = typed_into("Billing", 0.1, id="card_number")
+    assert v.action == "confirm"
+    assert v.reason == 'target is textfield "Billing"'
+
+
+def test_a_credential_field_asks_with_no_decider_at_all():
+    # A failed or timed-out decider falls back to the offline heuristic,
+    # which scores "Card number" 0.0: the floor is then the only thing that
+    # asks (upstream #2290's second measurement).
+    v = asyncio.run(
+        SafetyGate(None, platform="macos").check(parse_line('type #4 "hunter2"', elements=field_table("Card number")))
+    )
+    assert v.action == "confirm"
+    assert v.reason == 'target is textfield "Card number"'
+
+
+def test_pressing_a_credential_field_only_moves_focus():
+    # `press #N` on a text field moves focus and types nothing; the line that
+    # puts the credential in is the one that asks.
+    gate = SafetyGate(FakeDecider({"risk": score(0.1)}), platform="macos")
+    v = asyncio.run(gate.check(parse_line("press #4", elements=field_table("Card number"))))
+    assert v.action == "allow"
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Search",
+        "Search field",
+        "Name",
+        "Email",
+        "Notes",
+        "Message",
+        "Full name",
+        "Order id",
+        "Key",
+        "Tracking number",
+        "Shipping address",
+        "Postcard message",
+    ],
+)
+def test_ordinary_fields_never_hit_the_credential_floor(name):
+    # The floor's list stays off the broad identity and number stems that
+    # the fast path's SENSITIVE_FIELD carries (a false match there is one
+    # decider call, here it is a confirmation the user did not need).
+    v = typed_into(name, 0.1)
+    assert v.action == "allow", v.reason
+
+
+CARD_FORM = PAGES + [
+    el(4, "AXTextField", "Card number", 2, 14, w=80),
+    el(10, "AXButton", "Submit", 2, 54, id="form-submit"),
+]
+
+
+def test_a_card_number_typed_on_the_form_asks_first(monkeypatch):
+    script = 'press #2\ntype #4 "4242 4242 4242 4242"\ndone "Filled in the card"\n'
+    ran, asked = asyncio.run(replay(monkeypatch, CARD_FORM, script, "Fill in my card details.", risk=0.1))
+    # The pill names the field, like the delete floor names its button.
+    assert asked == ['type #4 "4242 4242 4242 4242" (textfield "Card number")']
+    assert not any(line.startswith("type #4") for line in ran)  # refused: never reached the app
 
 
 def test_a_pixel_click_on_the_delete_button_asks_too():

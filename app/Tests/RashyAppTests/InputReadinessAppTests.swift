@@ -19,8 +19,8 @@ private final class CountingMic: MicrophoneStreaming {
 @MainActor
 private func readinessState(_ p: InputReadiness.Permissions, mic: CountingMic = CountingMic())
     -> (AppState, () -> [InputReadiness.Status]) {
-    KeychainStore.service = "ai.rashy.input-readiness-tests"
-    let suite = "ai.rashy.app.input-readiness-tests"
+    KeychainStore.service = "\(Identity.bundleID).input-readiness-tests"
+    let suite = "\(Identity.bundleID).input-readiness-tests"
     let store = UserDefaults(suiteName: suite)!
     store.removePersistentDomain(forName: suite)
     let s = AppState(store: store, mic: mic)

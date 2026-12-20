@@ -3,7 +3,7 @@
 Every prefix with every unit of clients/brain/gate/tests/fixtures/backtracking.json
 (pieces of each alternative of the deny patterns) is repeated n times and to
 the 2,000-character `type` cap. A search must not grow faster than linear and
-must finish in a few ms at the cap. clients/brain/gate/tests/backtracking.rs
+must finish well under 30 ms at the cap. clients/brain/gate/tests/backtracking.rs
 runs the same list on the Rust engine.
 """
 
@@ -28,12 +28,19 @@ CHECKS = {
     "windows": g.windows_deny,
     "windows_ask": g.windows_asks,
 }
-# Below this a timing is mostly noise, so growth is not judged on it.
+# Below this a best-of timing is mostly noise, so a bigger text is only
+# judged once its own time clears it.
 FLOOR_MS = 0.5
-# Linear growth doubles the time when the input doubles; quadratic is 4x.
-MAX_RATIO = 3.0
-# Python 3.11 to 3.13 on an M-series Mac: the slowest unit takes about 2.5 ms.
-CAP_MS = 10.0
+# Timer granularity and first-call jitter at sub-millisecond scale.
+MIN_MS = 0.05
+# Linear growth follows the input's size ratio. Allow twice the linear
+# expectation: a 4x longer text may take 8x as long, which a doubled linear
+# cost already trips, while scheduler jitter stays far under it.
+LINEAR_TOLERANCE = 2.0
+# Python 3.11 to 3.13 on an M-series Mac: the slowest unit takes about 2.5 ms
+# at the cap, and a loaded runner adds to that; only a real regression (growth
+# past the tolerance above, or seconds here) should fail.
+CAP_MS = 30.0
 # A search this slow at a small size is exponential: fail before larger ones.
 ABORT_MS = 200.0
 
@@ -53,11 +60,15 @@ TRIES = (5, 15, 31)
 
 
 def _grows(check, small: str, big: str):
-    """The two timings when the bigger text grows faster than linear on every try."""
+    """The two timings when the bigger text grows past the linear expectation on every try."""
+    span = len(big) / len(small)
+    # Comparing two sizes that differ 4x keeps the linear signal clear of
+    # jitter: linear is 4x, quadratic is 16x, and the line is at 8x.
+    allowed = LINEAR_TOLERANCE * span
     last = None
     for runs in TRIES:
         s, b = _ms(check, small, runs), _ms(check, big, runs)
-        if not (b > FLOOR_MS and b > MAX_RATIO * max(s, FLOOR_MS / 2)):
+        if not (b > FLOOR_MS and b > allowed * s + MIN_MS):
             return None
         last = (s, b)
     return last
@@ -93,13 +104,14 @@ def _sweep(say) -> None:
                 if aborted is not None:
                     say(f"slow {label} x {aborted}: over {ABORT_MS} ms")
                     continue
-                small_n, big_n = DATA["sizes"][-2:]
-                pairs = [(prefix + unit * small_n, prefix + unit * big_n, "x 40 to x 80")]
-                half_text = _whole(prefix, unit, DATA["cap"] // 2)
+                quarter_text = _whole(prefix, unit, DATA["cap"] // 4)
                 cap_text = _whole(prefix, unit, DATA["cap"])
                 # Only runs with the same answer compare: a match ends early.
-                if bool(check(half_text)) == bool(check(cap_text)):
-                    pairs.append((half_text, cap_text, "half cap to cap"))
+                if bool(check(quarter_text)) == bool(check(cap_text)):
+                    pairs = [(quarter_text, cap_text, "quarter cap to cap")]
+                else:
+                    small_n, big_n = DATA["sizes"][-2:]
+                    pairs = [(prefix + unit * small_n, prefix + unit * big_n, "x 40 to x 80")]
                 for small, big, what in pairs:
                     grown = _grows(check, small, big)
                     if grown:

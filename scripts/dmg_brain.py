@@ -401,7 +401,7 @@ def stage(app: Path, cache: Path, root: Path = ROOT) -> Path:
     # and a stale build/lib in the checkout could leak old modules into the brain.
     project = work / "project"
     shutil.copytree(root / "src", project / "src", ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "*.egg-info"))
-    for name in ("pyproject.toml", "README.md", "LICENSE"):
+    for name in ("pyproject.toml", "README.md", "LICENSE", "NOTICE"):
         shutil.copy2(root / name, project / name)
     # Dependencies: exactly the wheels in the hash lock (--require-hashes,
     # --no-deps), from PyPI only, with no pip config file or PIP_* variable

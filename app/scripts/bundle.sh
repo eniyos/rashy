@@ -64,6 +64,9 @@ case "$SIGNING" in
   adhoc|stable) ;;
   *) echo "error: RASHY_SIGNING must be adhoc or stable, not $SIGNING" >&2; exit 2 ;;
 esac
+# identity.json at the repo root is the only place the bundle identifiers live.
+BUNDLE_ID="$(plutil -extract bundle_id raw -o - ../identity.json)"
+FIXTURE_BUNDLE_ID="$(plutil -extract fixture_bundle_id raw -o - ../identity.json)"
 LOCAL_KC="$HOME/Library/Keychains/rashy-signing.keychain-db"
 SIGNED_WITH=""
 if [ -n "$SIGN_ID" ]; then
@@ -111,6 +114,11 @@ make_app() {
   mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
   cp "$BIN/$exe" "$app/Contents/MacOS/$name"
   cp "$plist" "$app/Contents/Info.plist"
+  if [ "$name" = Rashy ]; then
+    plutil -replace CFBundleIdentifier -string "$BUNDLE_ID" "$app/Contents/Info.plist"
+  else
+    plutil -replace CFBundleIdentifier -string "$FIXTURE_BUNDLE_ID" "$app/Contents/Info.plist"
+  fi
   if [ -n "$icon" ]; then
     cp "$icon" "$app/Contents/Resources/$(basename "$icon")"
   fi
@@ -118,6 +126,8 @@ make_app() {
     # The benchmark's model picks (best overall, best value, best local per
     # provider), read by the app for its defaults and the Models page.
     cp ../src/rashy/model_picks.json "$app/Contents/Resources/model_picks.json"
+    # Plain license text, shown from Settings > About and shipped with the app.
+    cp ../LICENSE ../NOTICE "$app/Contents/Resources/"
   fi
   printf 'APPL????' > "$app/Contents/PkgInfo"
   if [ -n "$SIGN_ID" ]; then

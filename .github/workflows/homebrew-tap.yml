@@ -1,0 +1,145 @@
+# Update the Homebrew tap (eniyos/homebrew-rashy) after a release is PUBLISHED.
+#
+# The Release workflow only creates a draft, so a tag pushed to main never
+# reaches the tap on its own: a maintainer reviews the draft and publishes it,
+# and this workflow runs on that `published` event.
+#
+# Nothing is pushed to the tap unless the published DMG passes every check on a
+# macOS runner: it matches SHA256SUMS, Rashy.app is signed with a Developer ID
+# Application certificate and the hardened runtime, Gatekeeper accepts the app
+# and the DMG, and both carry a stapled notarization ticket. An unnotarized or
+# ad-hoc build fails closed here with a clear message, so the tap only ever
+# lists a notarized release.
+#
+# The tap is written with a fine-grained personal access token stored as
+# HOMEBREW_TAP_TOKEN in the `release` environment: contents read and write on
+# eniyos/homebrew-rashy only. Nothing else is needed.
+name: Homebrew tap
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: homebrew-tap-${{ github.event.release.tag_name }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: verify
+    if: ${{ !github.event.release.draft && !github.event.release.prerelease }}
+    runs-on: macos-latest
+    timeout-minutes: 30
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+      sha256: ${{ steps.release.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Download the published DMG and check it against SHA256SUMS
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          case "$TAG" in
+            v[0-9]*.[0-9]*.[0-9]*) ;;
+            *) echo "::error::release tag $TAG is not vMAJOR.MINOR.PATCH"; exit 1 ;;
+          esac
+          version="${TAG#v}"
+          mkdir -p dist
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir dist \
+            --pattern Rashy-macOS.dmg --pattern SHA256SUMS
+          sum="$(shasum -a 256 dist/Rashy-macOS.dmg | awk '{print $1}')"
+          want="$(awk '$2 == "Rashy-macOS.dmg" {print tolower($1)}' dist/SHA256SUMS)"
+          if [ -z "$want" ] || [ "$want" != "$sum" ]; then
+            echo "::error::Rashy-macOS.dmg ($sum) does not match SHA256SUMS ($want); not updating the tap"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "sha256=$sum" >> "$GITHUB_OUTPUT"
+          echo "Release $TAG: Rashy-macOS.dmg sha256 $sum matches SHA256SUMS" >> "$GITHUB_STEP_SUMMARY"
+      - name: The DMG is Developer ID signed, notarized and stapled
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$*"; exit 1; }
+          dmg="dist/Rashy-macOS.dmg"
+          mnt="$(mktemp -d "$RUNNER_TEMP/rashy-dmg.XXXXXX")"
+          trap 'hdiutil detach -quiet "$mnt" >/dev/null 2>&1 || hdiutil detach -force -quiet "$mnt" >/dev/null 2>&1 || true' EXIT
+          hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$dmg" >/dev/null || fail "could not mount $dmg"
+          app="$mnt/Rashy.app"
+          [ -d "$app" ] || fail "Rashy.app is missing from the DMG"
+          codesign --verify --strict --deep "$app" || fail "Rashy.app's code signature does not verify"
+          info="$(codesign -dv --verbose=4 "$app" 2>&1)"
+          printf '%s\n' "$info"
+          printf '%s\n' "$info" | grep -q '^Authority=Developer ID Application' \
+            || fail "Rashy.app is not signed with a Developer ID Application certificate; publishing an ad-hoc or unnotarized build to the tap is refused"
+          printf '%s\n' "$info" | grep -q 'flags=.*runtime' \
+            || fail "Rashy.app was not signed with the hardened runtime; not updating the tap"
+          spctl --assess --type execute --verbose=4 "$app" \
+            || fail "Gatekeeper rejects Rashy.app (not notarized); not updating the tap"
+          xcrun stapler validate "$app" || fail "Rashy.app has no stapled notarization ticket; not updating the tap"
+          xcrun stapler validate "$dmg" || fail "the DMG has no stapled notarization ticket; not updating the tap"
+          spctl --assess --type open --context context:primary-signature --verbose=4 "$dmg" \
+            || fail "Gatekeeper rejects the DMG (not notarized); not updating the tap"
+          echo "Rashy.app and Rashy-macOS.dmg are Developer ID signed, notarized and stapled" >> "$GITHUB_STEP_SUMMARY"
+
+  publish:
+    name: update-tap
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: release
+    steps:
+      - name: The tap token is set
+        env:
+          TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          if [ -z "$TOKEN" ]; then
+            echo "::error::HOMEBREW_TAP_TOKEN is not set in the release environment (contents read and write on eniyos/homebrew-rashy); not updating the tap"
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out the tap
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: eniyos/homebrew-rashy
+          ref: main
+          path: tap
+          token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          persist-credentials: false
+      - name: Fill Casks/rashy.rb for the notarized release
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+          SHA256: ${{ needs.verify.outputs.sha256 }}
+        run: |
+          mkdir -p tap/Casks
+          python3 scripts/ci/fill_cask.py packaging/homebrew/rashy.rb "$VERSION" "$SHA256" tap/Casks/rashy.rb --notarized
+          ruby -c tap/Casks/rashy.rb
+      - name: Commit and push to the tap
+        env:
+          GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          cd tap
+          if [ -z "$(git status --porcelain -- Casks/rashy.rb)" ]; then
+            echo "tap already lists Rashy $VERSION"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Casks/rashy.rb
+          git commit -m "Update Rashy cask to $VERSION"
+          gh auth setup-git
+          git push origin HEAD:main
+          echo "Updated Casks/rashy.rb in eniyos/homebrew-rashy to $VERSION" >> "$GITHUB_STEP_SUMMARY"
