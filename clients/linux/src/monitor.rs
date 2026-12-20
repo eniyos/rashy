@@ -85,7 +85,6 @@ pub fn bound_trigger(shortcuts: &[(String, String)]) -> Result<String, String> {
 /// a `.desktop` file of that basename is installed, so RASHY_APP_ID names
 /// another one (for example the id a package manager gave the AppImage).
 /// DEFAULT_APP_ID comes from identity.rs, generated from identity.json.
-
 pub fn app_id(env: Option<String>) -> String {
     env.map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
