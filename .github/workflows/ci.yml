@@ -46,6 +46,14 @@ jobs:
         run: rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component rustfmt --no-self-update
       - name: ruff, ruff format, cargo fmt; mypy count (report only)
         run: make ci-lint
+      # `dmg_brain.py lock` writes these from pyproject's exact pins, and
+      # `stage` refuses a lock that drifted. A Dependabot pip update rewrites
+      # them from its own resolution, so the drift would only surface when a
+      # release builds the DMG; check both here, where it is one second.
+      - name: Brain locks match the pyproject pins
+        run: |
+          python3 scripts/dmg_brain.py check-lock --target macos
+          python3 scripts/dmg_brain.py check-lock --target windows
 
   schema:
     name: schema
