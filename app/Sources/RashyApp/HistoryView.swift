@@ -4,6 +4,7 @@ import SwiftUI
 /// History: tasks by day, each action with its six clocks
 /// (See, Send, Think, Act, App, Check). 780 x 520.
 struct HistoryView: View {
+    static let contentSize = CGSize(width: 780, height: 520)
     @ObservedObject var state: AppState
     @ViewState var selection: String?
     @ViewState var query = ""
@@ -36,19 +37,9 @@ struct HistoryView: View {
     }
 
     var body: some View {
-        NavigationSplitView {
-            List(selection: $selection) {
-                ForEach(groups, id: \.0) { g in
-                    Section(g.0) {
-                        ForEach(g.1) { t in
-                            row(t).tag(t.id).contextMenu { taskActions(t) }
-                        }
-                    }
-                }
-            }
-            .searchable(text: $query, placement: .sidebar, prompt: "Search tasks")
-            .navigationSplitViewColumnWidth(230)
-        } detail: {
+        HStack(spacing: 0) {
+            sidebar.frame(width: 230)
+            Divider()
             if let t = Self.detailTask(from: state.tasks, matching: query, selection: selection) {
                 detail(t)
             } else {
@@ -61,10 +52,39 @@ struct HistoryView: View {
             }
         }
         .tint(P.canopy)
-        .frame(width: 780, height: 520)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onAppear {
             if selection == nil { selection = Self.detailTask(from: state.tasks, matching: query, selection: nil)?.id }
         }
+    }
+
+    private var sidebar: some View {
+        VStack(spacing: 0) {
+            ShInputGroup("Search tasks", text: $query, prompt: "Search tasks", icon: "magnifyingglass") {
+                if !query.isEmpty {
+                    Button {
+                        query = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill").foregroundStyle(P.ink2)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Clear search")
+                }
+            }
+            .padding(Theme.Space.s12)
+            List(selection: $selection) {
+                ForEach(groups, id: \.0) { g in
+                    Section(g.0) {
+                        ForEach(g.1) { t in
+                            row(t).tag(t.id).contextMenu { taskActions(t) }
+                        }
+                    }
+                }
+            }
+            .listStyle(.sidebar)
+            .scrollContentBackground(.hidden)
+        }
+        .background(P.surfaceSunken)
     }
 
     func row(_ t: TaskRecord) -> some View {
@@ -129,7 +149,7 @@ struct HistoryView: View {
         state.ask(task.title, replay: true)
     }
 
-    private func copyLog(_ task: TaskRecord) {
+    func copyLog(_ task: TaskRecord) {
         let log = task.steps.map { "\($0.line)\t\(String(format: "%.2f s", $0.totalMs / 1000))" }.joined(separator: "\n")
         let copied = state.pasteboard.write(log)
         state.toasts.show(ShToast(copied ? "Log copied" : "Could not copy the log",
@@ -176,7 +196,7 @@ struct HistoryView: View {
 
     func actionRow(_ n: Int, _ s: Step, scale: Double) -> some View {
         let values = [s.see, s.send, s.think, s.act, s.app, s.check].map { $0 ?? 0 }
-        let width: Double = 230
+        let width: Double = 190
         return HStack(spacing: 10) {
             Text("\(n)").font(T.mono).foregroundStyle(P.ink3).frame(width: 16, alignment: .leading)
             VStack(alignment: .leading, spacing: 2) {
