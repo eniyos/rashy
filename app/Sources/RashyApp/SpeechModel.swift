@@ -120,11 +120,10 @@ struct SpeechRecognitionSection: View {
 
     var body: some View {
         Section(header: FormHeader("Speech recognition")) {
-            Picker("Understand speech with", selection: $state.speechModel) {
-                Text("Cloud").tag("")
-                ForEach(LocalSpeechModel.all.filter { models.state($0.id) == .ready || $0.id == state.speechModel }) {
-                    Text($0.name + " (on this Mac)").tag($0.id)
-                }
+            LabeledContent("Understand speech with") {
+                let available = LocalSpeechModel.all.filter { models.state($0.id) == .ready || $0.id == state.speechModel }
+                ShDropdown("Understand speech with", items: [.init("", "Cloud")] + available.map { .init($0.id, $0.name + " (on this Mac)") },
+                           selection: $state.speechModel)
             }
             Text(note).font(T.callout).foregroundStyle(P.ink2)
         }

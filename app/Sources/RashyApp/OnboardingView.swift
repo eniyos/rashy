@@ -362,11 +362,9 @@ struct OnboardingView: View {
                     OBFieldLook(text: state.privateApp.isEmpty ? "Pick an app" : state.privateApp, placeholder: state.privateApp.isEmpty,
                                 menu: true).frame(width: 220)
                 } else {
-                    Picker("App to share", selection: $state.privateApp) {
-                        Text("Pick an app").tag("")
-                        ForEach(apps, id: \.self) { Text($0).tag($0) }
-                    }
-                    .labelsHidden().frame(width: 220)
+                    ShDropdown("App to share in Private mode", items: SettingsView.privateAppItems(apps),
+                               selection: $state.privateApp, placeholder: "Pick an app")
+                        .frame(width: 220)
                 }
             }
             .obControl("App to share in Private mode", hint: "Only this app's windows are sent. The rest is blacked out.")

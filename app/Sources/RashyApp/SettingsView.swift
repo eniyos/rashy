@@ -108,12 +108,11 @@ struct SettingsView: View {
                             .font(T.callout).foregroundStyle(P.ink2)
                     }
                 }
-                Picker("Pointer speed", selection: $state.cursorSpeed) {
-                    Text("Slow").tag(Theme.Buddy.Speed.slow)
-                    Text("Normal").tag(Theme.Buddy.Speed.normal)
-                    Text("Fast").tag(Theme.Buddy.Speed.fast)
+                LabeledContent("Pointer speed") {
+                    ShDropdown("Pointer speed", items: [.init(.slow, "Slow"), .init(.normal, "Normal"), .init(.fast, "Fast")],
+                               selection: $state.cursorSpeed)
+                        .frame(width: 142)
                 }
-                .pickerStyle(.segmented)
             }
             startupSection
             safetySection
@@ -162,10 +161,11 @@ struct SettingsView: View {
             }
             LabeledContent("Stop") { Text("Esc twice, always on").foregroundStyle(P.ink2) }
             VStack(alignment: .leading, spacing: 4) {
-                Picker("Pointer tolerance", selection: $state.pointerTolerance) {
-                    ForEach(PointerTolerance.allCases, id: \.self) { Text($0.title).tag($0) }
+                LabeledContent("Pointer tolerance") {
+                    ShDropdown("Pointer tolerance", items: PointerTolerance.allCases.map { .init($0, $0.title) },
+                               selection: $state.pointerTolerance)
+                        .frame(width: 142)
                 }
-                .pickerStyle(.segmented)
                 Text(state.pointerTolerance.note + " Used in Drive and Dry-run.").font(T.callout).foregroundStyle(P.ink2)
             }
         }
@@ -177,8 +177,8 @@ struct SettingsView: View {
             VStack(alignment: .leading, spacing: Theme.Space.s6) {
                 HStack(alignment: .top, spacing: Theme.Space.s12) {
                     ShField("Provider") {
-                        ShSelect("Provider", choices: BrainLaunch.providers.map { ShChoice($0.name, $0.name) },
-                                 selection: settingsProvider, placeholder: settingsProvider, searchable: true) { name in
+                        ShDropdown("Provider", items: BrainLaunch.providers.map { .init($0.name, $0.name) },
+                                   selection: settingsProvider, placeholder: settingsProvider) { name in
                             editingCustomEndpoint = name == CustomEndpoint.providerName
                             if !editingCustomEndpoint && name != state.provider { state.selectSettingsProvider(name) }
                         }
@@ -189,6 +189,7 @@ struct SettingsView: View {
                             HStack(spacing: Theme.Space.s8) {
                                 ShInput("Model ID", text: $state.model, mono: true)
                                     .onSubmit { state.brainSettingsChanged() }
+                                // Keep substring search for long, namespaced model IDs.
                                 ShSelect("Model suggestions", choices: state.settingsModelChoices(), selection: nil,
                                          placeholder: "Browse", searchable: true) { model in
                                     state.model = model
@@ -260,8 +261,8 @@ struct SettingsView: View {
         Form {
             brainSection
             Section(header: FormHeader("API keys")) {
-                Picker("Key", selection: $keyAccount) {
-                    ForEach(BrainLaunch.keyAccounts, id: \.self) { Text($0).font(T.mono) }
+                LabeledContent("Key") {
+                    ShDropdown("Key", items: BrainLaunch.keyAccounts.map { .init($0, $0) }, selection: $keyAccount, mono: true)
                 }
                 .onChange(of: keyAccount) { _, _ in
                     keyDraft = KeychainDraft()
@@ -295,14 +296,14 @@ struct SettingsView: View {
     var privacy: some View {
         Form {
             Section(header: FormHeader("What leaves your Mac")) {
-                Picker("Share", selection: $state.captureMode) {
-                    Text("Whole screen").tag(CaptureMode.screen)
-                    Text("Private mode: one app").tag(CaptureMode.app)
+                LabeledContent("Share") {
+                    ShDropdown("Share", items: [.init(.screen, "Whole screen"), .init(.app, "Private mode: one app")],
+                               selection: $state.captureMode)
                 }
                 if state.captureMode == .app {
-                    Picker("App to share", selection: $state.privateApp) {
-                        Text("Pick an app").tag("")
-                        ForEach(Self.appChoices(state.privateApp), id: \.self) { Text($0).tag($0) }
+                    LabeledContent("App to share") {
+                        ShDropdown("App to share", items: Self.privateAppItems(Self.appChoices(state.privateApp)),
+                                   selection: $state.privateApp, placeholder: "Pick an app")
                     }
                 }
                 Text(state.sendingText + ".").font(T.callout).foregroundStyle(P.ink2)
@@ -359,6 +360,10 @@ struct SettingsView: View {
         return apps
     }
 
+    static func privateAppItems(_ apps: [String]) -> [ShDropdownItem<String>] {
+        [ShDropdownItem("", "Pick an app")] + apps.map { .init($0, $0) }
+    }
+
     func permissionRow(_ name: String, _ ok: Bool, button: String = "Open", action: @escaping () -> Void) -> some View {
         LabeledContent(name) {
             HStack {
@@ -407,12 +412,13 @@ struct SettingsView: View {
     var voice: some View {
         Form {
             Section(header: FormHeader("Voice")) {
-                Picker("Microphone", selection: Binding(get: { state.companion.microphoneUID ?? "" },
-                                                        set: { state.companion.microphoneUID = $0.isEmpty ? nil : $0 })) {
-                    Text("System default").tag("")
-                    ForEach(microphoneList) { Text($0.name).tag($0.uid) }
-                    if let uid = state.companion.microphoneUID, MicrophoneChoice.resolve(uid: uid, in: microphoneList) == nil {
-                        Text("Not connected (system default)").tag(uid)
+                LabeledContent("Microphone") {
+                    let uid = state.companion.microphoneUID ?? ""
+                    let missing = uid.isEmpty || MicrophoneChoice.resolve(uid: uid, in: microphoneList) != nil
+                        ? [] : [ShDropdownItem(uid, "Not connected (system default)")]
+                    let items = [ShDropdownItem("", "System default")] + microphoneList.map { .init($0.uid, $0.name) } + missing
+                    ShDropdown("Microphone", items: items, selection: uid) { uid in
+                        state.companion.microphoneUID = uid.isEmpty ? nil : uid
                     }
                 }
                 LabeledContent("Format") { Text("24 kHz mono, 40 ms chunks").font(T.mono).foregroundStyle(P.ink2) }
@@ -432,11 +438,11 @@ struct SettingsView: View {
                         }
                     }
                 }
-                Picker("Language", selection: Binding(get: { state.voiceLanguage }, set: { code in
-                    state.voiceLanguage = code
-                    state.brainSettingsChanged()
-                })) {
-                    ForEach(BrainLaunch.Voice.languages, id: \.code) { Text($0.name).tag($0.code) }
+                LabeledContent("Language") {
+                    ShDropdown("Language", items: BrainLaunch.Voice.languages.map { .init($0.code, $0.name) }, selection: state.voiceLanguage) { code in
+                        state.voiceLanguage = code
+                        state.brainSettingsChanged()
+                    }
                 }
                 Text("The language you speak. It goes to speech to text and tells the model how to read your request. Applies to the brain Rashy starts.")
                     .font(T.callout).foregroundStyle(P.ink2)
@@ -450,19 +456,17 @@ struct SettingsView: View {
                             .font(T.callout).foregroundStyle(P.ink2)
                     }
                 }
-                Picker("Voice engine", selection: $state.voiceEngine) {
-                    Text("On this Mac").tag(SpeechSettings.Engine.system)
-                    Text("OpenAI (cloud)").tag(SpeechSettings.Engine.openai)
+                LabeledContent("Voice engine") {
+                    ShDropdown("Voice engine", items: [.init(.system, "On this Mac"), .init(.openai, "OpenAI (cloud)")],
+                               selection: $state.voiceEngine)
                 }
                 .disabled(!state.voiceOn)
                 .onChange(of: state.voiceEngine) { _, _ in state.voiceName = "" }
-                Picker("Voice", selection: $state.voiceName) {
-                    Text("Default").tag("")
-                    if state.voiceEngine == .system {
-                        ForEach(SystemSpeech.voices, id: \.id) { v in Text(v.name).tag(v.id) }
-                    } else {
-                        ForEach(SpeechSettings.cloudVoices, id: \.self) { Text($0.capitalized).tag($0) }
-                    }
+                LabeledContent("Voice") {
+                    let voices: [ShDropdownItem<String>] = state.voiceEngine == .system
+                        ? SystemSpeech.voices.map { .init($0.id, $0.name) }
+                        : SpeechSettings.cloudVoices.map { .init($0, $0.capitalized) }
+                    ShDropdown("Voice", items: [.init("", "Default")] + voices, selection: $state.voiceName, placeholder: "Default")
                 }
                 .disabled(!state.voiceOn)
                 HStack {
@@ -571,9 +575,9 @@ struct SettingsView: View {
                     }
                 }
             }
-            Picker("App", selection: $noteApp) {
-                Text("Choose a running app").tag("")
-                ForEach(appNotes.choices, id: \.self) { Text($0).tag($0) }
+            LabeledContent("App") {
+                ShDropdown("App", items: [.init("", "Choose a running app")] + appNotes.choices.map { .init($0, $0) },
+                           selection: $noteApp, placeholder: "Choose a running app")
             }
             ShField("Note", error: appNotes.error) {
                 ShInput("Note", text: $noteText, prompt: "One line, up to 200 characters")
