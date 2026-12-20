@@ -19,6 +19,7 @@ enum OnboardingRender {
         var speech: SpeechInstall = OnboardingRender.speech()
         var keyCheck: KeyCheckPhase = .idle
         var manualOpen: Bool?
+        var speechAvailable = true
         var setup: (AppState) -> Void = { _ in }
     }
 
@@ -47,11 +48,10 @@ enum OnboardingRender {
     }
 
     static let shots: [Shot] = [
-        Shot(name: "1-agent", step: .agent) { s in
-            s.agentAccounts = accounts([.codex, .claude, .antigravity])
-            s.chatgptSignIn = .chatgpt
+        Shot(name: "1-agent-needs-key", step: .agent) { s in
+            s.agentAccounts = accounts([.claude])
         },
-        Shot(name: "1-agent-chatgpt", step: .agent) { s in
+        Shot(name: "1-agent-usable", step: .agent) { s in
             s.agentAccounts = accounts([.codex, .claude])
             s.chatgptSignIn = .chatgpt
             s.provider = ChatGPTPlan.providerName
@@ -65,16 +65,23 @@ enum OnboardingRender {
         Shot(name: "1-agent-checking", step: .agent) { s in
             s.agentAccounts = Dictionary(uniqueKeysWithValues: AgentCLI.allCases.map { ($0, AgentAccount.checking) })
         },
-        Shot(name: "1-share", step: .share),
+        Shot(name: "2-privacy-whole-screen", step: .share) { s in
+            s.applyCustomEndpoint(CustomEndpoint(baseURL: "https://api.gmi-serving.com/v1", model: "vision-model"))
+        },
         Shot(name: "1-share-private", step: .share) { s in s.captureMode = .app; s.privateApp = "Safari" },
         Shot(name: "2-permissions", step: .permissions),
         Shot(name: "2-permissions-none", step: .permissions, grants: [false, false, false]),
         Shot(name: "2-permissions-all", step: .permissions, grants: [true, true, true]),
-        Shot(name: "3-voice", step: .voice),
+        Shot(name: "3-voice-no-selection", step: .voice),
         Shot(name: "3-voice-downloading", step: .voice,
-             speech: speech(ready: ["whisper:small"], downloading: LocalSpeechModel.defaultID, progress: 0.68)),
+             speech: speech(ready: ["whisper:small"], downloading: LocalSpeechModel.defaultID, progress: 0.68)) { s in
+            s.onboardingSpeechChoice = LocalSpeechModel.defaultID
+        },
+        Shot(name: "3-voice-python-missing", step: .voice, speechAvailable: false),
+        Shot(name: "3-voice-cloud-selected", step: .voice) { s in s.onboardingSpeechChoice = "cloud" },
         Shot(name: "3-voice-ready", step: .voice, speech: speech(ready: [LocalSpeechModel.defaultID])) { s in
             s.speechModel = LocalSpeechModel.defaultID
+            s.onboardingSpeechChoice = LocalSpeechModel.defaultID
             s.voiceOn = true
         },
         Shot(name: "4-practice", step: .practice),
@@ -91,6 +98,7 @@ enum OnboardingRender {
         s.chatgptSignIn = .missing
         s.agentAccounts = accounts([])
         s.speechModel = ""
+        s.onboardingSpeechChoice = nil
         s.captureMode = .screen
         s.privateApp = ""
         s.mode = .background
@@ -117,14 +125,15 @@ enum OnboardingRender {
         let state = AppState.shared
         var ok = true
         for shot in shots {
-            for scheme in [ColorScheme.light, .dark] {
+            for scheme in [ColorScheme.dark] {
                 reset(state)
                 shot.setup(state)
                 let appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
                 app.appearance = appearance
                 let view = OnboardingView(state: state, flow: .walked(to: shot.step), guide: shot.guide,
                                           previewGrants: shot.grants, speechPreview: shot.speech,
-                                          keyCheck: shot.keyCheck, manualOpen: shot.manualOpen)
+                                          keyCheck: shot.keyCheck, manualOpen: shot.manualOpen, speechAvailable: shot.speechAvailable)
+                    .frame(width: OnboardingView.size.width, height: OnboardingView.size.height)
                     .environment(\.onboardingStatic, true)
                     .environment(\.colorScheme, scheme)
                 let r = ImageRenderer(content: view)

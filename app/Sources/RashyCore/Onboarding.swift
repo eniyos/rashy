@@ -34,8 +34,8 @@ public enum OnboardingStep: Int, CaseIterable, Sendable, Comparable {
     /// The tab this page belongs to; the practice page has none.
     public var tab: OnboardingTab? {
         switch self {
-        case .agent, .share: return .agent
-        case .permissions: return .permissions
+        case .agent: return .agent
+        case .share, .permissions: return .permissions
         case .voice: return .voice
         case .practice: return nil
         }
@@ -68,7 +68,7 @@ public enum OnboardingTab: Int, CaseIterable, Sendable {
     public var name: String {
         switch self {
         case .agent: return "Agent"
-        case .permissions: return "Permissions"
+        case .permissions: return "Privacy"
         case .voice: return "Voice"
         }
     }
@@ -187,6 +187,15 @@ public struct OnboardingFlow: Equatable, Sendable {
     public mutating func back() -> Bool {
         guard canGoBack, let p = OnboardingStep(rawValue: step.rawValue - 1) else { return false }
         go(p)
+        return true
+    }
+
+    @discardableResult
+    public mutating func goBack(to tab: OnboardingTab) -> Bool {
+        guard !finished, (step.tab.map { tab.rawValue < $0.rawValue } ?? true),
+              let target = OnboardingStep.allCases.first(where: { $0.tab == tab }),
+              seen.contains(target) else { return false }
+        go(target)
         return true
     }
 

@@ -10,7 +10,7 @@ struct DropMark: View {
     var size: CGFloat = 16
     var body: some View {
         DropShape().fill(Theme.Gradient.body(for: .idle))
-            .overlay(DropShape().stroke(.white.opacity(0.9), lineWidth: 1))
+            .overlay(DropShape().stroke(P.white.opacity(0.9), lineWidth: 1))
             .frame(width: size, height: size)
             .accessibilityHidden(true)
     }
@@ -25,12 +25,12 @@ struct Keycap: View {
             .foregroundStyle(P.ink2)
             .padding(.horizontal, 6)
             .frame(height: 20)
-            .background(RoundedRectangle(cornerRadius: 5).fill(P.surface))
-            .overlay(RoundedRectangle(cornerRadius: 5).stroke(lit ? P.canopy : P.hairlineStrong, lineWidth: lit ? 1.5 : 0.5))
+            .background(Rectangle().fill(P.elevated))
+            .overlay(Rectangle().stroke(lit ? P.focus : P.hairline, lineWidth: lit ? 1.5 : 1))
     }
 }
 
-/// Dry-run | Background | Drive | Guide, styled like the mock (white selected segment on a sunken track).
+/// Dry-run | Background | Drive | Guide, with a sage selection on a recessed track.
 struct ModeSegments: View {
     @Binding var mode: InputMode
     var driveAllowed: Bool
@@ -41,13 +41,13 @@ struct ModeSegments: View {
                 Button { if !disabled { mode = m } } label: {
                     Text(m.title)
                         .font(.system(size: 12, weight: mode == m ? .semibold : .regular))
-                        .foregroundStyle(disabled ? P.ink3 : P.ink)
+                        .foregroundStyle(mode == m ? P.onAction : disabled ? P.ink3 : P.ink)
                         .frame(maxWidth: .infinity)
                         .frame(height: 24)
                         .background {
                             if mode == m {
-                                RoundedRectangle(cornerRadius: Theme.Radius.segment).fill(P.surface)
-                                    .shadow(color: .black.opacity(0.08), radius: 1.5, y: 1)
+                                Rectangle().fill(P.canopy)
+                                    .overlay(Rectangle().strokeBorder(P.focus, lineWidth: 1))
                             }
                         }
                         .contentShape(Rectangle())
@@ -59,7 +59,7 @@ struct ModeSegments: View {
             }
         }
         .padding(2)
-        .background(RoundedRectangle(cornerRadius: 9).fill(P.surfaceSunken))
+        .background(Rectangle().fill(P.surfaceSunken))
         .animation(Theme.Motion.snappy, value: mode)
     }
 }
@@ -92,7 +92,7 @@ struct StepGlyph: View {
             switch status {
             case .done:
                 Circle().fill(P.canopySoft)
-                Image(systemName: "checkmark").font(.system(size: 7.5, weight: .bold)).foregroundStyle(P.canopy)
+                Image(systemName: "checkmark").font(.system(size: 7.5, weight: .bold)).foregroundStyle(P.landed)
             case .active:
                 Circle().fill(P.canopySoft)
                 Circle().fill(P.canopy).frame(width: 6, height: 6)
@@ -103,7 +103,7 @@ struct StepGlyph: View {
                 Circle().stroke(P.ink3, lineWidth: 1).padding(1.5)
             case .failed:
                 Circle().fill(P.cutaway.opacity(0.14))
-                Image(systemName: "xmark").font(.system(size: 7, weight: .bold)).foregroundStyle(P.cutaway)
+                Image(systemName: "xmark").font(.system(size: 7, weight: .bold)).foregroundStyle(P.ink)
             }
         }
         .frame(width: 16, height: 16)
@@ -116,7 +116,7 @@ struct SectionHeader: View {
     var trailing: AnyView? = nil
     var body: some View {
         HStack {
-            Text(text).font(T.caption).foregroundStyle(P.ink3)
+            Text(text.uppercased()).font(T.eyebrow).tracking(0.08).foregroundStyle(P.ink2)
             Spacer()
             trailing
         }
@@ -126,25 +126,25 @@ struct SectionHeader: View {
 struct PrimaryButton: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 12.5, weight: .semibold))
-            .foregroundStyle(.white)
-            .padding(.horizontal, 12)
-            .frame(height: 28)
-            .background(RoundedRectangle(cornerRadius: Theme.Radius.button)
-                .fill(LinearGradient(colors: [P.canopyHi, configuration.isPressed ? P.canopyDeep : P.canopy], startPoint: .top, endPoint: .bottom)))
-            .shadow(color: P.canopy.opacity(0.35), radius: 4, y: 2)
+            .font(.system(size: 13, weight: .semibold)).tracking(0.04)
+            .foregroundStyle(P.onAction)
+            .padding(.horizontal, 14)
+            .frame(height: 30)
+            .background(Rectangle().fill(P.canopy))
+            .overlay(Rectangle().strokeBorder(P.focus, lineWidth: 1).allowsHitTesting(false))
+            .opacity(configuration.isPressed ? 0.85 : 1)
     }
 }
 
 struct SecondaryButton: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 12.5, weight: .medium))
+            .font(.system(size: 13, weight: .semibold)).tracking(0.04)
             .foregroundStyle(P.ink)
-            .padding(.horizontal, 12)
-            .frame(height: 28)
-            .background(RoundedRectangle(cornerRadius: Theme.Radius.button).fill(P.surface))
-            .overlay(RoundedRectangle(cornerRadius: Theme.Radius.button).stroke(P.hairlineStrong, lineWidth: 0.5))
+            .padding(.horizontal, 14)
+            .frame(height: 30)
+            .background(Rectangle().fill(P.elevated))
+            .overlay(Rectangle().stroke(P.hairline, lineWidth: 1))
             .opacity(configuration.isPressed ? 0.7 : 1)
     }
 }
@@ -165,8 +165,9 @@ struct CanopySwitch: ToggleStyle {
             Spacer()
             Button { configuration.isOn.toggle() } label: {
                 ZStack(alignment: configuration.isOn ? .trailing : .leading) {
-                    Capsule().fill(configuration.isOn ? P.canopy : P.ink.opacity(0.12)).frame(width: 32, height: 19)
-                    Circle().fill(.white).shadow(color: .black.opacity(0.2), radius: 1, y: 0.5).frame(width: 17, height: 17).padding(1)
+                    Rectangle().fill(configuration.isOn ? P.canopy : P.elevated).frame(width: 34, height: 20)
+                        .overlay(Rectangle().stroke(configuration.isOn ? P.focus : P.hairline, lineWidth: 1))
+                    Rectangle().fill(configuration.isOn ? P.onAction : P.ink3).frame(width: 14, height: 14).padding(3)
                 }
                 .animation(Theme.Motion.snappy, value: configuration.isOn)
             }
@@ -182,7 +183,7 @@ struct CanopySwitch: ToggleStyle {
 struct FormHeader: View {
     let text: String
     init(_ text: String) { self.text = text }
-    var body: some View { Text(text).font(T.caption).foregroundStyle(P.ink3) }
+    var body: some View { Text(text.uppercased()).font(T.eyebrow).tracking(0.08).foregroundStyle(P.ink2) }
 }
 
 func formatDuration(_ s: Double) -> String {

@@ -22,12 +22,9 @@ struct ShareConsent: View {
             if state.captureMode == .app {
                 HStack(spacing: 8) {
                     Text("App to share").font(T.callout).foregroundStyle(P.ink2)
-                    Picker("", selection: $state.privateApp) {
-                        Text("Pick an app").tag("")
-                        ForEach(apps, id: \.self) { Text($0).tag($0) }
-                    }
-                    .labelsHidden().frame(width: 200)
-                    .accessibilityLabel("App to share in Private mode")
+                    ShDropdown("App to share in Private mode", items: SettingsView.privateAppItems(apps),
+                               selection: $state.privateApp, placeholder: "Pick an app")
+                        .frame(width: 200)
                 }
                 .padding(.bottom, 6)
                 Text(state.sendingText).font(T.callout).foregroundStyle(P.ink2).padding(.bottom, 12)

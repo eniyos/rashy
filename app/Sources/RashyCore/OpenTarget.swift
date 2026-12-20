@@ -1,5 +1,32 @@
 import Foundation
 
+public enum WebBrowser: String, CaseIterable, Sendable {
+    case brave, chrome, safari, firefox, edge, arc, opera, vivaldi, chromium
+
+    public var bundleIdentifier: String {
+        switch self {
+        case .brave: return "com.brave.Browser"
+        case .chrome: return "com.google.Chrome"
+        case .safari: return "com.apple.Safari"
+        case .firefox: return "org.mozilla.firefox"
+        case .edge: return "com.microsoft.edgemac"
+        case .arc: return "company.thebrowser.Browser"
+        case .opera: return "com.operasoftware.Opera"
+        case .vivaldi: return "com.vivaldi.Vivaldi"
+        case .chromium: return "org.chromium.Chromium"
+        }
+    }
+
+    public var displayName: String {
+        switch self {
+        case .brave: return "Brave Browser"
+        case .chrome: return "Google Chrome"
+        case .edge: return "Microsoft Edge"
+        default: return rawValue.capitalized
+        }
+    }
+}
+
 /// An app, plain folder, web link or mail draft.
 ///
 /// Pure: the file system is injected, so tests need no real apps. Paths

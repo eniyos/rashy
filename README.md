@@ -47,7 +47,7 @@ You stay in charge. Every action passes a safety gate on your Mac. Sending, dele
  
 ## Install
  
-Rashy 0.3.1, based on the 19 Dec 2026 release. Requires **macOS 14+ on Apple silicon**. Intel Macs are not supported ([details](#faq)).
+The latest published release is Rashy 0.3.0 (19 Dec 2026); the source tree is at 0.3.1. Requires **macOS 14+ on Apple silicon**. Intel Macs are not supported ([details](#faq)).
  
 **One-liner (recommended).** Verifies the SHA-256 against the release's `SHA256SUMS`, needs no sudo, and skips the first-open step below.
  
@@ -77,7 +77,7 @@ make app                      # Python brain in .venv and app/build/Rashy.app
 open app/build/Rashy.app
 ```
  
-**Windows and Linux (preview).** An unsigned Windows MSI and a Linux AppImage are on the [releases page](https://github.com/eniyos/rashy/releases/latest). On macOS, `brew install --cask eniyos/rashy/rashy` installs from the [Homebrew tap](https://github.com/eniyos/homebrew-rashy). Auto-update is off in this build: Rashy will not install an update it cannot verify.
+**Windows and Linux (preview).** An unsigned Windows MSI and a Linux AppImage are on the [releases page](https://github.com/eniyos/rashy/releases/latest). Auto-update is off in this build: Rashy will not install an update it cannot verify.
  
 ## Quick start
  
@@ -167,9 +167,14 @@ Pick the planner with a single `vendor:model` string.
 | `openrouter:<model id>` | Any OpenRouter model, e.g. `openrouter:anthropic/claude-haiku-5.5` |
 | `deepseek:<model>` | DeepSeek Chat Completions, e.g. `deepseek:deepseek-flash` (`deepseek-v4-pro` cannot read images) |
 | `ollama:`, `lmstudio:`, `vllm:`, `openai-compatible:` | Local or self-hosted servers |
+| `custom:<model>` | An OpenAI-compatible Chat Completions server at a URL you provide |
 | `chatgpt:` or `chatgpt:<model>` | Your ChatGPT plan, no API key. Runs the Codex CLI you signed in with (`codex login`), locked down: no shell, apps, web search or MCP servers, read-only, ephemeral. In the app: Settings > Models > Use my ChatGPT plan |
  
 On first launch Rashy picks the best working model from the public [benchmark](BENCHMARKS.md), one that passed every safety check. A model you choose always wins.
+
+In **Settings → Models → Brain**, choose **Custom endpoint**. Enter the API base URL (include `/v1` if your server uses it), a model ID that supports images, and an API key only if the server needs one. Click **Apply endpoint**. Keys stay in Keychain and are scoped to that URL. Use HTTP for a loopback server and HTTPS for remote servers. A brain started outside the app uses its own settings.
+
+For a brain you start yourself, set `provider = "custom:<model>"` and `[base_urls]` → `custom = "http://127.0.0.1:8000/v1"` in `~/.config/rashy/config.toml`. Alternatively use `RASHY_PROVIDER` and `RASHY_CUSTOM_BASE_URL`. Set `RASHY_CUSTOM_API_KEY` only when authentication is required, or name another environment variable under `[keys]` → `custom`.
  
 **Decision models** (`--decider`)
  

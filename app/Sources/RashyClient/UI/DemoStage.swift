@@ -5,6 +5,7 @@ import SwiftUI
 /// sky with a small search card, so captures never include the user's own
 /// windows. Used by `rashy-client overlay-demo` and the app's onboarding preview.
 public struct DemoStageView: View {
+    private typealias P = Theme.Palette
     @ObservedObject var card: DemoCard
     public init(card: DemoCard) { self.card = card }
 
@@ -13,38 +14,35 @@ public struct DemoStageView: View {
             Theme.Gradient.altitude
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 6) {
-                    Circle().fill(Color(nsColor: NSColor(hex: 0xFF5F57))).frame(width: 11, height: 11)
-                    Circle().fill(Color(nsColor: NSColor(hex: 0xFEBC2E))).frame(width: 11, height: 11)
-                    Circle().fill(Color(nsColor: NSColor(hex: 0x28C840))).frame(width: 11, height: 11)
+                    Circle().fill(P.windowDots[0]).frame(width: 11, height: 11)
+                    Circle().fill(P.windowDots[1]).frame(width: 11, height: 11)
+                    Circle().fill(P.windowDots[2]).frame(width: 11, height: 11)
                     Spacer()
                 }
-                Text("Directory").font(Theme.Typography.title).foregroundStyle(Color(nsColor: NSColor(hex: 0x15171C)))
+                Text("Directory").font(Theme.Typography.title).foregroundStyle(P.ink)
                 HStack(spacing: 8) {
                     HStack(spacing: 6) {
-                        Image(systemName: "magnifyingglass").font(.system(size: 11)).foregroundStyle(.gray)
+                        Image(systemName: "magnifyingglass").font(.system(size: 11)).foregroundStyle(P.ink2)
                         Text(card.query.isEmpty ? "Search" : card.query)
                             .font(Theme.Typography.body)
-                            .foregroundStyle(card.query.isEmpty ? Color.gray : Color(nsColor: NSColor(hex: 0x15171C)))
+                            .foregroundStyle(card.query.isEmpty ? P.ink2 : P.ink)
                         Spacer()
                     }
-                    .padding(.horizontal, 8)
-                    .frame(width: 220, height: 26)
-                    .background(RoundedRectangle(cornerRadius: 7).fill(.white))
-                    .overlay(RoundedRectangle(cornerRadius: 7).stroke(card.query.isEmpty ? Color.black.opacity(0.12) : Color.black.opacity(0.35), lineWidth: card.query.isEmpty ? 0.5 : 1.5))
-                    Text("Search").font(Theme.Typography.headline).foregroundStyle(Color(nsColor: NSColor(hex: 0x15171C)))
-                        .padding(.horizontal, 10).frame(height: 26)
-                        .background(RoundedRectangle(cornerRadius: 7).fill(Color(nsColor: NSColor(hex: 0xF2F3F5))))
-                        .overlay(RoundedRectangle(cornerRadius: 7).stroke(Color.black.opacity(0.12), lineWidth: 0.5))
+                    .padding(.horizontal, 9)
+                    .frame(width: 220, height: 30)
+                    .background(Rectangle().fill(P.elevated))
+                    .overlay(Rectangle().stroke(card.query.isEmpty ? P.hairline : P.focus, lineWidth: card.query.isEmpty ? 1 : 1.5))
+                    Text("Search").font(.system(size: 13, weight: .semibold)).tracking(0.04).foregroundStyle(P.onAction)
+                        .padding(.horizontal, 14).frame(height: 30)
+                        .background(Rectangle().fill(P.canopy))
                 }
-                Text(card.result).font(Theme.Typography.mono).foregroundStyle(Color(nsColor: NSColor(hex: 0x5A606C)))
+                Text(card.result).font(Theme.Typography.mono).foregroundStyle(P.ink2)
                 Spacer()
             }
             .padding(16)
             .frame(width: 360, height: 190)
-            .background(
-                RoundedRectangle(cornerRadius: 12).fill(.white)
-                    .shadow(color: Color(white: 0, opacity: 0.18), radius: 20, y: 12)
-            )
+            .background(Rectangle().fill(P.elevated))
+            .overlay(Rectangle().stroke(P.hairline, lineWidth: 1))
             .environment(\.colorScheme, .light)
             .offset(x: -60, y: -20)
         }
@@ -99,8 +97,8 @@ public struct BuddySheetView: View {
                     }
                     .frame(width: 150)
                     .background(Theme.Palette.surface)
-                    .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.card))
-                    .overlay(RoundedRectangle(cornerRadius: Theme.Radius.card).stroke(Theme.Palette.hairline, lineWidth: 0.5))
+                    .clipShape(Rectangle())
+                    .overlay(Rectangle().stroke(Theme.Palette.hairline, lineWidth: 1))
                 }
             }
             .padding(16)

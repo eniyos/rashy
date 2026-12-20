@@ -4,6 +4,7 @@ import SwiftUI
 /// History: tasks by day, each action with its six clocks
 /// (See, Send, Think, Act, App, Check). 780 x 520.
 struct HistoryView: View {
+    static let contentSize = CGSize(width: 780, height: 520)
     @ObservedObject var state: AppState
     @ViewState var selection: String?
     @ViewState var query = ""
@@ -36,35 +37,63 @@ struct HistoryView: View {
     }
 
     var body: some View {
-        NavigationSplitView {
-            List(selection: $selection) {
-                ForEach(groups, id: \.0) { g in
-                    Section(g.0) {
-                        ForEach(g.1) { t in row(t).tag(t.id) }
-                    }
-                }
-            }
-            .searchable(text: $query, placement: .sidebar, prompt: "Search tasks")
-            .navigationSplitViewColumnWidth(230)
-        } detail: {
+        HStack(spacing: 0) {
+            sidebar.frame(width: 230)
+            Divider().overlay(P.hairline)
             if let t = Self.detailTask(from: state.tasks, matching: query, selection: selection) {
                 detail(t)
             } else {
-                Text(Self.searchTerm(query).isEmpty ? "No tasks yet" : "No tasks match your search").font(T.body).foregroundStyle(P.ink2)
+                let searching = !Self.searchTerm(query).isEmpty
+                ShEmpty(searching ? "No tasks match your search" : "No tasks yet",
+                        description: searching ? "Try a different search term." : "Tasks will appear here after you ask Rashy to do something.",
+                        icon: searching ? "magnifyingglass" : "clock")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(P.surface)
             }
         }
         .tint(P.canopy)
-        .frame(width: 780, height: 520)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onAppear {
             if selection == nil { selection = Self.detailTask(from: state.tasks, matching: query, selection: nil)?.id }
         }
+    }
+
+    private var sidebar: some View {
+        VStack(spacing: 0) {
+            ShInputGroup("Search tasks", text: $query, prompt: "Search tasks", icon: "magnifyingglass") {
+                if !query.isEmpty {
+                    Button {
+                        query = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill").foregroundStyle(P.ink2)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Clear search")
+                }
+            }
+            .padding(Theme.Space.s12)
+            List(selection: $selection) {
+                ForEach(groups, id: \.0) { g in
+                    Section {
+                        ForEach(g.1) { t in
+                            row(t).tag(t.id).contextMenu { taskActions(t) }
+                        }
+                    } header: {
+                        Text(g.0).foregroundStyle(P.ink2)
+                    }
+                }
+            }
+            .listStyle(.sidebar)
+            .scrollContentBackground(.hidden)
+        }
+        .background(P.surfaceSunken)
     }
 
     func row(_ t: TaskRecord) -> some View {
         HStack(spacing: 8) {
             StepGlyph(status: t.state == "active" ? .active : t.landed ? .done : .failed)
             VStack(alignment: .leading, spacing: 1) {
-                Text(t.title).font(T.body).lineLimit(1)
+                Text(t.title).font(T.body).foregroundStyle(P.ink).lineLimit(1)
                 Text(t.started.formatted(date: .omitted, time: .shortened)).font(T.caption).foregroundStyle(P.ink3)
             }
             Spacer()
@@ -80,7 +109,11 @@ struct HistoryView: View {
         return ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(t.title).font(T.title).foregroundStyle(P.ink)
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(t.title).font(T.title).foregroundStyle(P.ink).accessibilityAddTraits(.isHeader)
+                        Spacer(minLength: 4)
+                        taskBadge(t)
+                    }
                     Text(meta(t, waited: waited)).font(T.caption).foregroundStyle(P.ink2)
                 }
                 if !t.notes.isEmpty {
@@ -92,25 +125,47 @@ struct HistoryView: View {
                 VStack(spacing: 0) {
                     ForEach(Array(t.steps.enumerated()), id: \.1.id) { i, s in
                         actionRow(i + 1, s, scale: scale)
-                        if i < t.steps.count - 1 { Divider().overlay(P.hairline) }
+                        if i < t.steps.count - 1 { ShSeparator() }
                     }
                 }
                 HStack(spacing: 8) {
-                    Button("Replay in Dry-run") {
-                        state.mode = .dryRun
-                        state.ask(t.title, replay: true)  // never remembered: the title may be model text
-                    }.buttonStyle(SecondaryButton())
+                    Button("Replay in Dry-run") { replay(t) }.buttonStyle(ShButtonStyle(.outline))
                     Button("Copy log") {
-                        let log = t.steps.map { "\($0.line)\t\(String(format: "%.2f s", $0.totalMs / 1000))" }.joined(separator: "\n")
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(log, forType: .string)
-                    }.buttonStyle(SecondaryButton())
+                        copyLog(t)
+                    }.buttonStyle(ShButtonStyle(.outline))
                 }
             }
             .padding(20)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .background(P.surface)
+    }
+
+    @ViewBuilder private func taskActions(_ task: TaskRecord) -> some View {
+        Button("Replay in Dry-run") { replay(task) }
+        Button("Copy log") { copyLog(task) }
+    }
+
+    private func replay(_ task: TaskRecord) {
+        state.mode = .dryRun
+        state.ask(task.title, replay: true)
+    }
+
+    func copyLog(_ task: TaskRecord) {
+        let log = task.steps.map { "\($0.line)\t\(String(format: "%.2f s", $0.totalMs / 1000))" }.joined(separator: "\n")
+        let copied = state.pasteboard.write(log)
+        state.toasts.show(ShToast(copied ? "Log copied" : "Could not copy the log",
+                                  icon: copied ? "checkmark.circle" : "exclamationmark.circle"))
+    }
+
+    private func taskBadge(_ task: TaskRecord) -> ShBadge {
+        if task.landed { return ShBadge("Done", variant: .default) }
+        switch task.state {
+        case "active": return ShBadge("In progress", variant: .outline)
+        case "stopped": return ShBadge("Stopped")
+        case "failed", "error": return ShBadge("Failed", variant: .destructive)
+        default: return ShBadge(task.state.capitalized)
+        }
     }
 
     func meta(_ t: TaskRecord, waited: Double) -> String {
@@ -123,18 +178,18 @@ struct HistoryView: View {
     }
 
     static let clockNames = ["See", "Send", "Think", "Act", "App", "Check"]
-    static let clockColors: [Color] = [P.ink3, P.ink3.opacity(0.5), P.canopy, P.canopyHi.opacity(0.6), P.sky, P.sky.opacity(0.45)]
+    static let clockColors: [Color] = [P.ink3, P.ink3.opacity(0.5), P.canopy, P.canopy.opacity(0.6), P.sky, P.sky.opacity(0.45)]
 
     var legend: some View {
         HStack(spacing: 12) {
             ForEach(0..<6) { i in
                 HStack(spacing: 4) {
-                    RoundedRectangle(cornerRadius: 2).fill(Self.clockColors[i]).frame(width: 8, height: 8)
+                    Rectangle().fill(Self.clockColors[i]).frame(width: 8, height: 8)
                     Text(Self.clockNames[i]).font(T.caption).foregroundStyle(P.ink2)
                 }
             }
             HStack(spacing: 4) {
-                Hatch().frame(width: 8, height: 8).clipShape(RoundedRectangle(cornerRadius: 2))
+                Hatch().frame(width: 8, height: 8).clipShape(Rectangle())
                 Text("Waited for you").font(T.caption).foregroundStyle(P.ink2)
             }
         }
@@ -143,7 +198,7 @@ struct HistoryView: View {
 
     func actionRow(_ n: Int, _ s: Step, scale: Double) -> some View {
         let values = [s.see, s.send, s.think, s.act, s.app, s.check].map { $0 ?? 0 }
-        let width: Double = 230
+        let width: Double = 190
         return HStack(spacing: 10) {
             Text("\(n)").font(T.mono).foregroundStyle(P.ink3).frame(width: 16, alignment: .leading)
             VStack(alignment: .leading, spacing: 2) {
@@ -160,18 +215,18 @@ struct HistoryView: View {
                             if i == 3, let waited = s.waitedMs, waited > 0 {
                                 let ww = min(w, waited / scale * width)
                                 HStack(spacing: 0) {
-                                    RoundedRectangle(cornerRadius: 2).fill(Self.clockColors[3]).frame(width: max(1, w - ww))
-                                    Hatch().frame(width: ww).clipShape(RoundedRectangle(cornerRadius: 2))
+                                    Rectangle().fill(Self.clockColors[3]).frame(width: max(1, w - ww))
+                                    Hatch().frame(width: ww).clipShape(Rectangle())
                                 }
                             } else {
-                                RoundedRectangle(cornerRadius: 2).fill(Self.clockColors[i]).frame(width: max(1.5, w))
+                                Rectangle().fill(Self.clockColors[i]).frame(width: max(1.5, w))
                             }
                         }
                     }
                 }
                 .frame(width: width, height: 10, alignment: .leading)
                 if let waited = s.waitedMs, waited > 0 {
-                    Text(String(format: "waited %.1f s for you", waited / 1000)).font(.system(size: 9.5)).foregroundStyle(P.hold)
+                    Text(String(format: "waited %.1f s for you", waited / 1000)).font(.system(size: 9.5)).foregroundStyle(P.ink2)
                 }
             }
             .help(zip(Self.clockNames, values).map { "\($0) \(Int($1)) ms" }.joined(separator: "  "))

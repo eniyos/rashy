@@ -310,7 +310,7 @@ class NoNetwork:
 
 
 @asynccontextmanager
-async def client(mode="dry-run", **cfg):
+async def client(mode="dry-run", *, capabilities=(), **cfg):
     # A real provider and decider spec with no key set: instant commands must
     # not need either.
     config = Config(**{"provider": "openai:gpt-6-luna", "decider": "openai:gpt-6-luna", "stt": "fake:search", **cfg})
@@ -323,6 +323,7 @@ async def client(mode="dry-run", **cfg):
                 mode=mode,
                 modes=["dry-run", "background", "drive"],
                 drive_consent=True,
+                capabilities=list(capabilities),
                 **owner_fields(),
                 displays=[dict(id=7, width_pt=64, height_pt=48, scale=2, origin=[100, 50])],
             )
@@ -585,7 +586,7 @@ def test_unmatched_text_still_goes_to_the_model(monkeypatch):
         # stop stays an app, and a host keeps its https link.
         ("Open Notes.", 'open "Notes"', "open_not_found", "no app or folder"),
         ("Open Amazon.com.", 'open "https://Amazon.com"', "open_not_found", "no app or folder"),
-        ("open YouTube", 'open "YouTube"', "off_target_app", "only acts in its target app"),
+        ("open YouTube", 'open "https://www.youtube.com"', "off_target_app", "only acts in its target app"),
     ],
 )
 def test_open_refusals_stay_instant_and_never_call_planner(

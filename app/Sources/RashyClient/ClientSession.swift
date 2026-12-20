@@ -59,6 +59,7 @@ public struct SessionConfig {
     /// Push to talk's last speech path (OnDeviceSpeech.swift): nil = none
     /// (rashy-client). The app passes Apple's on-device recognizer.
     public var onDeviceSpeech: OnDeviceRecognizer?
+    public var transcribeBeforeSendingAudio = false
     /// The language Apple's on-device speech listens for.
     public var speechLocale: Locale = .current
     /// Install the listen-only takeover tap. Drive always installs it; only
@@ -528,6 +529,7 @@ public final class ClientSession {
     public func sendAudio(_ chunk: Data, seq: UInt32) {
         guard mayTalk else { return }
         talk.keep(chunk)
+        guard !config.transcribeBeforeSendingAudio else { return }
         connection.send(media: MediaFrame(kind: .pcm16, ts: clock.now(), seq: seq, payload: chunk))
     }
 
@@ -600,6 +602,13 @@ public final class ClientSession {
     /// carries none: the pointer is then on the popover, not on the app.
     public func endAudio() {
         talk.end()
+        if config.transcribeBeforeSendingAudio {
+            let pcm = talk.take()
+            Task {
+                await transcribeOnDevice(pcm, after: ErrorEvent(code: "audio", message: "No on-device transcript. Check Settings > Voice.", speech_fallback: true))
+            }
+            return
+        }
         let p = Displays.pointer
         send(EventType.inputAudioEnd, ["pointer": ClientState.Point(x: Double(p.x).rounded(), y: Double(p.y).rounded())])
     }

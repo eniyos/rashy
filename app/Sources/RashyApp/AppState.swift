@@ -137,6 +137,8 @@ final class AppState: ObservableObject {
     static var memoryDirectory = MemoryStore.defaultDirectory
     static let shared = AppState(memory: MemoryStore(directory: memoryDirectory))
 
+    @MainActor private(set) lazy var toasts = ShToastQueue()
+
     @Published var mode: InputMode {
         didSet {
             defaults.set(mode.rawValue, forKey: "mode")
@@ -152,6 +154,9 @@ final class AppState: ObservableObject {
         }
     }
     @Published var brainURL: String { didSet { defaults.set(brainURL, forKey: "brainURL") } }
+    @Published var customEndpoint: CustomEndpoint {
+        didSet { defaults.set(["baseURL": customEndpoint.baseURL, "model": customEndpoint.model], forKey: "customEndpoint") }
+    }
     @Published var provider: String {
         didSet {
             defaults.set(provider, forKey: "provider")
@@ -201,6 +206,14 @@ final class AppState: ObservableObject {
         }
     }
     @Published var showBuddy: Bool { didSet { defaults.set(showBuddy, forKey: "showBuddy"); overlay.model.visible = showBuddy } }
+    @Published var showInDock: Bool {
+        didSet {
+            defaults.set(showInDock, forKey: "showInDock")
+            if oldValue != showInDock { dockPreferenceChanged(activationPolicy) }
+        }
+    }
+    var activationPolicy: NSApplication.ActivationPolicy { showInDock ? .regular : .accessory }
+    var dockPreferenceChanged: (NSApplication.ActivationPolicy) -> Void = { _ in }
     @Published var followCursor: Bool { didSet { defaults.set(followCursor, forKey: "followCursor"); overlay.model.followPointer = followCursor } }
     @Published var speed: Double { didSet { defaults.set(speed, forKey: "speed") } }
     @Published var letModelSeeRashy: Bool { didSet { defaults.set(letModelSeeRashy, forKey: "seeRashy") } }
@@ -371,6 +384,14 @@ final class AppState: ObservableObject {
         get { defaults.string(forKey: "onboardingStep") }
         set { defaults.set(newValue, forKey: "onboardingStep") }
     }
+
+    @Published var onboardingSpeechChoice: String? {
+        didSet { defaults.set(onboardingSpeechChoice, forKey: "onboardingSpeechChoice") }
+    }
+
+    lazy var onboardingSpeechModels = SpeechModels()
+    var onboardingMicTest: OnboardingMicTest?
+    var onboardingVisible = false
     /// The first-run dry run: nil = not run, else what happened.
     @Published var demo: DemoState = .idle
     /// The first look (onboarding's agent page): running now. While it is,
@@ -476,9 +497,13 @@ final class AppState: ObservableObject {
         }
         mode = InputMode(rawValue: d.string(forKey: "mode") ?? "") ?? .background
         brainURL = d.string(forKey: "brainURL") ?? Rashy.defaultBrainURL
+        let endpoint = d.dictionary(forKey: "customEndpoint")
+        let savedEndpoint = CustomEndpoint(baseURL: endpoint?["baseURL"] as? String ?? "", model: endpoint?["model"] as? String ?? "")
+        customEndpoint = savedEndpoint
         if let saved = d.string(forKey: "provider") {
             provider = saved
-            model = d.string(forKey: "model") ?? BrainLaunch.provider(named: saved).defaultModel
+            model = saved == CustomEndpoint.providerName ? savedEndpoint.model
+                : d.string(forKey: "model") ?? BrainLaunch.provider(named: saved).defaultModel
         } else if Self.existingInstall(d) {
             // An install from before the first-model pick saved the provider
             // only when it changed: its implicit choice was OpenAI. Keep it
@@ -508,6 +533,7 @@ final class AppState: ObservableObject {
         let storedCountdown = d.object(forKey: "countdown") as? Int ?? 3
         countdown = min(10, max(1, storedCountdown))
         showBuddy = d.object(forKey: "showBuddy") as? Bool ?? true
+        showInDock = d.object(forKey: "showInDock") as? Bool ?? true
         followCursor = d.object(forKey: "followCursor") as? Bool ?? true
         speed = d.object(forKey: "speed") as? Double ?? 0.5
         letModelSeeRashy = d.bool(forKey: "seeRashy")
@@ -515,7 +541,7 @@ final class AppState: ObservableObject {
         drawingsVisible = d.object(forKey: "drawingsVisible") as? Bool ?? true
         cursorSpeed = Theme.Buddy.Speed(rawValue: d.string(forKey: "cursorSpeed") ?? "") ?? .normal
         onboarded = d.bool(forKey: "onboarded")
-        captureMode = CaptureMode(rawValue: d.string(forKey: "captureMode") ?? "") ?? .defaultMode
+        captureMode = CaptureMode(rawValue: d.string(forKey: "captureMode") ?? "") ?? (d.bool(forKey: "onboarded") ? .defaultMode : .app)
         privateApp = d.string(forKey: "privateApp") ?? ""
         consent = Disclosure.Consent()
         speechModel = LocalSpeechModel.named(d.string(forKey: "speechModel"))?.id ?? ""
@@ -523,6 +549,7 @@ final class AppState: ObservableObject {
         autoStartBrain = d.object(forKey: "autoStartBrain") as? Bool ?? true
         updateDaily = d.bool(forKey: "updateDailyCheck")  // off unless turned on
         voiceLocal = d.bool(forKey: "voiceLocal")
+        onboardingSpeechChoice = d.string(forKey: "onboardingSpeechChoice")
         voiceLanguage = d.string(forKey: "voiceLanguage") ?? ""
         // Answers are written on screen; speaking them is opt-in (off until turned on).
         voiceOn = d.object(forKey: "voiceOn") as? Bool ?? false
@@ -556,12 +583,53 @@ final class AppState: ObservableObject {
             UserDefaults(suiteName: "com.apple.HIToolbox")?.array(forKey: "AppleEnabledInputSources") as? [[String: Any]])
     }
 
-    var providerSpec: String { BrainLaunch.spec(provider: provider, model: model) }
+    var providerSpec: String {
+        BrainLaunch.spec(provider: provider, model: provider == CustomEndpoint.providerName ? customEndpoint.model : model)
+    }
+
+    func selectSettingsProvider(_ name: String) {
+        guard name != CustomEndpoint.providerName else {
+            applyCustomEndpoint(customEndpoint)
+            return
+        }
+        provider = name
+        model = ModelChoice.preselectedModel(provider: name)
+        brainSettingsChanged()
+    }
+
+    var customCleartextAllowed: Bool { ProcessInfo.processInfo.environment["RASHY_ALLOW_CLEARTEXT_BASE_URL"] == "1" }
+
+    var selectedCustomEndpoint: CustomEndpoint? {
+        guard provider == CustomEndpoint.providerName else { return nil }
+        return customEndpoint.normalized(allowCleartext: customCleartextAllowed)
+    }
+
+    func applyCustomEndpoint(_ endpoint: CustomEndpoint) {
+        guard let endpoint = endpoint.normalized(allowCleartext: customCleartextAllowed) else { return }
+        customEndpoint = endpoint
+        provider = CustomEndpoint.providerName
+        model = endpoint.model
+        applyBrainSettings()
+    }
+
+    func settingsModelChoices(picks: ModelPicks = .shared) -> [ShChoice<String>] {
+        let current = BrainLaunch.provider(named: provider)
+        let names = [ModelChoice.preselectedModel(provider: provider, picks: picks), current.defaultModel]
+            + picks.models.filter { $0.provider == current.vendor && $0.safe }.map(\.model)
+        var seen = Set<String>()
+        return names.filter { !$0.isEmpty && seen.insert($0).inserted }.map { ShChoice($0, $0, keywords: [provider]) }
+    }
 
     /// Voice flags for the brain we start (a brain someone else runs keeps its own).
     /// The voice is set to stay on this Mac: the Whisper server or a speech
     /// model downloaded in Settings > Voice. Live, which streams the mic, stays off.
     var voiceKeptLocal: Bool { voiceLocal || !speechModel.isEmpty }
+    var appleOnlySpeech: Bool { (onboardingSpeechChoice != nil || onboardingVisible && !onboarded) && onboardingSpeechChoice != "cloud" && !voiceKeptLocal }
+    var onboardingVoiceMode: OnboardingVoiceMode {
+        if onboardingSpeechChoice == "cloud" { return .cloud }
+        if voiceKeptLocal || onboardingSpeechChoice.flatMap(LocalSpeechModel.named) != nil { return .onDevice }
+        return .none
+    }
     var brainArguments: [String] { BrainLaunch.Voice(local: voiceLocal, language: voiceLanguage, model: speechModel).serveArguments }
 
     /// What the connected brain says about its speech-to-text
@@ -622,16 +690,24 @@ final class AppState: ObservableObject {
     /// its config file); nil for the company's own API. The onboarding key
     /// check sends the key there, as the brain will.
     func brainBaseURL(vendor: String) -> String? {
-        Disclosure.baseURL(vendor: vendor, env: ProcessInfo.processInfo.environment, configText: brainConfigText)
+        if vendor == "custom" {
+            guard autoStartBrain, BrainLaunch.localEndpoint(brainURL) != nil else { return nil }
+            if firstLook { return nil }
+            if let endpoint = selectedCustomEndpoint { return endpoint.baseURL }
+        }
+        return Disclosure.baseURL(vendor: vendor, env: ProcessInfo.processInfo.environment, configText: brainConfigText)
     }
 
     /// Who receives per-app notes (the planner only), named like the disclosure.
     var notesRecipient: String? {
-        Disclosure.notesRecipient(provider: provider, model: model, localBaseURL: localBaseURL)
+        if provider == CustomEndpoint.providerName {
+            return Disclosure.recipient(spec: providerSpec, baseURL: { self.brainBaseURL(vendor: $0) })
+        }
+        return Disclosure.notesRecipient(provider: provider, model: model, localBaseURL: localBaseURL)
     }
 
     var disclosureText: String {
-        Disclosure.firstRun(recipients: shownRecipients, voiceLocal: voiceStaysLocal, memoryOn: companion.memoryEnabled)
+        Disclosure.firstRun(recipients: shownRecipients, voiceLocal: voiceStaysLocal || appleOnlySpeech, memoryOn: companion.memoryEnabled)
     }
 
     /// The app Private mode shares, nil when none is picked.
@@ -720,6 +796,9 @@ final class AppState: ObservableObject {
 
     /// What to say when the app uses a brain it did not start.
     var externalBrainNote: String {
+        if provider == CustomEndpoint.providerName {
+            return "Using the brain already running at \(brainURL). It uses its own endpoint, model, and key."
+        }
         let account = BrainLaunch.provider(named: provider).keyAccount
         return BrainLaunch.externalBrainNote(brainURL: brainURL, provider: provider,
                                              keySaved: account.map { KeychainStore.has(account: $0) } ?? false)
@@ -747,7 +826,11 @@ final class AppState: ObservableObject {
     /// Writes the status file `rashy-client doctor` reads (no keys, no text).
     func recordStatus(_ permissions: InputReadiness.Permissions? = nil) {
         let account = BrainLaunch.provider(named: provider).keyAccount
-        let key = account.map { keyIsSaved($0) ? "saved" : "missing" } ?? "not-needed"
+        let key = if let endpoint = selectedCustomEndpoint {
+            keyIsSaved(endpoint.keychainAccount) ? "saved" : "not-needed"
+        } else {
+            account.map { keyIsSaved($0) ? "saved" : "missing" } ?? "not-needed"
+        }
         recordReadiness(InputReadiness.Status(checkedAt: Date(), appPath: Bundle.main.bundlePath,
                                               permissions: permissions ?? currentPermissions(), provider: provider,
                                               modelKey: key, talkShortcutProblem: shortcutNote))
@@ -807,6 +890,14 @@ final class AppState: ObservableObject {
             openSession(at: url)
             return
         }
+        if !firstLook && provider == CustomEndpoint.providerName && selectedCustomEndpoint == nil {
+            let why = "Enter a valid base URL and model ID in Settings > Models."
+            brainNote = why
+            status = .unreachable(why)
+            failPending(why)
+            endLiveWithoutSession()
+            return
+        }
         brainNote = brain.running ? nil : "Starting the brain"
         ensureBrain(url.absoluteString) { [weak self] outcome in
             // A newer connect() owns the session now; this completion is stale.
@@ -844,8 +935,15 @@ final class AppState: ObservableObject {
     lazy var ensureBrain: (String, @escaping (BrainProcess.Outcome) -> Void) -> Void = { [unowned self] url, done in
         let accounts = self.brainAccounts
         let read = self.brainKeys
+        let endpoint = self.firstLook ? nil : self.selectedCustomEndpoint
         self.brain.ensure(brainURL: url, providerSpec: self.brainProviderSpec, arguments: self.brainArguments,
-                          keys: { read(accounts) }, done: done)
+                          customBaseURL: endpoint?.baseURL, keys: {
+                              guard let endpoint else { return read(accounts) }
+                              let account = endpoint.keychainAccount
+                              var keys = read(accounts + [account])
+                              keys[CustomEndpoint.keyEnv] = keys.removeValue(forKey: account)
+                              return keys
+                          }, done: done)
     }
 
     /// No session can open (the brain did not start, for example after a
@@ -961,6 +1059,7 @@ final class AppState: ObservableObject {
         cfg.speechKey = { KeychainStore.read(account: "OPENAI_API_KEY") }
         // Push to talk's last path: Apple's speech, on this Mac only.
         cfg.onDeviceSpeech = AppleOnDeviceSpeech()
+        cfg.transcribeBeforeSendingAudio = appleOnlySpeech || (onboardingVoiceMode == .onDevice && cfg.ownerToken == nil && !voiceStaysLocal)
         cfg.speechLocale = SpeechFallback.locale(voiceLanguage: voiceLanguage)
         if quietSessions || firstLook {
             cfg = Self.withoutCapture(cfg, drawOnScreen: !quietSessions)
@@ -1338,7 +1437,7 @@ final class AppState: ObservableObject {
         if !on { wantsLive = false; endLive(notify: true); return }
         // Live streams the mic to its model: refused while the voice stays on
         // this Mac (the brain refuses it too), before asking for any consent.
-        if voiceKeptLocal || voiceStaysLocal {
+        if voiceKeptLocal || voiceStaysLocal || appleOnlySpeech {
             wantsLive = false
             notify(.liveRefused(model: LocalSpeechModel.named(speechModel), whisperServer: voiceLocal), state: .error)
             return
@@ -1378,6 +1477,8 @@ final class AppState: ObservableObject {
 
     /// Push to talk: hold ⌃Space. In Live mode the mic is already open.
     func startListening() {
+        if let onboardingMicTest { Task { @MainActor in onboardingMicTest.begin() }; return }
+        guard !onboardingVisible else { return }
         session?.stopSpeaking()  // the talk shortcut silences Rashy at once
         guard !listening, !live else { return }
         guard disclosureAccepted else { needsDisclosure = true; showDisclosure(); return }
@@ -1402,6 +1503,7 @@ final class AppState: ObservableObject {
     }
 
     func stopListening() {
+        if let onboardingMicTest { Task { @MainActor in onboardingMicTest.end() }; return }
         guard listening, !live else { return }
         mic.stop()
         endAudioCapture()
@@ -1575,7 +1677,7 @@ extension Step {
         case .pressElement: return "Pressed"
         case .typeElement(_, let t): return "Typed \"\(t)\""
         case .focusElement: return "Focused"
-        case .open(let name): return "Opened \(name)"
+        case .open(let name, let browser): return "Opened \(name)" + (browser.map { " in \($0.displayName)" } ?? "")
         case .pointAt(_, _, let l), .pointElement(_, let l): return l.isEmpty ? "Pointed" : "Pointed at \"\(l)\""
         case .draw(let d): return DrawWords.done(d)
         case .clearInk: return "Cleared the drawings"

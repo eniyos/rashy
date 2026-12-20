@@ -31,22 +31,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     var openHotkey: Hotkey?
     /// The command box as a floating window, when the menu-bar icon cannot hold the popover.
     var commandPanel: NSPanel?
+    var paletteWindow: NSPanel?
+    private var toastHost: AppToastHost?
     private var indicatorObserver: AnyCancellable?
     /// Built-in updates (design: src/rashy/update.py): nothing is asked until the user clicks
     /// "Check for Updates…" or turns on the daily check.
     var updates: UpdateController?
     let updateItem = NSMenuItem(title: "Check for Updates…", action: nil, keyEquivalent: "")
 
-    /// An accessory app shows no menu bar, but AppKit still finds the editing shortcuts
-    /// (Cmd+V, Cmd+C, Cmd+A, Cmd+Z) through the main menu's key equivalents. Without one,
-    /// nothing sends them to the focused field, so a key could not be pasted.
+    /// AppKit looks up editing shortcuts in this menu even in menu-bar-only mode.
     func installMenu() {
         let main = NSMenu()
         let appItem = NSMenuItem()
-        let appMenu = NSMenu()
+        let appMenu = NSMenu(title: "Rashy")
         updateItem.target = updates
         updateItem.action = #selector(UpdateController.menuAction)
         appMenu.addItem(updateItem)
+        appMenu.addItem(paletteMenuItem())
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Quit Rashy", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = appMenu
@@ -77,6 +78,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             u?.menuAction()
         }
         updates = u
+        toastHost = AppToastHost(queue: state.toasts)
         installMenu()
         u.start()
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -133,10 +135,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         show("onboarding")
     }
 
-    /// Opening Rashy again (Dock, Finder, Spotlight) opens the command box,
-    /// so it is reachable even when the menu-bar icon hides behind the notch.
+    /// Dock, Finder and Spotlight reopen the frontmost Rashy window or the command box.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if !state.onboarded { show("onboarding") } else { openCommandBox() }
+        if !state.onboarded {
+            show("onboarding")
+        } else if let window = sender.orderedWindows.first(where: { window in
+            window.isVisible && (windows.values.contains { $0 === window } || window === paletteWindow || window === commandPanel)
+        }) {
+            window.makeKeyAndOrderFront(nil)
+        } else if let minimized = sender.windows.first(where: { window in
+            window.isMiniaturized && windows.values.contains { $0 === window }
+        }) {
+            minimized.deminiaturize(nil)
+            minimized.makeKeyAndOrderFront(nil)
+        } else {
+            openCommandBox()
+        }
         return false
     }
 
@@ -170,6 +184,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     func commandView(on screen: NSScreen) -> PopoverView {
         PopoverView(state: state, openSettings: { [weak self] in self?.show("settings") },
                     openHistory: { [weak self] in self?.show("history") },
+                    openPalette: { [weak self] in self?.showPalette() },
                     maximumHeight: CommandBox.maxHeight(visibleFrame: screen.visibleFrame))
     }
 
@@ -388,11 +403,54 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         let settings = NSMenuItem(title: "Settings…", action: #selector(openSettingsWindow), keyEquivalent: ",")
         settings.target = self
         m.addItem(settings)
+        m.addItem(paletteMenuItem())
         m.addItem(withTitle: "Quit Rashy", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         return m
     }
 
     @objc func openSettingsWindow() { show("settings") }
+
+    private func paletteMenuItem() -> NSMenuItem {
+        let item = NSMenuItem(title: "Command Palette…", action: #selector(showPalette), keyEquivalent: "k")
+        item.target = self
+        return item
+    }
+
+    @objc func showPalette() {
+        if let paletteWindow, paletteWindow.isVisible { paletteWindow.makeKeyAndOrderFront(nil); return }
+        popover.performClose(nil)
+        commandPanel?.close()
+        let palette = NSPanel(contentRect: .zero, styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        palette.title = "Command Palette"
+        palette.isReleasedWhenClosed = false
+        palette.animationBehavior = .none
+        palette.contentViewController = NSHostingController(rootView: AppCommandPalette(
+            state: state, canCheckForUpdates: updates?.phase == .idle,
+            cancel: { [weak palette] in palette?.close() }, perform: { [weak self, weak palette] action in
+                palette?.close()
+                self?.performPaletteAction(action)
+            }))
+        palette.center()
+        paletteWindow = palette
+        NSApp.activate(ignoringOtherApps: true)
+        palette.makeKeyAndOrderFront(nil)
+    }
+
+    private func performPaletteAction(_ action: PaletteAction) {
+        switch action {
+        case .settings: show("settings")
+        case .history: show("history")
+        case .updates:
+            if updates?.phase == .idle { state.openUpdate() }
+        case .mode(let mode):
+            guard mode != .drive || state.driveConsent else { return }
+            state.mode = mode
+        case .model(let model):
+            guard state.model != model, state.settingsModelChoices().contains(where: { $0.id == model }) else { return }
+            state.model = model
+            state.brainSettingsChanged()
+        }
+    }
 
     /// The app menu's update item follows the update phase (title, progress, enabled).
     func refreshUpdateItem() {
@@ -411,6 +469,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         let w = AppWindows.make(name, state: state) { [weak self] in
             self?.windows[name]?.close()
             if name != "disclosure" { self?.state.connect() }  // accepting connects by itself
+            if name == "onboarding" { self?.openCommandBox() }
         }
         w.isReleasedWhenClosed = false
         w.center()
@@ -443,12 +502,11 @@ enum AppWindows {
         case "history":
             view = AnyView(HistoryView(state: state))
             title = "History"
-            style.insert(.fullSizeContentView)
         case "disclosure":
             view = AnyView(DisclosureView(state: state, done: onboardingDone))
             title = "What Rashy sends"
         default:
-            view = AnyView(PopoverView(state: state).background(.regularMaterial))
+            view = AnyView(PopoverView(state: state).background(P.surface))
         }
         let host = NSHostingController(rootView: view)
         let w = NSWindow(contentViewController: host)
@@ -457,12 +515,18 @@ enum AppWindows {
         if name == "onboarding" {
             w.titlebarAppearsTransparent = true
             w.titleVisibility = .hidden
+            w.appearance = NSAppearance(named: .darkAqua)
+            w.backgroundColor = NSColor(srgbRed: 31 / 255, green: 34 / 255, blue: 41 / 255, alpha: 1)
+            w.isOpaque = true
+            let available = NSScreen.main?.visibleFrame.height ?? OnboardingView.size.height
+            w.setContentSize(NSSize(width: OnboardingView.size.width, height: min(OnboardingView.size.height, available - 32)))
         }
-        if name == "settings" || name == "history" {
+        if name == "settings" {
             // Quiet chrome like the mock: no visible title, content runs under the bar.
             w.titleVisibility = .hidden
             w.titlebarAppearsTransparent = true
         }
+        if name == "history" { w.setContentSize(HistoryView.contentSize) }
         return w
     }
 }
@@ -481,10 +545,10 @@ enum StatusIcon {
                         endAngle: atan2(18.43 - 16, 7.34 - 16) * 180 / .pi, clockwise: false)
             p.close()
             p.lineWidth = 1.4
-            NSColor.black.setStroke()
+            P.appKitInk.setStroke()
             p.stroke()
             if running {
-                NSColor(srgbRed: 1, green: 0.384, blue: 0.2, alpha: 1).setFill()
+                P.appKitAccent.setFill()
                 NSBezierPath(ovalIn: NSRect(x: 13, y: 13, width: 4, height: 4)).fill()
             }
             return true
@@ -546,6 +610,7 @@ if let i = argv.firstIndex(of: "--render-onboarding"), i + 1 < argv.count {
 } else {
     let delegate = AppDelegate()
     app.delegate = delegate
-    app.setActivationPolicy(.accessory)
+    app.setActivationPolicy(delegate.state.activationPolicy)
+    delegate.state.dockPreferenceChanged = { [weak app] policy in app?.setActivationPolicy(policy) }
     withExtendedLifetime(delegate) { app.run() }
 }

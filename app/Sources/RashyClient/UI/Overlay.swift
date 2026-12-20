@@ -187,7 +187,7 @@ struct InkLayer: View {
     /// A bubble below the target (above it near the bottom edge), kept on screen.
     static func label(_ c: inout GraphicsContext, _ text: String, near r: CGRect, size: CGSize, color: Color) {
         guard !text.isEmpty else { return }
-        let t = c.resolve(Text(text).font(Theme.Typography.headline).foregroundColor(.white))
+        let t = c.resolve(Text(text).font(Theme.Typography.headline).foregroundColor(Theme.Palette.onAction))
         let m = t.measure(in: CGSize(width: 280, height: 60))
         let w = m.width + 20, h = m.height + 10
         let below = r.maxY + 10 + h < size.height

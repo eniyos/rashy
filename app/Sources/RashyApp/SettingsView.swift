@@ -7,15 +7,15 @@ struct SettingsView: View {
     enum Pane: String, CaseIterable, Identifiable {
         case general = "General", voice = "Voice", models = "Models", safety = "Safety", shortcuts = "Shortcuts", privacy = "Privacy", about = "About"
         var id: String { rawValue }
-        var icon: (String, Color) {
+        var icon: (symbol: String, fill: Color, ink: Color) {
             switch self {
-            case .general: return ("gearshape.fill", .gray)
-            case .voice: return ("mic.fill", P.canopy)
-            case .models: return ("cpu", P.sky)
-            case .safety: return ("shield.fill", P.hold)
-            case .shortcuts: return ("command", .gray)
-            case .privacy: return ("lock.fill", P.landed)
-            case .about: return ("info", .gray)
+            case .general: return ("gearshape.fill", P.ink2, P.surface)
+            case .voice: return ("mic.fill", P.canopy, P.onAction)
+            case .models: return ("cpu", P.canopy, P.onAction)
+            case .safety: return ("shield.fill", P.hold, P.onAlert)
+            case .shortcuts: return ("command", P.ink2, P.surface)
+            case .privacy: return ("lock.fill", P.canopy, P.onAction)
+            case .about: return ("info", P.ink2, P.surface)
             }
         }
     }
@@ -24,9 +24,9 @@ struct SettingsView: View {
     @ViewState var pane: Pane? = .general
     @StateObject var mic = MicrophonePermission()
     @StateObject var appNotes = AppNotesModel()
-    @ViewState var reportNote: String?
     @ViewState var noteApp = ""
     @ViewState var noteText = ""
+    @ViewState var editingCustomEndpoint = false
     /// The app whose notes Remove is about to delete (asks first).
     @ViewState var removeNotesApp: String?
     @ViewState var showLicenses = false
@@ -38,12 +38,15 @@ struct SettingsView: View {
                 Label {
                     Text(p.rawValue).font(T.body)
                 } icon: {
-                    Image(systemName: p.icon.0).font(.system(size: 10, weight: .semibold)).foregroundStyle(.white)
+                    Image(systemName: p.icon.symbol).font(.system(size: 10, weight: .semibold)).foregroundStyle(p.icon.ink)
                         .frame(width: 20, height: 20)
-                        .background(RoundedRectangle(cornerRadius: 5).fill(p.icon.1.opacity(0.85)))
+                        .background(Rectangle().fill(p.icon.fill))
                 }
                 .tag(p)
             }
+            .listStyle(.sidebar)
+            .scrollContentBackground(.hidden)
+            .background(P.surfaceSunken)
             .navigationSplitViewColumnWidth(170)
         } detail: {
             Group {
@@ -58,6 +61,8 @@ struct SettingsView: View {
                 }
             }
             .formStyle(.grouped)
+            .scrollContentBackground(.hidden)
+            .background(P.surface)
             .toggleStyle(CanopySwitch())
             .safeAreaInset(edge: .top, spacing: 0) {
                 Text((pane ?? .general).rawValue).font(T.title).foregroundStyle(P.ink)
@@ -88,6 +93,7 @@ struct SettingsView: View {
                 }
                 Toggle("Show the companion", isOn: $state.showBuddy)
                 Toggle("Follow my cursor when idle", isOn: $state.followCursor)
+                Toggle("Show Rashy in the Dock", isOn: $state.showInDock)
             }
             Section(header: FormHeader("Drawing on screen")) {
                 Toggle(isOn: $state.drawingOn) {
@@ -104,12 +110,11 @@ struct SettingsView: View {
                             .font(T.callout).foregroundStyle(P.ink2)
                     }
                 }
-                Picker("Pointer speed", selection: $state.cursorSpeed) {
-                    Text("Slow").tag(Theme.Buddy.Speed.slow)
-                    Text("Normal").tag(Theme.Buddy.Speed.normal)
-                    Text("Fast").tag(Theme.Buddy.Speed.fast)
+                LabeledContent("Pointer speed") {
+                    ShDropdown("Pointer speed", items: [.init(.slow, "Slow"), .init(.normal, "Normal"), .init(.fast, "Fast")],
+                               selection: $state.cursorSpeed)
+                        .frame(width: 142)
                 }
-                .pickerStyle(.segmented)
             }
             startupSection
             safetySection
@@ -158,10 +163,11 @@ struct SettingsView: View {
             }
             LabeledContent("Stop") { Text("Esc twice, always on").foregroundStyle(P.ink2) }
             VStack(alignment: .leading, spacing: 4) {
-                Picker("Pointer tolerance", selection: $state.pointerTolerance) {
-                    ForEach(PointerTolerance.allCases, id: \.self) { Text($0.title).tag($0) }
+                LabeledContent("Pointer tolerance") {
+                    ShDropdown("Pointer tolerance", items: PointerTolerance.allCases.map { .init($0, $0.title) },
+                               selection: $state.pointerTolerance)
+                        .frame(width: 142)
                 }
-                .pickerStyle(.segmented)
                 Text(state.pointerTolerance.note + " Used in Drive and Dry-run.").font(T.callout).foregroundStyle(P.ink2)
             }
         }
@@ -169,38 +175,69 @@ struct SettingsView: View {
 
     var brainSection: some View {
         Section(header: FormHeader("Brain")) {
-            LabeledContent("Brain") {
-                HStack(spacing: 8) {
-                    statusDot
-                    TextField("", text: $state.brainURL).font(T.mono).textFieldStyle(.roundedBorder).frame(width: 230)
-                    if case .unreachable = state.status { Button("Retry") { state.connect() } }
+            if settingsProvider != CustomEndpoint.providerName { brainConnectionFields }
+            VStack(alignment: .leading, spacing: Theme.Space.s6) {
+                HStack(alignment: .top, spacing: Theme.Space.s12) {
+                    ShField("Provider") {
+                        ShDropdown("Provider", items: BrainLaunch.providers.map { .init($0.name, $0.name) },
+                                   selection: settingsProvider, placeholder: settingsProvider) { name in
+                            editingCustomEndpoint = name == CustomEndpoint.providerName
+                            if !editingCustomEndpoint && name != state.provider { state.selectSettingsProvider(name) }
+                        }
+                    }
+                    .frame(width: settingsProvider == CustomEndpoint.providerName ? 185 : 142)
+                    if settingsProvider != CustomEndpoint.providerName {
+                        ShField("Model") {
+                            HStack(spacing: Theme.Space.s8) {
+                                ShInput("Model ID", text: $state.model, mono: true)
+                                    .onSubmit { state.brainSettingsChanged() }
+                                // Keep substring search for long, namespaced model IDs.
+                                ShSelect("Model suggestions", choices: state.settingsModelChoices(), selection: nil,
+                                         placeholder: "Browse", searchable: true) { model in
+                                    state.model = model
+                                    state.brainSettingsChanged()
+                                }
+                                .frame(width: 96)
+                                .shTooltip("Browse models for \(state.provider)")
+                            }
+                        }
+                    }
+                }
+                if settingsProvider != CustomEndpoint.providerName {
+                    Text("Choose a suggestion or enter a model ID and press Return.").font(T.callout).foregroundStyle(P.ink2)
                 }
             }
-            if let note = state.brainNote {
-                Text(note).font(T.callout).foregroundStyle(P.ink2).textSelection(.enabled)
+            if settingsProvider == CustomEndpoint.providerName {
+                CustomEndpointFields(state: state, draftBaseURL: state.customEndpoint.baseURL, draftModel: state.customEndpoint.model)
+                brainConnectionFields
+            } else {
+                ModelPicksNote(provider: state.provider, model: state.model)
+                ChatGPTPlanRow(state: state)
             }
-            Toggle(isOn: $state.autoStartBrain) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Start the brain automatically")
-                    Text("When nothing answers at a local brain URL, Rashy starts one with your model and keys.")
-                        .font(T.callout).foregroundStyle(P.ink2)
+        }
+    }
+
+    var settingsProvider: String { editingCustomEndpoint ? CustomEndpoint.providerName : state.provider }
+
+    @ViewBuilder var brainConnectionFields: some View {
+        let invalid = BrainLaunch.sessionURL(state.brainURL) == nil
+        ShField("Brain address", error: invalid ? "Enter a valid ws:// or wss:// address." : nil) {
+            ShInputGroup("Brain address", text: $state.brainURL, icon: "link", mono: true, invalid: invalid) {
+                statusDot
+                if case .unreachable = state.status {
+                    Button("Retry") { state.connect() }.buttonStyle(ShButtonStyle(.ghost, compact: true))
                 }
             }
-            LabeledContent("Provider and model") {
-                HStack {
-                    Picker("", selection: Binding(get: { state.provider }, set: { name in
-                        state.provider = name
-                        state.model = ModelChoice.preselectedModel(provider: name)
-                        state.brainSettingsChanged()
-                    })) {
-                        ForEach(BrainLaunch.providers, id: \.name) { Text($0.name).tag($0.name) }
-                    }.labelsHidden().frame(width: 110)
-                    TextField("", text: $state.model).font(T.mono).textFieldStyle(.roundedBorder).frame(width: 130)
-                        .onSubmit { state.brainSettingsChanged() }
-                }
+        }
+        if let note = state.brainNote {
+            Text(note).font(T.callout).foregroundStyle(P.ink2).textSelection(.enabled)
+        }
+        Toggle(isOn: $state.autoStartBrain) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Start the brain automatically")
+                Text("When nothing answers at a local brain URL, Rashy starts one with your model and keys.")
+                    .font(T.callout).foregroundStyle(P.ink2)
             }
-            ModelPicksNote(provider: state.provider, model: state.model)
-            ChatGPTPlanRow(state: state)
         }
     }
 
@@ -226,29 +263,32 @@ struct SettingsView: View {
         Form {
             brainSection
             Section(header: FormHeader("API keys")) {
-                Picker("Key", selection: $keyAccount) {
-                    ForEach(BrainLaunch.keyAccounts, id: \.self) { Text($0).font(T.mono) }
+                LabeledContent("Key") {
+                    ShDropdown("Key", items: BrainLaunch.keyAccounts.map { .init($0, $0) }, selection: $keyAccount, mono: true)
                 }
                 .onChange(of: keyAccount) { _, _ in
                     keyDraft = KeychainDraft()
                 }
-                if KeychainStore.has(account: keyAccount) && !keyDraft.replacing {
-                    LabeledContent("Saved in Keychain") {
-                        Button("Replace") { keyDraft.beginReplacement() }
-                    }
-                } else {
-                    HStack {
-                        SecureField("Paste the key", text: $keyDraft.value)
-                        Button("Save") {
-                            if keyDraft.save(using: { KeychainStore.save($0, account: keyAccount) }) {
-                                state.keySaved(account: keyAccount)
+                ShField("API key",
+                        description: "Keys stay in your login Keychain. Rashy hands the selected model's key (and the OpenAI key, for voice) only to the brain it starts on this Mac, as that process's environment: never over the network, never to files or logs. Saving a key or changing the model restarts that brain. A brain you start yourself, or a remote one, uses its own environment.",
+                        error: keyDraft.saveFailed ? "Could not save to Keychain. Try again." : nil) {
+                    if KeychainStore.has(account: keyAccount) && !keyDraft.replacing {
+                        LabeledContent("Saved in Keychain") {
+                            Button("Replace") { keyDraft.beginReplacement() }.buttonStyle(ShButtonStyle(.outline))
+                        }
+                    } else {
+                        ShInputGroup("API key", text: $keyDraft.value, prompt: "Paste the key", icon: "key",
+                                     secure: true, invalid: keyDraft.saveFailed) {
+                            Button("Save") {
+                                if keyDraft.save(using: { KeychainStore.save($0, account: keyAccount) }) {
+                                    state.keySaved(account: keyAccount)
+                                }
                             }
-                        }.disabled(!keyDraft.canSave)
+                            .buttonStyle(ShButtonStyle(compact: true))
+                            .disabled(!keyDraft.canSave)
+                        }
                     }
                 }
-                if keyDraft.saveFailed { Text("Could not save to Keychain. Try again.").foregroundStyle(.red) }
-                Text("Keys stay in your login Keychain. Rashy hands the selected model's key (and the OpenAI key, for voice) only to the brain it starts on this Mac, as that process's environment: never over the network, never to files or logs. Saving a key or changing the model restarts that brain. A brain you start yourself, or a remote one, uses its own environment.")
-                    .font(T.callout).foregroundStyle(P.ink2)
             }
         }
     }
@@ -258,14 +298,14 @@ struct SettingsView: View {
     var privacy: some View {
         Form {
             Section(header: FormHeader("What leaves your Mac")) {
-                Picker("Share", selection: $state.captureMode) {
-                    Text("Whole screen").tag(CaptureMode.screen)
-                    Text("Private mode: one app").tag(CaptureMode.app)
+                LabeledContent("Share") {
+                    ShDropdown("Share", items: [.init(.screen, "Whole screen"), .init(.app, "Private mode: one app")],
+                               selection: $state.captureMode)
                 }
                 if state.captureMode == .app {
-                    Picker("App to share", selection: $state.privateApp) {
-                        Text("Pick an app").tag("")
-                        ForEach(Self.appChoices(state.privateApp), id: \.self) { Text($0).tag($0) }
+                    LabeledContent("App to share") {
+                        ShDropdown("App to share", items: Self.privateAppItems(Self.appChoices(state.privateApp)),
+                                   selection: $state.privateApp, placeholder: "Pick an app")
                     }
                 }
                 Text(state.sendingText + ".").font(T.callout).foregroundStyle(P.ink2)
@@ -322,6 +362,10 @@ struct SettingsView: View {
         return apps
     }
 
+    static func privateAppItems(_ apps: [String]) -> [ShDropdownItem<String>] {
+        [ShDropdownItem("", "Pick an app")] + apps.map { .init($0, $0) }
+    }
+
     func permissionRow(_ name: String, _ ok: Bool, button: String = "Open", action: @escaping () -> Void) -> some View {
         LabeledContent(name) {
             HStack {
@@ -335,10 +379,7 @@ struct SettingsView: View {
         Form {
             Section(header: FormHeader("Keys")) {
                 LabeledContent("Push to talk (hold)") {
-                    ShortcutRecorder(current: state.companion.talk, others: [state.companion.stop, state.companion.open],
-                                     clearable: false) { s in
-                        if let s { state.companion.talk = s }
-                    }
+                    talkShortcutRecorder
                 }
                 LabeledContent("Open the command box") {
                     ShortcutRecorder(current: state.companion.open, others: [state.companion.talk, state.companion.stop],
@@ -346,7 +387,7 @@ struct SettingsView: View {
                         state.companion.open = s
                     }
                 }
-                if let note = state.openShortcutNote { Text(note).font(T.callout).foregroundStyle(P.cutaway) }
+                if let note = state.openShortcutNote { Text(note).font(T.callout).foregroundStyle(P.ink) }
                 LabeledContent("Stop everything") { Keycap(text: "Esc Esc") }
                 LabeledContent("Also stop with") {
                     ShortcutRecorder(current: state.companion.stop, others: [state.companion.talk, state.companion.open],
@@ -355,7 +396,7 @@ struct SettingsView: View {
                     }
                 }
                 LabeledContent("Confirm / cancel") { HStack { Keycap(text: "Return"); Keycap(text: "Esc") } }
-                if let note = state.shortcutNote { Text(note).font(T.callout).foregroundStyle(P.cutaway) }
+                if let note = state.shortcutNote { Text(note).font(T.callout).foregroundStyle(P.ink) }
                 Text("Esc twice always stops everything and cannot be changed. Shortcuts macOS already uses (Spotlight, screenshots, app switching and others) are refused.")
                     .font(T.callout).foregroundStyle(P.ink2)
                 if state.companion.talk != .defaultTalk {
@@ -367,15 +408,24 @@ struct SettingsView: View {
 
     @ViewState var microphoneList: [AudioInputDevice] = []
 
+    var talkShortcutRecorder: some View {
+        ShortcutRecorder(current: state.companion.talk, others: [state.companion.stop, state.companion.open], clearable: false) { s in
+            if let s { state.companion.talk = s }
+        }
+        .accessibilityLabel("Push-to-talk shortcut")
+    }
+
     var voice: some View {
         Form {
             Section(header: FormHeader("Voice")) {
-                Picker("Microphone", selection: Binding(get: { state.companion.microphoneUID ?? "" },
-                                                        set: { state.companion.microphoneUID = $0.isEmpty ? nil : $0 })) {
-                    Text("System default").tag("")
-                    ForEach(microphoneList) { Text($0.name).tag($0.uid) }
-                    if let uid = state.companion.microphoneUID, MicrophoneChoice.resolve(uid: uid, in: microphoneList) == nil {
-                        Text("Not connected (system default)").tag(uid)
+                LabeledContent("Push-to-talk shortcut") { talkShortcutRecorder }
+                LabeledContent("Microphone") {
+                    let uid = state.companion.microphoneUID ?? ""
+                    let missing = uid.isEmpty || MicrophoneChoice.resolve(uid: uid, in: microphoneList) != nil
+                        ? [] : [ShDropdownItem(uid, "Not connected (system default)")]
+                    let items = [ShDropdownItem("", "System default")] + microphoneList.map { .init($0.uid, $0.name) } + missing
+                    ShDropdown("Microphone", items: items, selection: uid) { uid in
+                        state.companion.microphoneUID = uid.isEmpty ? nil : uid
                     }
                 }
                 LabeledContent("Format") { Text("24 kHz mono, 40 ms chunks").font(T.mono).foregroundStyle(P.ink2) }
@@ -383,6 +433,15 @@ struct SettingsView: View {
                     .font(T.callout).foregroundStyle(P.ink2)
             }
             Section(header: FormHeader("Speech to text")) {
+                if state.appleOnlySpeech {
+                    Text("Apple’s on-device speech is active when it’s available. Audio is not sent off this Mac.")
+                        .font(T.callout).foregroundStyle(P.ink2)
+                    Button("Use configured speech service") {
+                        state.onboardingSpeechChoice = "cloud"
+                        state.applyBrainSettings()
+                    }
+                    Text("A cloud speech service sends audio off this Mac.").font(T.callout).foregroundStyle(P.ink2)
+                }
                 Toggle(isOn: Binding(get: { state.voiceLocal }, set: { on in state.setVoiceLocal(on) })) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Voice stays on this Mac")
@@ -395,11 +454,11 @@ struct SettingsView: View {
                         }
                     }
                 }
-                Picker("Language", selection: Binding(get: { state.voiceLanguage }, set: { code in
-                    state.voiceLanguage = code
-                    state.brainSettingsChanged()
-                })) {
-                    ForEach(BrainLaunch.Voice.languages, id: \.code) { Text($0.name).tag($0.code) }
+                LabeledContent("Language") {
+                    ShDropdown("Language", items: BrainLaunch.Voice.languages.map { .init($0.code, $0.name) }, selection: state.voiceLanguage) { code in
+                        state.voiceLanguage = code
+                        state.brainSettingsChanged()
+                    }
                 }
                 Text("The language you speak. It goes to speech to text and tells the model how to read your request. Applies to the brain Rashy starts.")
                     .font(T.callout).foregroundStyle(P.ink2)
@@ -413,19 +472,17 @@ struct SettingsView: View {
                             .font(T.callout).foregroundStyle(P.ink2)
                     }
                 }
-                Picker("Voice engine", selection: $state.voiceEngine) {
-                    Text("On this Mac").tag(SpeechSettings.Engine.system)
-                    Text("OpenAI (cloud)").tag(SpeechSettings.Engine.openai)
+                LabeledContent("Voice engine") {
+                    ShDropdown("Voice engine", items: [.init(.system, "On this Mac"), .init(.openai, "OpenAI (cloud)")],
+                               selection: $state.voiceEngine)
                 }
                 .disabled(!state.voiceOn)
                 .onChange(of: state.voiceEngine) { _, _ in state.voiceName = "" }
-                Picker("Voice", selection: $state.voiceName) {
-                    Text("Default").tag("")
-                    if state.voiceEngine == .system {
-                        ForEach(SystemSpeech.voices, id: \.id) { v in Text(v.name).tag(v.id) }
-                    } else {
-                        ForEach(SpeechSettings.cloudVoices, id: \.self) { Text($0.capitalized).tag($0) }
-                    }
+                LabeledContent("Voice") {
+                    let voices: [ShDropdownItem<String>] = state.voiceEngine == .system
+                        ? SystemSpeech.voices.map { .init($0.id, $0.name) }
+                        : SpeechSettings.cloudVoices.map { .init($0, $0.capitalized) }
+                    ShDropdown("Voice", items: [.init("", "Default")] + voices, selection: $state.voiceName, placeholder: "Default")
                 }
                 .disabled(!state.voiceOn)
                 HStack {
@@ -534,29 +591,25 @@ struct SettingsView: View {
                     }
                 }
             }
-            Picker("App", selection: $noteApp) {
-                Text("Choose a running app").tag("")
-                ForEach(appNotes.choices, id: \.self) { Text($0).tag($0) }
+            LabeledContent("App") {
+                ShDropdown("App", items: [.init("", "Choose a running app")] + appNotes.choices.map { .init($0, $0) },
+                           selection: $noteApp, placeholder: "Choose a running app")
             }
-            TextField("Note", text: $noteText, prompt: Text("One line, up to 200 characters"))
+            ShField("Note", error: appNotes.error) {
+                ShInput("Note", text: $noteText, prompt: "One line, up to 200 characters")
+            }
             Button("Add note") {
                 appNotes.add(app: noteApp, note: noteText) { ok in if ok { noteText = "" } }
             }
             .disabled(appNotes.working || noteApp.isEmpty || noteText.trimmingCharacters(in: .whitespaces).isEmpty)
-            if let why = appNotes.error { Text(why).font(T.callout).foregroundStyle(.red) }
         }
-        .confirmationDialog(
+        .shAlertDialog(
             "Remove all notes for \(removeNotesApp ?? "this app")?",
+            description: "Every note for this app is deleted. This cannot be undone.",
             isPresented: Binding(get: { removeNotesApp != nil }, set: { if !$0 { removeNotesApp = nil } }),
-            titleVisibility: .visible
+            actionTitle: "Remove all notes"
         ) {
-            Button("Remove all notes", role: .destructive) {
-                if let app = removeNotesApp { appNotes.remove(app: app) }
-                removeNotesApp = nil
-            }
-            Button("Cancel", role: .cancel) { removeNotesApp = nil }
-        } message: {
-            Text("Every note for this app is deleted. This cannot be undone.")
+            if let app = removeNotesApp { appNotes.remove(app: app) }
         }
         .onAppear {
             appNotes.refreshChoices()
@@ -582,10 +635,11 @@ struct SettingsView: View {
                 }
             }
             Section(header: FormHeader("Something not working?")) {
-                HStack {
-                    Button("Copy a report") { reportNote = state.pasteboard.write(state.diagnosticReport()) ? "Copied" : "Could not copy" }
-                    if let reportNote { Text(reportNote).font(T.caption).foregroundStyle(P.ink2) }
-                }
+                Button("Copy a report") {
+                    let copied = state.pasteboard.write(state.diagnosticReport())
+                    state.toasts.show(ShToast(copied ? "Report copied" : "Could not copy the report",
+                                              icon: copied ? "checkmark.circle" : "exclamationmark.circle"))
+                }.buttonStyle(ShButtonStyle(.outline))
                 Text(DiagnosticReport.contents).font(T.callout).foregroundStyle(P.ink2)
             }
         }

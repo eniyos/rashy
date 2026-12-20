@@ -620,7 +620,7 @@
         </details>
         <details>
           <summary>How do I install it today?<span class="faq-plus" aria-hidden="true"><svg class="i"><use href="#i-plus"></use></svg></span></summary>
-          <div class="faq-a"><p>One line in Terminal: <code>curl -fsSL https://eniyos.github.io/rashy/install.sh | sh</code>. It checks the download against the release's <code>SHA256SUMS</code> before it installs anything. Or with Homebrew: <code>brew install --cask eniyos/rashy/rashy</code> from the tap. Or download <code>Rashy-macOS.dmg</code> from <a href="https://github.com/eniyos/rashy/releases">Releases</a>; no notarized release has shipped yet, so open it once with Open Anyway. <a href="#install">The install section</a> has all three.</p></div>
+          <div class="faq-a"><p>One line in Terminal: <code>curl -fsSL https://eniyos.github.io/rashy/install.sh | sh</code>. It checks the download against the release's <code>SHA256SUMS</code> before it installs anything. Or use Homebrew (<code>brew install --cask eniyos/rashy/rashy</code>) or the DMG from <a href="https://github.com/eniyos/rashy/releases">Releases</a>. No notarized release has shipped yet, so use Open Anyway for the DMG or Homebrew install. You can also <a href="#source-command">build from source</a>.</p></div>
         </details>
       </div>
     </div>
@@ -681,6 +681,21 @@
             <p class="install-fine"><a href="https://github.com/eniyos/rashy/releases/latest/download/Rashy-windows-x64.msi">Rashy-windows-x64.msi</a> &middot; <a href="https://github.com/eniyos/rashy/releases/latest/download/Rashy-linux-x86_64.AppImage">Rashy-linux-x86_64.AppImage</a></p>
             <p class="install-fine">macOS 14 or later, Apple silicon. Intel Macs are not supported.</p>
           </div>
+          <div class="install-card">
+            <span class="mono-tag">macOS</span>
+            <h3>Build from source</h3>
+            <div class="cmd">
+              <pre><code id="source-command">git clone https://github.com/eniyos/rashy
+cd rashy
+make app
+open app/build/Rashy.app</code></pre>
+              <button class="copy-btn" type="button" data-copy-target="source-command" aria-label="Copy the build commands">
+                <svg class="i" aria-hidden="true"><use href="#i-copy"></use></svg>
+                <span aria-hidden="true">Copy</span>
+              </button>
+            </div>
+            <p>Needs the Command Line Tools (<code>xcode-select --install</code>) and Python 3.11 or later, or uv. No Xcode.</p>
+          </div>
         </div>
       </div>
     </div>
@@ -722,7 +737,7 @@
           <span class="fact-num">04</span>
           <div>
             <h3>From source</h3>
-            <p><code>git clone https://github.com/eniyos/rashy</code>, then <code>make app</code>, then open <code>app/build/Rashy.app</code>. Needs the Command Line Tools and Python 3.11 or later, or uv.</p>
+            <p>Clone the repository, run <code>make app</code>, then open <code>app/build/Rashy.app</code>. <a href="#source-command">See the full commands</a>.</p>
           </div>
         </li>
         <li>

@@ -127,6 +127,7 @@ def _key_vendor(spec: str) -> str | None:
         "lmstudio",
         "vllm",
         "openai-compatible",
+        "custom",
         "whisper-local",
         "chatgpt",
         "codex",
@@ -1808,6 +1809,10 @@ def cmd_serve(args):
     from .server import serve
 
     cfg = _config_from_args(args)
+    if split_spec(cfg.provider)[0] == "custom":
+        from .providers import get_provider
+
+        get_provider(cfg.provider, cfg)
     if getattr(args, "runs_dir", None):
         cfg.log_sessions = True
     if getattr(args, "only_named_hosted", False):

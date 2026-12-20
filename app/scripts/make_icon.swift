@@ -53,7 +53,7 @@ func drawIcon(size px: Int) -> NSBitmapImageRep {
     ctx.saveGState()
     ctx.setShadow(offset: CGSize(width: 0, height: -s * 0.018), blur: s * 0.032, color: color(0x000000, alpha: 0.32))
     ctx.addPath(squircle)
-    ctx.setFillColor(color(0x0E1222))
+    ctx.setFillColor(color(0x1F2229))
     ctx.fillPath()
     ctx.restoreGState()
 
@@ -62,10 +62,10 @@ func drawIcon(size px: Int) -> NSBitmapImageRep {
     ctx.addPath(squircle)
     ctx.clip()
 
-    // Stratos midnight gradient background.
+    // Dark site surface gradient.
     let bgGrad = CGGradient(
         colorsSpace: cs,
-        colors: [color(0x1C233B), color(0x12172A), color(0x0B0E1A)] as CFArray,
+        colors: [color(0x2E313A), color(0x1F2229), color(0x242424)] as CFArray,
         locations: [0.0, 0.55, 1.0]
     )!
     ctx.drawLinearGradient(
@@ -75,10 +75,10 @@ func drawIcon(size px: Int) -> NSBitmapImageRep {
         options: []
     )
 
-    // Soft warm canopy ambient glow behind the Drop.
+    // Soft sage ambient glow behind the Drop.
     let glowGrad = CGGradient(
         colorsSpace: cs,
-        colors: [color(0xFF6233, alpha: 0.34), color(0xFF6233, alpha: 0.10), color(0xFF6233, alpha: 0.0)] as CFArray,
+        colors: [color(0x7CA994, alpha: 0.34), color(0x7CA994, alpha: 0.10), color(0x7CA994, alpha: 0.0)] as CFArray,
         locations: [0.0, 0.45, 1.0]
     )!
     let glowCenter = CGPoint(x: box.midX + box.width * 0.04, y: box.midY + box.height * 0.06)
@@ -119,9 +119,9 @@ func drawIcon(size px: Int) -> NSBitmapImageRep {
 
     // Drop shadow under the Drop mark.
     ctx.saveGState()
-    ctx.setShadow(offset: CGSize(width: 0, height: -s * 0.02), blur: s * 0.045, color: color(0xFF4514, alpha: 0.42))
+    ctx.setShadow(offset: CGSize(width: 0, height: -s * 0.02), blur: s * 0.045, color: color(0x78A58F, alpha: 0.42))
     ctx.addPath(dropPath)
-    ctx.setFillColor(color(0xFF6233))
+    ctx.setFillColor(color(0x7CA994))
     ctx.fillPath()
     ctx.restoreGState()
 
@@ -131,7 +131,7 @@ func drawIcon(size px: Int) -> NSBitmapImageRep {
     ctx.clip()
     let dropGrad = CGGradient(
         colorsSpace: cs,
-        colors: [color(0xFF9666), color(0xFF6233), color(0xDF4216)] as CFArray,
+        colors: [color(0x7CA994), color(0x7CA994), color(0x78A58F)] as CFArray,
         locations: [0.0, 0.52, 1.0]
     )!
     ctx.drawLinearGradient(

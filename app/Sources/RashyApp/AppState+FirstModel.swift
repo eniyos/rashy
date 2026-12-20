@@ -107,7 +107,7 @@ struct ModelPicksNote: View {
             VStack(alignment: .leading, spacing: 2) {
                 ForEach(lines, id: \.self) { Text($0) }
             }
-            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            .font(.caption).foregroundStyle(P.ink2).fixedSize(horizontal: false, vertical: true)
             .accessibilityElement(children: .combine)
         }
     }

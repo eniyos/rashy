@@ -21,7 +21,8 @@ enum Shots {
 
     /// The PNG path from `--out`, if one was given.
     static func outputPath(in argv: [String]) -> String? {
-        guard let i = argv.firstIndex(of: "--out"), i + 1 < argv.count else { return nil }
+        guard let i = argv.firstIndex(of: "--out") ?? argv.firstIndex(of: "--image-file"),
+              i + 1 < argv.count else { return nil }
         return argv[i + 1].isEmpty ? nil : argv[i + 1]
     }
 
@@ -68,6 +69,7 @@ enum Shots {
     }
 
     static func run(name: String, argv: [String]) {
+        setenv("RASHY_KEYCHAIN_SERVICE", suite, 1)
         isolateSettings()
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
@@ -86,7 +88,7 @@ enum Shots {
                 state.chatgptSignIn = .chatgpt
                 state.keyIsSaved = { _ in false }
             }
-            let host = NSHostingView(rootView: PopoverView(state: state)
+            let host = NSHostingView(rootView: PopoverView(state: state, openPalette: {})
                 .background(P.surface)
                 .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.popover))
                 .overlay(RoundedRectangle(cornerRadius: Theme.Radius.popover).stroke(P.hairline, lineWidth: 0.5)))
@@ -117,15 +119,39 @@ enum Shots {
                 .environment(\.onboardingStatic, true))
             w.titlebarAppearsTransparent = true
             w.titleVisibility = .hidden
+        case "settings-models", "settings-custom-endpoint":
+            if name == "settings-custom-endpoint" {
+                state.applyBrainSettings = {}
+                state.applyCustomEndpoint(CustomEndpoint(baseURL: "http://127.0.0.1:8000/v1", model: "qwen3-vl:8b"))
+            }
+            w = AppWindows.make("settings", state: state)
+            w.contentViewController = NSHostingController(rootView: SettingsView(state: state, pane: .models))
+        case "history-empty":
+            state.tasks = []
+            w = AppWindows.make("history", state: state)
+        case "command-palette":
+            let window = NSWindow(contentRect: .zero, styleMask: [.titled, .closable], backing: .buffered, defer: false)
+            window.contentViewController = NSHostingController(rootView: AppCommandPalette(
+                state: state, canCheckForUpdates: true, cancel: { [weak window] in window?.close() }, perform: { [weak window] action in
+                    window?.title = switch action {
+                    case .settings: "Selected Open Settings"
+                    case .history: "Selected Open History"
+                    default: "Selected command"
+                    }
+                }))
+            w = window
+            w.title = "Command Palette"
         default:
             w = AppWindows.make(name, state: state)
         }
         w.level = .floating
         w.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         w.center()
-        w.orderFrontRegardless()
+        if argv.contains("--hold") { w.makeKeyAndOrderFront(nil) }
+        else { w.orderFrontRegardless() }
         keep.append(w)
         let out = outputPath(in: argv)
+        let failureCode: Int32 = argv.contains("--out") ? 1 : 2
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
             let mainH = CGDisplayBounds(CGMainDisplayID()).height
             let f = w.frame
@@ -138,14 +164,14 @@ enum Shots {
             if let out {
                 guard let size = writePNG(of: w, to: out) else {
                     FileHandle.standardError.write(Data("shot failed: \(out)\n".utf8))
-                    exit(1)
+                    exit(failureCode)
                 }
                 print("shot \(out) \(size.width)x\(size.height)")
                 exit(0)
             }
         }
         if out == nil {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { exit(0) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + (argv.contains("--hold") ? 120 : 4)) { exit(0) }
         }
         app.run()
     }

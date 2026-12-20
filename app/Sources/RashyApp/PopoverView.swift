@@ -7,6 +7,7 @@ struct PopoverView: View {
     @ObservedObject var state: AppState
     var openSettings: () -> Void = {}
     var openHistory: () -> Void = {}
+    var openPalette: (() -> Void)?
     /// The tallest the box may be on the screen it opens on
     /// (`CommandBox.maxHeight`); nil for previews and `--shot` renders.
     var maximumHeight: CGFloat?
@@ -32,6 +33,12 @@ struct PopoverView: View {
             }
             if state.status == .connected {
                 sending.padding(.horizontal, 14).padding(.bottom, 10)
+                if let spec = state.brainReportsSpecs.first, spec.hasPrefix("custom:") {
+                    Text("Custom endpoint · \(spec.dropFirst("custom:".count))")
+                        .font(T.caption).foregroundStyle(P.ink2).lineLimit(1).truncationMode(.middle)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 14).padding(.bottom, 10)
+                }
             }
             if let offer = state.modelOffer {
                 modelOffer(offer).padding(.horizontal, 14).padding(.bottom, 10)
@@ -167,14 +174,14 @@ struct PopoverView: View {
                     Circle().fill(state.listening ? P.canopy : Color.clear)
                     Circle().stroke(state.listening ? Color.clear : P.canopy, lineWidth: 1.2)
                     Image(systemName: "mic.fill").font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(state.listening ? .white : P.canopy)
+                        .foregroundStyle(state.listening ? P.onAction : P.landed)
                 }
                 .frame(width: 28, height: 28)
             }
             .buttonStyle(.plain)
             .accessibilityLabel(state.listening ? "Stop listening" : "Talk")
             .help("Talk: hold \(state.companion.talk.display)")
-            TextField("Ask Rashy to do something", text: $state.draft)
+            TextField("Ask Rashy to do something", text: $state.draft, prompt: Text("Ask Rashy to do something").foregroundStyle(P.ink2))
                 .textFieldStyle(.plain)
                 .font(T.body)
                 .foregroundStyle(P.ink)
@@ -185,7 +192,7 @@ struct PopoverView: View {
         .padding(.trailing, 8)
         .frame(height: 40)
         .background(RoundedRectangle(cornerRadius: Theme.Radius.field).fill(P.surfaceSunken))
-        .overlay(RoundedRectangle(cornerRadius: Theme.Radius.field).stroke(askFocused ? P.canopy.opacity(0.6) : P.hairline, lineWidth: askFocused ? 1.5 : 0.5))
+        .overlay(RoundedRectangle(cornerRadius: Theme.Radius.field).stroke(askFocused ? P.focus : P.hairline, lineWidth: askFocused ? 1.5 : 0.5))
     }
 
     /// The talk shortcut, in words, right under the field (users asked for a
@@ -292,7 +299,7 @@ struct PopoverView: View {
                         Text(elapsed(t.duration)).font(T.mono.monospacedDigit()).foregroundStyle(P.ink2)
                         Button { state.stop() } label: {
                             HStack(spacing: 4) {
-                                RoundedRectangle(cornerRadius: 1.5).fill(P.cutaway).frame(width: 7, height: 7)
+                                Rectangle().fill(P.cutaway).frame(width: 7, height: 7)
                                 Text("Stop").font(T.label).foregroundStyle(P.ink)
                             }
                             .padding(.horizontal, 7).frame(height: 22)
@@ -327,7 +334,7 @@ struct PopoverView: View {
                 .foregroundStyle(s.status == .todo ? P.ink3 : P.ink).lineLimit(1)
             Spacer()
             if s.status == .waiting {
-                Text("in \(state.countdown) s").font(T.mono).foregroundStyle(P.hold)
+                Text("in \(state.countdown) s").font(T.mono).foregroundStyle(P.ink2)
             } else if s.totalMs > 0 {
                 Text(String(format: "%.1f s", s.totalMs / 1000)).font(T.mono.monospacedDigit()).foregroundStyle(P.ink3)
             }
@@ -361,6 +368,13 @@ struct PopoverView: View {
         HStack(spacing: 14) {
             Button("History", action: openHistory).buttonStyle(LinkButton())
             Button("Settings", action: openSettings).buttonStyle(LinkButton())
+            if let openPalette {
+                Button(action: openPalette) { Keycap(text: "⌘K").accessibilityHidden(true) }
+                    .buttonStyle(.plain)
+                    .keyboardShortcut("k", modifiers: .command)
+                    .accessibilityLabel("Command palette")
+                    .shTooltip("Open the command palette (⌘K)")
+            }
             Spacer()
             Button("Quit") { NSApp.terminate(nil) }.buttonStyle(LinkButton())
         }

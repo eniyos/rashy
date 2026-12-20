@@ -83,6 +83,14 @@ public enum Disclosure {
         if offlineSpecs.contains(vendor) { return nil }
         if vendor == "structured" { return recipient(spec: rest, baseURL: baseURL) }  // structured:<provider spec>
         if vendor == "jev" || vendor == "typesafe", rest.lowercased().hasPrefix("openrouter:") { return "OpenRouter" }
+        if vendor == "custom" {
+            guard let url = baseURL(vendor),
+                  let endpoint = CustomEndpoint(baseURL: url, model: "model").normalized(allowCleartext: true),
+                  let host = URLComponents(string: endpoint.baseURL)?.host else {
+                return "the brain’s custom endpoint"
+            }
+            return isLoopback(host: host) ? nil : "the custom endpoint at \(endpoint.baseURL)"
+        }
         if let label = selfHosted[vendor] { return remoteServer(baseURL: baseURL(vendor), label: label) }
         guard let company = company(vendor: vendor) else { return vendor }
         if let routed = modelCompany(rest), routed != company { return "\(company) (\(routed) model)" }
@@ -113,6 +121,7 @@ public enum Disclosure {
         func add(_ name: String?) { if let name, !out.contains(name) { out.append(name) } }
         add(plannerName(provider: provider, model: model))
         if BrainLaunch.provider(named: provider).vendor == "ollama" { add(localServer(baseURL: localBaseURL)) }
+        if provider == CustomEndpoint.providerName { add(recipient(spec: "custom:", baseURL: baseURL)) }
         if !voiceLocal, let live = liveProvider, let vendor = live.split(separator: ":").first {
             add(company(vendor: String(vendor)))
         }

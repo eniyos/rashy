@@ -1,6 +1,7 @@
 """Instant commands: a small English grammar matched before any model call.
 
-    open <app or folder>       -> open "<name>"
+    open <app, folder or site> -> open "<name or URL>"
+    open <site> in <browser>  -> open "<URL>" in <browser>
     scroll up|down [N]         -> scroll X Y 0 DY   (N notches of 3 lines, default 3)
     scroll down a [full] page | page down | scroll up 2 pages | half a page
                                -> scroll X Y 0 DY   (a page is 85% of the frame height)
@@ -37,7 +38,7 @@ from .act.keys import parse_combo
 from .platforms import resolve_platform
 from .commands import MAX_TYPE_CHARS, quote
 from .commands import MAX_OPEN_CHARS as MAX_LINK_CHARS
-from .open_links import instant_link, link_error
+from .open_links import SITES, browser_link_error, browser_name, instant_link, link_error
 
 REPEAT_WINDOW_S = 15.0
 NOTCH_PX = 120  # one scroll notch: 3 lines of 40 px in screenshot space
@@ -56,7 +57,8 @@ _OPEN_NAME = re.compile(r"^[\w .'&+~/-]+$")
 _POLITE = re.compile(r"^(?:please\s+|hey\s+rashy[,\s]+|rashy[,\s]+|can you\s+|could you\s+)+", re.I)
 # For trailing words (also app, folder and key below), match only the last
 # separator and strip the rest. On a miss, \s+ retries at every space in a run.
-_PLEASE_SUFFIX = re.compile(r"\splease[.!]*$", re.I)
+_PLEASE_SUFFIX = re.compile(r"\splease[.!?]*$", re.I)
+_OPEN_IN = re.compile(r"(?<!\s)\s+(?:in|with|using)\s+", re.I)
 _SCROLL = re.compile(
     r"^scroll\s+(up|down)(?:\s+(?:by\s+)?(\d{1,3})(?:\s+(?:times|notches|steps|lines))?|\s+(a\s+(?:little\s+)?bit|a\s+little|a\s+lot|more))?$",
     re.I,
@@ -176,6 +178,7 @@ class Intent:
     count: int = 1
     scale: float = 1.0  # repeat: 1 = again, 0.5 = a little more
     pages: float = 0.0  # scroll: signed pages (down > 0); plan() turns it into pixels of the frame
+    browser: str | None = None  # open: canonical browser name, if specified
 
 
 def _quoted(s: str) -> str | None:
@@ -185,6 +188,22 @@ def _quoted(s: str) -> str | None:
     if len(s) >= 2 and s[0] == "“" and s[-1] == "”":
         return s[1:-1]
     return None
+
+
+def _spoken_link(text: str) -> str | None:
+    if (quoted := _quoted(text)) is not None:
+        return None if text[0] in quoted or (text[0] == "“" and "”" in quoted) else instant_link(quoted)
+    if " ".join(text.lower().rstrip(" .!?").split()) in SITES:
+        return instant_link(text.rstrip(" .!?"))
+    if any(c.isspace() for c in text):
+        return None
+    link = instant_link(text)
+    # Dictation may add one sentence period; never strip it from a URL path, query or fragment.
+    if text.endswith(".") and not any(c in text for c in "/#?") and not (link or "").startswith("https://"):
+        retry = instant_link(text[:-1])
+        if retry and retry.startswith("https://"):
+            return retry
+    return link
 
 
 def match(
@@ -213,28 +232,13 @@ def match(
         request = request[: please.start()].rstrip().removesuffix(",")
     if match_open := re.fullmatch(r"open\s+(.+)", request, re.I):
         rest = match_open[1]
-        quoted = _quoted(rest)
-        if quoted is not None or not any(c.isspace() for c in rest):
-            link = instant_link(quoted or rest)
-            # A dictated sentence ends in a full stop: "Open Amazon.com."
-            # Retry an unquoted bare name without one trailing period, and
-            # keep the result only when it is an https link to a host with a
-            # real TLD. Quoted addresses and anything with a path, query or
-            # fragment keep the period, which may belong to the address.
-            # App names win: "Notes." and "Safari.app." are no host, so they
-            # stay app names below. The retry runs before accepting a
-            # scheme-like reading ("example.org:8443." reads as a scheme).
-            if (
-                quoted is None
-                and rest.endswith(".")
-                and not any(c in rest for c in "/#?")
-                and (link is None or not link.startswith("https://"))
-            ):
-                retry = instant_link(rest[:-1])
-                if retry is not None and retry.startswith("https://"):
-                    link = retry
-            if link:
-                return Intent("open", text=link)
+        if target := _OPEN_IN.search(rest):
+            name, app_name = rest[: target.start()], rest[target.end() :].rstrip(" .!?")
+            if browser := browser_name(_quoted(app_name) or app_name):
+                if link := _spoken_link(name):
+                    return Intent("open", text=link, browser=browser)
+        if link := _spoken_link(rest):
+            return Intent("open", text=link)
     s = request.replace("’", "'").rstrip(" .!").strip()
     if not s:
         return None
@@ -398,11 +402,12 @@ def plan(intent: Intent, width: int, height: int, pointer: tuple[int, int] | Non
     if k == "type":
         return ["type " + quote(intent.text)]
     if k == "open":
-        if error := link_error(intent.text):
+        error = browser_link_error(intent.text) if intent.browser else link_error(intent.text)
+        if error:
             raise InstantError(error)
         if len(intent.text) > MAX_LINK_CHARS:
             raise InstantError(f"open address exceeds {MAX_LINK_CHARS} characters")
-        return ["open " + quote(intent.text)]
+        return ["open " + quote(intent.text) + (f" in {intent.browser}" if intent.browser else "")]
     if k == "click":
         if pointer is None:
             raise InstantError(

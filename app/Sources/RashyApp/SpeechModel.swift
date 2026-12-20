@@ -14,14 +14,16 @@ final class SpeechModels: ObservableObject {
     @Published private(set) var removing: String?  // the model being removed
     @Published private(set) var removalErrors: [String: String] = [:]  // why the last remove failed, by model
     private var process: Process?
+    private var downloadStarted: Date?
     /// The brain's command line for `speech-model ...`; a fake tool in tests.
     var tool: ([String]) throws -> (executable: String, arguments: [String]) = {
         let c = try BrainProcess.tool($0)
         return (c.executable, c.arguments)
     }
 
-    init(preview: SpeechInstall? = nil) {
+    init(preview: SpeechInstall? = nil, available: Bool = true) {
         if let preview { flow = preview }
+        self.available = available
     }
 
     func state(_ id: String) -> SpeechModelState { flow.state(id) }
@@ -40,12 +42,21 @@ final class SpeechModels: ObservableObject {
     /// Downloads one model (only when the user picked it); `done` gets it once ready.
     func install(_ id: String, then done: @escaping () -> Void) {
         guard process == nil, flow.begin(id) else { return }
+        downloadStarted = Date()
         removalErrors[id] = nil
         run(["install", id]) { [weak self] line in
             self?.flow.install(line: line)
         } end: { [weak self] _ in
             if self?.flow.ended() == id { done() }
         }
+    }
+
+    func downloadDetail(_ progress: Double) -> String {
+        let percent = "\(Int(progress * 100))%"
+        guard let start = downloadStarted, progress >= 0.05, progress < 1 else { return percent }
+        let seconds = Date().timeIntervalSince(start) * (1 - progress) / progress
+        let rounded = max(1, Int((seconds / 60).rounded(.up)))
+        return "\(percent) · about \(rounded) min left"
     }
 
     func remove(_ id: String) {
@@ -120,11 +131,10 @@ struct SpeechRecognitionSection: View {
 
     var body: some View {
         Section(header: FormHeader("Speech recognition")) {
-            Picker("Understand speech with", selection: $state.speechModel) {
-                Text("Cloud").tag("")
-                ForEach(LocalSpeechModel.all.filter { models.state($0.id) == .ready || $0.id == state.speechModel }) {
-                    Text($0.name + " (on this Mac)").tag($0.id)
-                }
+            LabeledContent("Understand speech with") {
+                let available = LocalSpeechModel.all.filter { models.state($0.id) == .ready || $0.id == state.speechModel }
+                ShDropdown("Understand speech with", items: [.init("", "Cloud")] + available.map { .init($0.id, $0.name + " (on this Mac)") },
+                           selection: $state.speechModel)
             }
             Text(note).font(T.callout).foregroundStyle(P.ink2)
         }
@@ -152,7 +162,7 @@ struct SpeechRecognitionSection: View {
                 switch models.state(m.id) {
                 case .checking, .unavailable: ProgressView().controlSize(.small)
                 case .missing, .failed:
-                    Button("Download") { models.install(m.id) { state.speechModel = m.id } }
+                    Button("Download") { models.install(m.id) { state.speechModel = m.id; if state.onboardingSpeechChoice != nil { state.onboardingSpeechChoice = m.id } } }
                         .disabled(models.working != nil || models.needsRuntime)
                 case .downloading(let p):
                     ProgressView(value: p).frame(width: 110)
@@ -168,8 +178,8 @@ struct SpeechRecognitionSection: View {
                 }
             }
             Text(m.note).font(T.callout).foregroundStyle(P.ink2)
-            if case .failed(let why) = models.state(m.id) { Text(why).font(T.callout).foregroundStyle(.red) }
-            if let why = models.removalErrors[m.id] { Text(why).font(T.callout).foregroundStyle(.red) }
+            if case .failed(let why) = models.state(m.id) { Text(why).font(T.callout).foregroundStyle(P.ink) }
+            if let why = models.removalErrors[m.id] { Text(why).font(T.callout).foregroundStyle(P.ink) }
         }
     }
 

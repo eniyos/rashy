@@ -2,34 +2,29 @@ import RashyClient
 import RashyCore
 import SwiftUI
 
-/// Step 3, Voice: the talk shortcut, then speech to text. The on-device
-/// models are the installer from Settings > Voice (`SpeechModels`): size,
-/// installed state, the recommended default, download progress and Cancel.
-/// Nothing downloads until the user picks a model, and nothing is bundled in
-/// the DMG; every file is checked against its SHA-256 by the brain before it
-/// counts. Continuing with no model is fine: speech then goes to the cloud,
-/// or the user types instead.
+enum OnboardingVoiceMode { case none, onDevice, cloud }
+
 extension OnboardingView {
-    @ViewBuilder var voiceStep: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 10) {
-                Text("Hold").font(.system(.title3, weight: .semibold)).foregroundStyle(OB.ink)
-                if state.companion.talk == .defaultTalk {
-                    OBKeycap(text: "⌃ control")
-                    Text("+").font(.title3).foregroundStyle(OB.ink2)
-                    OBKeycap(text: "space")
-                } else {
-                    OBKeycap(text: state.companion.talk.display)
-                }
-                Text("to talk, in any app.").font(.system(.title3, weight: .semibold)).foregroundStyle(OB.ink)
-            }
-            .accessibilityElement(children: .ignore)
-            .obLabel("Hold \(state.companion.talk.words) to talk, in any app. Change it in Settings > Shortcuts.")
-
+    var voiceStep: some View {
+        VStack(alignment: .leading, spacing: 16) {
             speechModelList
-
-            OBSwitch(title: "Also speak replies", detail: "Off by default. Answers are always written on screen; this reads them out loud too.",
-                     isOn: $state.voiceOn, hint: "Turns spoken replies on or off. Answers stay written on screen either way.")
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    talkKeycaps
+                    Spacer(minLength: 8)
+                    Button("Change") { showTalkShortcut = true }.buttonStyle(OBTextButton(accent: true))
+                        .obControl("Change talk shortcut", hint: "Edit the push-to-talk shortcut in Voice settings.")
+                }
+                .sheet(isPresented: $showTalkShortcut) {
+                    VStack(alignment: .leading, spacing: 16) {
+                        Text("Voice shortcut").font(OB.display(24)).accessibilityAddTraits(.isHeader)
+                        SettingsView(state: state).talkShortcutRecorder
+                        Button("Done") { showTalkShortcut = false }.buttonStyle(OBPrimaryButton()).keyboardShortcut(.cancelAction)
+                    }.padding(24).frame(width: 460).background(OB.surface)
+                }
+                micTestRow
+            }
+            replySwitch
             if state.voiceOn {
                 HStack(spacing: 12) {
                     OBSegments(label: "Reply voice", options: [(SpeechSettings.Engine.system, "On this Mac"), (.openai, "OpenAI")],
@@ -46,7 +41,92 @@ extension OnboardingView {
                 Text(voiceNote).font(.callout).foregroundStyle(OB.ink2).fixedSize(horizontal: false, vertical: true)
             }
         }
-        .onAppear { if !isStatic { speech.refresh() } }
+        .onAppear { if !isStatic, speech.working == nil { speech.refresh() } }
+    }
+
+    @ViewBuilder var replySwitch: some View {
+        let detail = "Off by default. Answers are always written on screen."
+        if isStatic {
+            OBSwitch(title: "Also speak replies", detail: detail, isOn: $state.voiceOn,
+                     hint: "Reads answers aloud as well as showing them on screen.")
+        } else {
+            Toggle(isOn: $state.voiceOn) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Also speak replies").font(.system(size: 15, weight: .semibold))
+                    Text(detail).font(.system(size: 13)).foregroundStyle(OB.ink2)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+                .onTapGesture { state.voiceOn.toggle() }
+            }
+            .toggleStyle(.switch)
+            .obControl("Also speak replies", hint: "Reads answers aloud as well as showing them on screen.", value: state.voiceOn ? "On" : "Off")
+        }
+    }
+
+    var talkKeycaps: some View {
+        HStack(spacing: 8) {
+            Text("Hold").font(.system(size: 15))
+            if state.companion.talk == .defaultTalk {
+                OBKeycap(text: "⌃ control", small: true)
+                Text("+")
+                OBKeycap(text: "space", small: true)
+            } else { OBKeycap(text: state.companion.talk.display, small: true) }
+            Text("to talk, in any app.").font(.system(size: 15))
+        }
+        .accessibilityElement(children: .ignore)
+        .obLabel("Hold \(state.companion.talk.words) to talk, in any app.")
+    }
+
+    var successPage: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Label("Setup complete", systemImage: "checkmark.circle.fill")
+                .font(OB.display(titleSize)).foregroundStyle(OB.ok).accessibilityAddTraits(.isHeader)
+            talkKeycaps
+            Text("Open Rashy to type a task, or use the talk shortcut when you’re ready.")
+                .font(.system(size: 15)).foregroundStyle(OB.ink2)
+            Spacer()
+            HStack {
+                Button("Practice first") {
+                    setupComplete = false
+                    move { $0.next(facts) }
+                }
+                .buttonStyle(OBTextButton()).obControl("Practice first", hint: "Opens the optional practice page.")
+                Spacer()
+                Button("Open Rashy") { complete() }.buttonStyle(OBPrimaryButton()).keyboardShortcut(.defaultAction)
+                    .obControl("Open Rashy", hint: "Closes setup and opens the Rashy command box.")
+            }
+        }
+        .padding(40).padding(.top, 16)
+    }
+
+    var micTestRow: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Button(micTest.armed ? "End test" : "Try it") {
+                    if micTest.armed { stopMicTest() }
+                    else {
+                        micTest.arm(device: state.chosenMicrophone, locale: SpeechFallback.locale(voiceLanguage: state.voiceLanguage))
+                        state.onboardingMicTest = micTest
+                    }
+                }
+                .buttonStyle(OBSecondaryButton())
+                .obControl(micTest.armed ? "End microphone test" : "Try your microphone", hint: "Hold your talk shortcut to record. This test stays on this Mac and won’t run a task.")
+                if micTest.armed {
+                    ShProgress("Microphone level", value: micTest.level, height: 6).frame(maxWidth: 180)
+                }
+            }
+            Text(micTest.note ?? "Test your microphone and shortcut without sending audio or running a task.")
+                .font(.system(size: 13)).foregroundStyle(OB.ink2).fixedSize(horizontal: false, vertical: true)
+            if let transcript = micTest.transcript {
+                Text(transcript).font(.system(size: 15)).textSelection(.enabled).accessibilityLabel("Heard: \(transcript)")
+            }
+        }
+    }
+
+    func stopMicTest() {
+        micTest.stop()
+        if state.onboardingMicTest === micTest { state.onboardingMicTest = nil }
     }
 
     var voiceNote: String {
@@ -55,137 +135,181 @@ extension OnboardingView {
             ? "Each reply's text goes to OpenAI." : "Needs an OpenAI key. Until then it speaks on this Mac."
     }
 
-    // MARK: Speech to text
+    var recommendedModel: String {
+        #if arch(arm64)
+        LocalSpeechModel.defaultID
+        #else
+        "whisper:small"
+        #endif
+    }
 
-    @ViewBuilder var speechModelList: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("Speech to text").font(.system(.headline)).foregroundStyle(OB.ink)
-                .obLabel("Speech to text").accessibilityAddTraits(.isHeader)
-            if !speech.available {
-                Text("On-device speech needs Python 3.12 or 3.13 in this brain. You can still use the cloud, or set it up later in Settings > Voice.")
-                    .font(.callout).foregroundStyle(OB.ink2).fixedSize(horizontal: false, vertical: true)
-            } else if speech.needsRuntime {
-                Text("On-device speech is not part of this brain. Rashy.dmg includes it. You can still use the cloud.")
-                    .font(.callout).foregroundStyle(OB.ink2).fixedSize(horizontal: false, vertical: true)
+    var speechModelList: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            OB.Eyebrow("Speech to text").obLabel("Speech to text").accessibilityAddTraits(.isHeader)
+            if !speech.available || speech.needsRuntime {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(!speech.available
+                         ? "On-device speech models aren’t available yet because Rashy’s engine needs Python 3.12 or 3.13."
+                         : "This installation doesn’t include on-device speech models. The Rashy installer includes them.")
+                        .font(.system(size: 13)).foregroundStyle(OB.warning).fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: 8) {
+                        Link("Fix this", destination: URL(string: "https://github.com/eniyos/rashy/blob/main/docs/onboarding.md")!)
+                            .obControl("Fix on-device speech", hint: "Opens Rashy’s setup instructions in your browser.")
+                        Button("Use cloud for now") { chooseCloudSpeech() }.buttonStyle(OBTextButton(accent: true))
+                            .obControl("Use cloud for now", hint: "Voice audio can leave this Mac for the configured speech service.")
+                    }
+                }
             }
             VStack(spacing: 0) {
-                ForEach(Array(LocalSpeechModel.all.enumerated()), id: \.element.id) { i, m in
-                    if i > 0 { Rectangle().fill(OB.line).frame(height: 1).padding(.leading, 14) }
-                    speechRow(m)
+                ForEach(LocalSpeechModel.all) { model in
+                    speechRow(model)
+                    Rectangle().fill(OB.line).frame(height: 1)
                 }
-                Rectangle().fill(OB.line).frame(height: 1).padding(.leading, 14)
                 cloudRow
             }
-            .background(RoundedRectangle(cornerRadius: 14).fill(OB.card))
-            .overlay(RoundedRectangle(cornerRadius: 14).stroke(OB.line, lineWidth: 1))
-            Text(speechNote).font(.callout).foregroundStyle(OB.ink2).fixedSize(horizontal: false, vertical: true)
+            .background(OB.card).overlay(Rectangle().strokeBorder(OB.line))
+            .accessibilityElement(children: .contain).accessibilityLabel("Choose one speech option")
+            Text(speechNote)
+                .font(.system(size: 13)).foregroundStyle(OB.ink2).fixedSize(horizontal: false, vertical: true)
         }
     }
 
     var speechNote: String {
-        state.speechModel.isEmpty
-            ? "Nothing downloads until you pick a model. You can continue without one and pick it later in Settings > Voice."
-            : "Your voice stays on this Mac, so Live mode stays off. The text of what you say still goes to your model."
+        if speech.working != nil { return "Download continues in the background. Until it’s ready, Rashy uses Apple’s on-device speech where available." }
+        if state.voiceKeptLocal { return "Live mode stays off. The text of what you say still goes with your request." }
+        return "Nothing downloads until you pick a model. You can set up a model later in Settings > Voice."
     }
 
-    func speechRow(_ m: LocalSpeechModel) -> some View {
-        let s = speech.state(m.id)
-        let inUse = state.speechModel == m.id && s == .ready
-        return HStack(spacing: 12) {
-            Image(systemName: inUse ? "checkmark.circle.fill" : "waveform")
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(inUse ? OB.accentText : OB.ink2)
-                .frame(width: 22).accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    Text(m.name).font(.system(.body, weight: .semibold)).foregroundStyle(OB.ink)
-                    Text(m.isDefault ? "Recommended · \(m.size)" : m.size).font(.callout).foregroundStyle(OB.ink2)
-                }
-                if case .downloading(let p) = s {
+    func speechRow(_ model: LocalSpeechModel) -> some View {
+        let status = speech.state(model.id)
+        let selected = state.onboardingSpeechChoice == model.id
+        let usable = speech.available && !speech.needsRuntime
+        let detail = model.note.replacingOccurrences(of: "Recommended. ", with: "")
+        let action: String = switch status {
+        case .ready: selected ? "In use" : "Ready"
+        case .missing: "Download"
+        case .failed: "Retry"
+        case .checking: usable ? "Checking…" : "Unavailable"
+        case .unavailable: "Unavailable"
+        case .downloading: "Downloading"
+        }
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Button { selectSpeechModel(model) } label: {
                     HStack(spacing: 8) {
-                        OBProgressBar(value: p).frame(width: 180)
-                        Text("Downloading \(Int(p * 100))%").font(.callout.monospacedDigit()).foregroundStyle(OB.ink2)
+                        radio(selected)
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(spacing: 8) {
+                                Text(model.name).font(.system(size: 15, weight: .semibold)).foregroundStyle(OB.ink)
+                                Text(model.size).font(OB.mono(12)).foregroundStyle(OB.ink2)
+                                if model.id == recommendedModel {
+                                    Text("Recommended").font(.system(size: 12, weight: .medium)).foregroundStyle(OB.ok)
+                                        .padding(.horizontal, 6).padding(.vertical, 2).background(OB.cardOn)
+                                }
+                            }
+                            Text(detail).font(.system(size: 13)).foregroundStyle(OB.ink2).fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer(minLength: 0)
+                        Text(usable ? action : "Unavailable").font(.system(size: 13, weight: .semibold)).foregroundStyle(usable ? OB.ok : OB.ink2)
                     }
-                } else if case .failed(let why) = s {
-                    Text(why).font(.callout).foregroundStyle(OB.ink).fixedSize(horizontal: false, vertical: true)
-                } else {
-                    Text(m.note).font(.callout).foregroundStyle(OB.ink2).lineLimit(1)
+                    .padding(.vertical, 4).contentShape(Rectangle())
+                }
+                .buttonStyle(OBFocusButton())
+                .disabled(!usable || status == .checking || status == .unavailable || (speech.working != nil && !selected && status != .ready))
+                .focused($speechFocus, equals: model.id)
+                .onKeyPress(keys: [.upArrow, .downArrow]) { key in moveSpeechFocus(from: model.id, forward: key.key == .downArrow) }
+                .obControl((status == .missing ? "Download " : "") + model.name, hint: "\(model.size). \(detail)", value: selected ? "Selected, \(action)" : action)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+                if case .downloading = status {
+                    Button("Cancel") {
+                        speech.cancel()
+                        if selected { selectAppleSpeech() }
+                    }.buttonStyle(OBTextButton())
+                        .obControl("Cancel \(model.name) download", hint: "Stops the download and keeps audio on this Mac.")
                 }
             }
-            .accessibilityElement(children: .combine)
-            Spacer(minLength: 8)
-            speechAction(m, s, inUse: inUse)
-        }
-        .padding(.horizontal, 12).padding(.vertical, 8)
-        .accessibilityElement(children: .contain)
-    }
-
-    @ViewBuilder func speechAction(_ m: LocalSpeechModel, _ s: SpeechModelState, inUse: Bool) -> some View {
-        switch s {
-        case .checking, .unavailable:
-            if speech.available && !speech.needsRuntime && !isStatic { ProgressView().controlSize(.small) }
-        case .missing, .failed:
-            Button(s == .missing ? "Download" : "Try again") { download(m) }
-                .buttonStyle(OBSecondaryButton())
-                .disabled(speech.working != nil || speech.needsRuntime || !speech.available)
-                .obControl("Download \(m.name)", hint: "Downloads \(m.size) once from Hugging Face, checks every file, then keeps your voice on this Mac")
-        case .downloading:
-            Button("Cancel") { speech.cancel() }
-                .buttonStyle(OBSecondaryButton())
-                .obControl("Cancel download", hint: "Stops the \(m.name) download. Nothing half-downloaded is kept.")
-        case .ready:
-            if inUse {
-                OBStatusTag(on: true, onText: "In use").obLabel("\(m.name): in use")
-            } else {
-                Button("Use") { state.speechModel = m.id }
-                    .buttonStyle(OBSecondaryButton())
-                    .obControl("Use \(m.name)", hint: "Already on this Mac. Turns your speech into text here.")
+            if case .downloading(let progress) = status {
+                HStack(spacing: 8) {
+                    ShProgress("Download progress", value: progress, height: 6).frame(width: 140)
+                    Text(speech.downloadDetail(progress)).font(OB.mono(12)).foregroundStyle(OB.ink2)
+                }.padding(.leading, 24)
+            } else if case .failed(let reason) = status {
+                Text(reason).font(.system(size: 13)).foregroundStyle(OB.warning).fixedSize(horizontal: false, vertical: true)
             }
         }
-    }
-
-    func download(_ m: LocalSpeechModel) {
-        speech.install(m.id) { [state] in state.speechModel = m.id }
+        .padding(.horizontal, 12).padding(.vertical, 6)
+        .background(selected ? OB.cardOn : Color.clear)
     }
 
     var cloudRow: some View {
-        let on = state.speechModel.isEmpty
-        return HStack(spacing: 12) {
-            Image(systemName: on ? "checkmark.circle.fill" : "cloud")
-                .font(.system(size: 15, weight: .semibold)).foregroundStyle(on ? OB.accentText : OB.ink2)
-                .frame(width: 22).accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Cloud").font(.system(.body, weight: .semibold)).foregroundStyle(OB.ink)
-                Text("No download. Your voice goes with your request, to the companies you agreed to.")
-                    .font(.callout).foregroundStyle(OB.ink2).fixedSize(horizontal: false, vertical: true)
-            }
-            .accessibilityElement(children: .combine)
-            Spacer(minLength: 8)
-            if on {
-                OBStatusTag(on: true, onText: "In use").obLabel("Cloud speech to text: in use")
-            } else {
-                Button("Use") { state.speechModel = "" }
-                    .buttonStyle(OBSecondaryButton())
-                    .obControl("Use cloud speech to text", hint: "Sends your voice with your request instead of keeping it on this Mac")
-            }
+        let selected = state.onboardingVoiceMode == .cloud
+        return Button { chooseCloudSpeech() } label: {
+            HStack(spacing: 8) {
+                radio(selected)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Cloud").font(.system(size: 15, weight: .semibold)).foregroundStyle(OB.ink)
+                    Text("No download. Audio goes to the configured speech service when it’s available.")
+                        .font(.system(size: 13)).foregroundStyle(OB.ink2).fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+                Label("Sends your voice to the cloud", systemImage: "exclamationmark.triangle")
+                    .font(.system(size: 12, weight: .semibold)).foregroundStyle(OB.warning)
+            }.padding(.horizontal, 12).padding(.vertical, 10)
         }
-        .padding(.horizontal, 12).padding(.vertical, 8)
+        .buttonStyle(OBFocusButton())
+        .background(selected ? OB.cardOn : Color.clear)
+        .focused($speechFocus, equals: "cloud")
+        .onKeyPress(keys: [.upArrow, .downArrow]) { key in moveSpeechFocus(from: "cloud", forward: key.key == .downArrow) }
+        .obControl("Cloud speech to text", hint: "Sends your voice to the cloud. No download.", value: selected ? "Selected" : "Not selected")
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
-}
 
-/// A thin progress bar drawn in SwiftUI (so it also renders to PNG).
-struct OBProgressBar: View {
-    let value: Double
-    var body: some View {
-        GeometryReader { g in
-            ZStack(alignment: .leading) {
-                Capsule().fill(OB.line)
-                Capsule().fill(OB.action).frame(width: g.size.width * min(1, max(0, value)))
+    func radio(_ selected: Bool) -> some View {
+        Image(systemName: selected ? "largecircle.fill.circle" : "circle")
+            .foregroundStyle(selected ? OB.ok : OB.ink2).accessibilityHidden(true)
+    }
+
+    func moveSpeechFocus(from id: String, forward: Bool) -> KeyPress.Result {
+        let ids = (speech.available && !speech.needsRuntime ? LocalSpeechModel.all.filter {
+            let status = speech.state($0.id)
+            return status != .checking && status != .unavailable && (speech.working == nil || status == .ready || speech.working == $0.id)
+        }.map(\.id) : []) + ["cloud"]
+        guard let index = ids.firstIndex(of: id) else { return .ignored }
+        speechFocus = ids[(index + ids.count + (forward ? 1 : -1)) % ids.count]
+        return .handled
+    }
+
+    func chooseCloudSpeech() {
+        state.onboardingSpeechChoice = "cloud"
+        state.speechModel = ""
+        if state.voiceLocal { state.setVoiceLocal(false) }
+        state.applyBrainSettings()
+    }
+
+    func selectAppleSpeech() {
+        state.onboardingSpeechChoice = "apple"
+        state.speechModel = ""
+        if state.voiceLocal { state.setVoiceLocal(false) }
+        state.applyBrainSettings()
+    }
+
+    func selectSpeechModel(_ model: LocalSpeechModel) {
+        switch speech.state(model.id) {
+        case .ready:
+            state.onboardingSpeechChoice = model.id
+            state.speechModel = model.id
+            state.applyBrainSettings()
+        case .missing, .failed:
+            guard speech.working == nil else { return }
+            state.onboardingSpeechChoice = model.id
+            state.speechModel = ""
+            if state.voiceLocal { state.setVoiceLocal(false) }
+            state.applyBrainSettings()
+            speech.install(model.id) { [weak state] in
+                guard let state, state.onboardingSpeechChoice == model.id else { return }
+                state.speechModel = model.id
             }
+        default: break
         }
-        .frame(height: 6)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Download progress")
-        .accessibilityValue("\(Int(value * 100)) percent")
     }
 }
