@@ -377,10 +377,7 @@ struct SettingsView: View {
         Form {
             Section(header: FormHeader("Keys")) {
                 LabeledContent("Push to talk (hold)") {
-                    ShortcutRecorder(current: state.companion.talk, others: [state.companion.stop, state.companion.open],
-                                     clearable: false) { s in
-                        if let s { state.companion.talk = s }
-                    }
+                    talkShortcutRecorder
                 }
                 LabeledContent("Open the command box") {
                     ShortcutRecorder(current: state.companion.open, others: [state.companion.talk, state.companion.stop],
@@ -409,9 +406,17 @@ struct SettingsView: View {
 
     @ViewState var microphoneList: [AudioInputDevice] = []
 
+    var talkShortcutRecorder: some View {
+        ShortcutRecorder(current: state.companion.talk, others: [state.companion.stop, state.companion.open], clearable: false) { s in
+            if let s { state.companion.talk = s }
+        }
+        .accessibilityLabel("Push-to-talk shortcut")
+    }
+
     var voice: some View {
         Form {
             Section(header: FormHeader("Voice")) {
+                LabeledContent("Push-to-talk shortcut") { talkShortcutRecorder }
                 LabeledContent("Microphone") {
                     let uid = state.companion.microphoneUID ?? ""
                     let missing = uid.isEmpty || MicrophoneChoice.resolve(uid: uid, in: microphoneList) != nil
@@ -426,6 +431,15 @@ struct SettingsView: View {
                     .font(T.callout).foregroundStyle(P.ink2)
             }
             Section(header: FormHeader("Speech to text")) {
+                if state.appleOnlySpeech {
+                    Text("Apple’s on-device speech is active when it’s available. Audio is not sent off this Mac.")
+                        .font(T.callout).foregroundStyle(P.ink2)
+                    Button("Use configured speech service") {
+                        state.onboardingSpeechChoice = "cloud"
+                        state.applyBrainSettings()
+                    }
+                    Text("A cloud speech service sends audio off this Mac.").font(T.callout).foregroundStyle(P.ink2)
+                }
                 Toggle(isOn: Binding(get: { state.voiceLocal }, set: { on in state.setVoiceLocal(on) })) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Voice stays on this Mac")

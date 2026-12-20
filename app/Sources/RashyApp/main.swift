@@ -466,6 +466,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         let w = AppWindows.make(name, state: state) { [weak self] in
             self?.windows[name]?.close()
             if name != "disclosure" { self?.state.connect() }  // accepting connects by itself
+            if name == "onboarding" { self?.openCommandBox() }
         }
         w.isReleasedWhenClosed = false
         w.center()
@@ -510,6 +511,11 @@ enum AppWindows {
         if name == "onboarding" {
             w.titlebarAppearsTransparent = true
             w.titleVisibility = .hidden
+            w.appearance = NSAppearance(named: .darkAqua)
+            w.backgroundColor = NSColor(srgbRed: 31 / 255, green: 34 / 255, blue: 41 / 255, alpha: 1)
+            w.isOpaque = true
+            let available = NSScreen.main?.visibleFrame.height ?? OnboardingView.size.height
+            w.setContentSize(NSSize(width: OnboardingView.size.width, height: min(OnboardingView.size.height, available - 32)))
         }
         if name == "settings" {
             // Quiet chrome like the mock: no visible title, content runs under the bar.

@@ -19,37 +19,52 @@ struct OnboardingView: View {
     @StateObject var perms = PermissionsModel()
     @StateObject var mic = MicrophonePermission()
     @StateObject var speech: SpeechModels
+    @StateObject var micTest = OnboardingMicTest()
     @ViewState var flow: OnboardingFlow
     @ViewState var keyDraft = KeychainDraft()
     @ViewState var keyCheck: KeyCheckPhase = .idle
     @ViewState var manualOpen: Bool?
+    @ViewState var setupProvider: String?
+    @ViewState var agentSelection: String?
+    @ViewState var ollamaModels: [String] = []
+    @FocusState var agentFocus: String?
+    @FocusState var shareFocus: CaptureMode?
+    @FocusState var speechFocus: String?
+    @ViewState var fullStatementOpen = false
+    var showFullStatementInPreview = false
     @ViewState var apps: [String] = []
     @ViewState var guide: GuidePhase
     @ViewState var guideTask: Task<Void, Never>?
     @ViewState var launchAtLogin = false
     @ViewState var launchNote: String?
+    @ViewState var setupComplete = false
+    @ViewState var showTalkShortcut = false
     @Environment(\.accessibilityReduceMotion) var reduceMotion
     @Environment(\.onboardingStatic) var isStatic
-    @ScaledMetric(relativeTo: .largeTitle) var titleSize: CGFloat = 28
-    @ScaledMetric(relativeTo: .title3) var subtitleSize: CGFloat = 15
+    @ScaledMetric(relativeTo: .largeTitle) var titleSize: CGFloat = 40
+    @ScaledMetric(relativeTo: .title3) var subtitleSize: CGFloat = 18
+    @AccessibilityFocusState var headingFocused: Bool
     /// Screenshots only: Accessibility, Screen Recording, Microphone as shown.
     var previewGrants: [Bool]?
     var finish: () -> Void
 
-    static let size = CGSize(width: 720, height: 700)
+    static let size = CGSize(width: 800, height: 848)
     /// The practice stage's height (PracticeStage coordinates).
     static let practiceHeight: CGFloat = 168
 
     init(state: AppState, flow: OnboardingFlow = OnboardingFlow(), guide: GuidePhase = .idle,
          previewGrants: [Bool]? = nil, speechPreview: SpeechInstall? = nil, keyCheck: KeyCheckPhase = .idle,
-         manualOpen: Bool? = nil, finish: @escaping () -> Void = {}) {
+         manualOpen: Bool? = nil, speechAvailable: Bool = true, showFullStatementInPreview: Bool = false, finish: @escaping () -> Void = {}) {
         self.state = state
         _flow = State(initialValue: flow)
         _guide = State(initialValue: guide)
-        _speech = StateObject(wrappedValue: SpeechModels(preview: speechPreview))
+        _speech = StateObject(wrappedValue: speechPreview == nil ? state.onboardingSpeechModels : SpeechModels(preview: speechPreview, available: speechAvailable))
         _keyCheck = State(initialValue: keyCheck)
         _manualOpen = State(initialValue: manualOpen)
+        _agentSelection = State(initialValue: flow.step != .agent || !state.providerPickedForMe ? state.provider : nil)
+        _setupProvider = State(initialValue: keyCheck == .idle && manualOpen != true ? nil : state.provider)
         self.previewGrants = previewGrants
+        self.showFullStatementInPreview = showFullStatementInPreview
         self.finish = finish
     }
 
@@ -60,11 +75,13 @@ struct OnboardingView: View {
     var body: some View {
         ZStack {
             OB.surface
-            stepPage
-                .id(flow.step)
-                .transition(pageTransition)
+            if setupComplete { successPage.transition(pageTransition) }
+            else { stepPage.id(flow.step).transition(pageTransition) }
         }
-        .frame(width: Self.size.width, height: Self.size.height)
+        .frame(idealWidth: Self.size.width, idealHeight: Self.size.height)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .environment(\.colorScheme, .dark)
+        .tint(OB.action)
         .ignoresSafeArea()
         .onAppear {
             perms.poll()
@@ -72,18 +89,36 @@ struct OnboardingView: View {
             apps = SettingsView.appChoices(state.privateApp)
             launchAtLogin = state.loginItem.isOn
             launchNote = state.loginItem.note
-            if !isStatic { remember(flow.step) }
+            if !isStatic {
+                state.onboardingVisible = true
+                remember(flow.step)
+            }
         }
         .onDisappear {
+            if !isStatic { state.onboardingVisible = false }
             perms.stopPolling()
             guideTask?.cancel()
             state.testVoice?.stop()
+            stopMicTest()
         }
-        .onChange(of: flow.step) { _, step in if !isStatic { remember(step) } }
+        .onChange(of: flow.step) { _, step in
+            if step != .voice { stopMicTest() }
+            if !isStatic {
+                remember(step)
+                Task { @MainActor in
+                    await Task.yield()
+                    headingFocused = true
+                }
+            }
+        }
         // Back from System Settings: pick up a switch turned on there.
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             mic.refresh()
             perms.refresh()
+            apps = SettingsView.appChoices(state.privateApp)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
+            stopMicTest()
         }
     }
 
@@ -93,13 +128,11 @@ struct OnboardingView: View {
     }
 
     var pageTransition: AnyTransition {
-        reduceMotion ? .opacity
-            : .asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity),
-                          removal: .move(edge: .leading).combined(with: .opacity))
+        reduceMotion ? .identity : .opacity
     }
 
-    var pageAnimation: Animation {
-        reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.5, dampingFraction: 0.88)
+    var pageAnimation: Animation? {
+        reduceMotion ? nil : .easeOut(duration: 0.18)
     }
 
     // MARK: - Moves
@@ -112,8 +145,21 @@ struct OnboardingView: View {
     }
 
     func primary() {
-        if flow.step == .share { state.acceptDisclosure() }
+        guard primaryEnabled else { return }
+        if flow.step == .share {
+            let scope = state.captureMode
+            state.captureMode = scope
+            state.acceptDisclosure()
+        }
+        if flow.step == .voice { showSuccess(); return }
         move { $0.next(facts) }
+    }
+
+    func showSuccess() {
+        guard flow.canFinish(facts) else { return }
+        stopMicTest()
+        withAnimation(pageAnimation) { setupComplete = true }
+        AccessibilityNotification.Announcement("Setup complete").post()
     }
 
     func complete() {
@@ -126,7 +172,8 @@ struct OnboardingView: View {
 
     var primaryTitle: String {
         switch flow.step {
-        case .share: return "I understand"
+        case .share: return state.captureMode == .app ? "I understand: share one app" : "I understand: share whole screen"
+        case .voice: return "Finish setup"
         case .practice: return "Done"
         default: return "Continue"
         }
@@ -134,7 +181,9 @@ struct OnboardingView: View {
 
     var primaryEnabled: Bool {
         switch flow.step {
+        case .agent: return agentCanContinue
         case .share: return !(state.captureMode == .app && state.sharedApp == nil)
+        case .voice: return state.onboardingSpeechChoice != nil && flow.canFinish(facts)
         case .practice: return flow.canFinish(facts)
         default: return true
         }
@@ -145,6 +194,7 @@ struct OnboardingView: View {
         case .share: return "Agrees to what is sent and to whom, then goes on. Nothing is sent before this."
         case .practice: return "Finishes setup. You can change all of this in Settings."
         case .permissions: return "Goes to Voice"
+        case .voice: return "Finishes setup and shows your talk shortcut"
         default:
             var f = flow
             return f.next(facts) ? "Goes to \(f.step.name)" : "Goes to the next step"
@@ -157,30 +207,29 @@ struct OnboardingView: View {
     var heroHeight: CGFloat {
         switch flow.step {
         case .agent, .voice: return 0
-        case .share: return 160
-        case .permissions: return 132
+        case .share, .permissions: return 0
         case .practice: return Self.practiceHeight
         }
     }
 
     var stepPage: some View {
         VStack(spacing: 0) {
-            topBar.padding(.horizontal, 28).padding(.top, 22).padding(.bottom, 12)
-            if heroHeight > 0 {
-                hero.frame(height: heroHeight).frame(maxWidth: .infinity).clipped().accessibilityHidden(true)
-            }
+            topBar.padding(.leading, 104).padding(.trailing, 40).padding(.top, 8).padding(.bottom, 16)
             scrolling {
-                VStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 16) {
                     header
-                    stepBody.padding(.top, 14)
+                    if heroHeight > 0 {
+                        hero.frame(height: heroHeight).clipped().accessibilityHidden(true)
+                    }
+                    stepBody
                 }
                 .padding(.horizontal, 40)
-                .padding(.top, 14)
-                .padding(.bottom, 12)
+                .padding(.top, 16)
+                .padding(.bottom, 16)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             ShSeparator()
-            footer.padding(.horizontal, 40).padding(.vertical, 14)
+            footer.padding(.horizontal, 40).padding(.vertical, 16).background(OB.surface)
         }
     }
 
@@ -197,7 +246,7 @@ struct OnboardingView: View {
     /// "Rashy" and the three steps, as pills. The step in progress is
     /// filled; finished ones carry a check (never colour alone).
     var topBar: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 16) {
             Text("Rashy").font(OB.display(21)).foregroundStyle(OB.ink)
                 .accessibilityHidden(true)
             Spacer()
@@ -206,15 +255,16 @@ struct OnboardingView: View {
             }
             .background(Rectangle().fill(OB.card))
             .overlay(Rectangle().stroke(OB.line, lineWidth: 1))
-            .accessibilityElement(children: .ignore)
+            .frame(width: 320)
+            .accessibilityElement(children: .contain)
             .obLabel(progressLabel)
         }
     }
 
-    func tabPill(_ tab: OnboardingTab) -> some View {
+    @ViewBuilder func tabPill(_ tab: OnboardingTab) -> some View {
         let current = flow.step.tab == tab
         let done = flow.step.tab.map { tab.rawValue < $0.rawValue } ?? true
-        return HStack(spacing: 5) {
+        let content = HStack(spacing: 8) {
             if done && !current {
                 Image(systemName: "checkmark").font(.system(size: 9, weight: .bold))
             } else {
@@ -223,26 +273,37 @@ struct OnboardingView: View {
             Text(tab.name).font(.system(size: 12.5, weight: current ? .semibold : .regular)).tracking(0.02)
         }
         .foregroundStyle(current ? OB.actionText : OB.ink2)
-        .padding(.horizontal, 13).frame(minHeight: 30)
+        .frame(maxWidth: .infinity, minHeight: 32)
         .background(Rectangle().fill(current ? OB.action : Color.clear))
+        if done {
+            Button { move { $0.goBack(to: tab) } } label: { content }
+                .buttonStyle(OBFocusButton())
+                .obControl(tab.name, hint: "Go back to \(tab.name)", value: "Completed")
+        } else {
+            content.accessibilityElement(children: .ignore).obLabel(tab.name)
+                .accessibilityValue(current ? "Current step" : "Upcoming, not available")
+                .accessibilityAddTraits(current ? .isSelected : [])
+        }
     }
 
     var progressLabel: String {
         guard let tab = flow.step.tab else { return "All three steps done. Practice, optional." }
         return "Step \(tab.number) of \(OnboardingFlow.tabCount): \(tab.name)"
-            + (flow.step == .share ? ", what is sent" : "")
     }
 
     var header: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             Text(copy.title)
-                .font(OB.display(titleSize + 6)).tracking(-0.4)
+                .font(OB.display(titleSize)).tracking(-0.6)
                 .foregroundStyle(OB.ink)
                 .fixedSize(horizontal: false, vertical: true)
                 .obLabel(copy.title)
                 .accessibilityAddTraits(.isHeader)
+                .accessibilitySortPriority(10)
+                .accessibilityFocused($headingFocused)
             Text(copy.subtitle)
                 .font(.system(size: subtitleSize))
+                .lineSpacing(4)
                 .foregroundStyle(OB.ink2)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -263,9 +324,10 @@ struct OnboardingView: View {
                 Text(note).font(.system(.callout, weight: .medium)).foregroundStyle(OB.ink2)
             }
             if flow.canSkip {
-                Button("Skip") { move { $0.skip(facts) } }
+                Button(skipTitle) { skipStep() }
                     .buttonStyle(OBTextButton())
-                    .obControl("Skip", hint: skipHint)
+                    .help(skipHint)
+                    .obControl(skipTitle, hint: skipHint)
             }
             Button(primaryTitle) { primary() }
                 .buttonStyle(OBPrimaryButton())
@@ -276,12 +338,31 @@ struct OnboardingView: View {
     }
 
     var skipHint: String {
+        if flow.step == .agent { return "Use Demo for now. Set up another agent later in Settings." }
+        if flow.step == .voice { return "Skip voice for now. Set up a speech model later in Settings > Voice." }
         if let target = flow.skipTarget(facts) { return "Keeps the defaults and goes to \(target.name)" }
         return "Keeps the defaults and finishes setup"
     }
 
+    var skipTitle: String { flow.step == .agent ? "Skip agent setup" : "Skip voice for now" }
+
+    func skipStep() {
+        if flow.step == .agent, !agentCanContinue { pick("Demo") }
+        if flow.step == .voice, flow.canFinish(facts) {
+            if speech.working != nil { speech.cancel() }
+            if !state.onboarded || state.onboardingSpeechChoice != nil { selectAppleSpeech() }
+            showSuccess()
+            return
+        }
+        move { $0.skip(facts) }
+    }
+
     var footerNote: String? {
         switch flow.step {
+        case .agent where !agentCanContinue: return "Pick an agent or try the Demo model to continue."
+        case .share where !primaryEnabled: return "Choose an app to share to continue."
+        case .voice where !flow.canFinish(facts): return "Review Privacy before finishing setup."
+        case .voice where !primaryEnabled: return "Choose a speech option or skip voice."
         case .permissions: return "\(grantedCount) of 3 allowed"
         case .practice where !flow.canFinish(facts): return "Agree to what is sent first"
         default: return nil
@@ -294,13 +375,13 @@ struct OnboardingView: View {
 
     var copy: Copy {
         switch flow.step {
-        case .agent: return Copy(title: "Pick your agent", subtitle: "It plans every step. Use an account already on this Mac, or set one up.")
-        case .share: return Copy(title: "What is sent, and to whom", subtitle: "Nothing leaves your Mac until you agree.")
+        case .agent: return Copy(title: "Pick your agent", subtitle: "Rashy plans every step. Choose the AI it should use.")
+        case .share: return Copy(title: "Your privacy, in plain terms", subtitle: "Choose what Rashy can share before continuing.")
         case .permissions:
             return grantedCount == 3
-                ? Copy(title: "All allowed", subtitle: "Rashy can see, hear and act. Nothing more to do here.")
-                : Copy(title: "Let Rashy see, hear and act", subtitle: "Allowed ones fold away. Each button opens the right page in System Settings.")
-        case .voice: return Copy(title: "Talk to it", subtitle: "Pick a speech model to keep your voice on this Mac. Answers appear written on screen.")
+                ? Copy(title: "Privacy: Mac permissions", subtitle: "Rashy has the Mac permissions it needs.")
+                : Copy(title: "Privacy: Mac permissions", subtitle: "Allow Rashy to see your screen, hear push-to-talk, and act for you.")
+        case .voice: return Copy(title: "Talk to it", subtitle: "Choose how Rashy turns your voice into text. On-device keeps audio on this Mac.")
         case .practice: return Copy(title: "Try it safely", subtitle: "Optional. A practice app, right here; nothing on your Mac is touched.")
         }
     }
@@ -317,41 +398,103 @@ struct OnboardingView: View {
 
     // MARK: - 1b. What is sent
 
-    @ViewBuilder var shareStep: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            // The disclosure itself, word for word (Disclosure.firstRun).
-            Text(state.disclosureText)
-                .font(OB.display(19)).lineSpacing(3).foregroundStyle(OB.ink)
-                .fixedSize(horizontal: false, vertical: true)
-                .textSelection(.enabled)
-                .obLabel(state.disclosureText)
-                .padding(16)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Rectangle().fill(OB.card))
-                .overlay(alignment: .leading) {
-                    Rectangle().fill(OB.action).frame(width: 4).padding(.vertical, 14)
-                        .accessibilityHidden(true)
-                }
-            Text(Disclosure.onDeviceSpeech)
-                .font(.callout).foregroundStyle(OB.ink2)
+    var shareStep: some View {
+        let recipients = state.shownRecipients
+        let host = plannerEndpoint.flatMap { URLComponents(string: $0)?.host }
+        let shareDetail = state.captureMode == .app ? "the windows and text of the selected app" : "your screen and the text of the app you’re using"
+        return VStack(alignment: .leading, spacing: 12) {
+            OB.Eyebrow("What is sent, and to whom").obLabel("What is sent, and to whom").accessibilityAddTraits(.isHeader)
+            ShareArt(recipient: host ?? (recipients.first ?? "This Mac"), endpoint: plannerEndpoint,
+                     privateApp: state.captureMode == .app ? (state.sharedApp ?? "One app") : nil)
+            VStack(alignment: .leading, spacing: 8) {
+                privacyItem("arrow.up.right", recipients.isEmpty ? "Processed on this Mac" : "Sent to \(Disclosure.list(recipients))",
+                            "Rashy uses \(shareDetail) while it’s running.")
+                privacyItem("internaldrive", "Stays on this Mac", localPrivacyLine)
+                privacyItem("lock.shield", "Never sent during agent detection", "Rashy doesn’t open other tools’ sign-in files to check your account.")
+            }
+            DisclosureGroup("Read the full statement", isExpanded: Binding(get: { fullStatementOpen || isStatic && showFullStatementInPreview }, set: { fullStatementOpen = $0 })) {
+                Text(state.disclosureText)
+                    .font(.system(size: 15)).lineSpacing(4).foregroundStyle(OB.ink)
+                    .fixedSize(horizontal: false, vertical: true).textSelection(.enabled).obLabel(state.disclosureText)
+                    .padding(.top, 8)
+            }
+            .obControl("Read the full statement", hint: "Shows the complete data-sharing disclosure.")
+            Text(onboardingSpeechDisclosure).font(.system(size: 13)).foregroundStyle(OB.ink2)
                 .fixedSize(horizontal: false, vertical: true)
             if let new = state.disclosureNewLine {
                 Label(new, systemImage: "exclamationmark.circle.fill")
-                    .font(.system(.body, weight: .semibold)).foregroundStyle(OB.ink)
+                    .font(.system(size: 13, weight: .semibold)).foregroundStyle(OB.warning)
             }
-            HStack(spacing: 12) {
-                OB.Eyebrow("Share")
-                OBSegments(label: "Share", options: [(CaptureMode.screen, "Whole screen"), (CaptureMode.app, "Private mode: one app")],
-                           selection: $state.captureMode)
+            OB.Eyebrow("Share").accessibilityAddTraits(.isHeader)
+            HStack(alignment: .top, spacing: 8) {
+                shareOption(.app, "Private mode: one app", "Share only the app you choose. Everything else is blacked out.")
+                shareOption(.screen, "Whole screen", "Share the entire screen, including other visible apps.")
             }
-            if state.captureMode == .app {
-                privateAppRow
-                Text(state.sendingText + ".").font(.callout).foregroundStyle(OB.ink2)
-            } else {
-                Text(Disclosure.privateModeHint + " Turn it on here or later in Settings > Privacy.")
-                    .font(.callout).foregroundStyle(OB.ink2).fixedSize(horizontal: false, vertical: true)
-            }
+            .accessibilityElement(children: .contain).accessibilityLabel("Choose what to share")
+            if state.captureMode == .app { privateAppRow }
+            else { Text(Disclosure.privateModeHint).font(.system(size: 13)).foregroundStyle(OB.ink2) }
         }
+    }
+
+    var plannerEndpoint: String? {
+        let vendor = BrainLaunch.provider(named: state.provider).vendor
+        guard let raw = state.brainBaseURL(vendor: vendor), let url = URLComponents(string: raw),
+              url.host != nil, url.user == nil, url.password == nil, url.query == nil, url.fragment == nil else { return nil }
+        return url.string
+    }
+
+    var localPrivacyLine: String {
+        var lines = ["On-device speech keeps audio here. The transcript goes with your request."]
+        if state.companion.memoryEnabled {
+            lines.append(state.shownRecipients.isEmpty
+                ? "Memory keeps recent tasks and preferences in ~/.rashy."
+                : "Memory is stored in ~/.rashy; a short summary of recent tasks and preferences goes with requests.")
+        }
+        return lines.joined(separator: " ")
+    }
+
+    var onboardingSpeechDisclosure: String {
+        if state.onboardingVoiceMode == .cloud { return "Cloud speech can send audio to your configured speech service. If it can’t transcribe your speech, Rashy can fall back to Apple’s on-device recognition." }
+        if state.onboardingVoiceMode == .none || state.appleOnlySpeech { return "If no speech model is set up, Rashy uses Apple’s on-device speech recognition when available, unless you choose Cloud. No audio is sent for that." }
+        return "If Rashy can’t transcribe speech with your chosen service, it can fall back to Apple’s on-device speech recognition. That fallback doesn’t send audio."
+    }
+
+
+    func privacyItem(_ icon: String, _ title: String, _ detail: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Image(systemName: icon).font(.system(size: 14)).foregroundStyle(OB.ok).frame(width: 20).accessibilityHidden(true)
+            (Text(title + ": ").fontWeight(.semibold).foregroundColor(OB.ink) + Text(detail).foregroundColor(OB.ink2))
+                .font(.system(size: 15)).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    func shareOption(_ scope: CaptureMode, _ title: String, _ detail: String) -> some View {
+        let selected = state.captureMode == scope
+        return Button { state.captureMode = scope } label: {
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: selected ? "largecircle.fill.circle" : "circle").foregroundStyle(selected ? OB.ok : OB.ink2)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(title).font(.system(size: 15, weight: .semibold)).foregroundStyle(OB.ink)
+                    Text(detail).font(.system(size: 13)).foregroundStyle(OB.ink2).fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(12).frame(maxWidth: .infinity, alignment: .leading)
+            .background(selected ? OB.cardOn : OB.card)
+            .overlay(Rectangle().strokeBorder(selected ? OB.focus : OB.ink2.opacity(0.62)))
+        }
+        .buttonStyle(OBFocusButton())
+        .focused($shareFocus, equals: scope)
+        .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow]) { _ in
+            let other: CaptureMode = scope == .app ? .screen : .app
+            state.captureMode = other
+            shareFocus = other
+            return .handled
+        }
+        .obControl("Share: \(title)", hint: detail, value: selected ? "Selected" : "Not selected")
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     var privateAppRow: some View {
@@ -416,19 +559,19 @@ struct OnboardingView: View {
                 .frame(width: 28).accessibilityHidden(true)
             Text(p.name).font(.system(.body, weight: .semibold)).foregroundStyle(OB.ink)
             Spacer()
-            OBStatusTag(on: true, onText: "Allowed")
+            OBStatusTag(on: true, onText: "Granted")
         }
         .padding(.horizontal, 14).padding(.vertical, 8)
         .background(Rectangle().fill(OB.card))
         .overlay(Rectangle().stroke(OB.ok, lineWidth: 1.5))
         .accessibilityElement(children: .ignore)
-        .obLabel("\(p.name): allowed")
+        .obLabel("\(p.name): granted")
     }
 
     func permissionRow(_ i: Int, current: Bool) -> some View {
         let p = Self.permissionInfo[i]
         let isMic = i == 2
-        let button = isMic && mic.status == .notDetermined ? "Allow" : "Open Settings"
+        let button = "Grant"
         return HStack(spacing: 14) {
             Image(systemName: p.icon).font(.system(size: 17, weight: .semibold)).foregroundStyle(OB.ink)
                 .frame(width: 40, height: 40)
@@ -444,7 +587,7 @@ struct OnboardingView: View {
             }
             .accessibilityElement(children: .combine)
             Spacer(minLength: 8)
-            OBStatusTag(on: false, onText: "Allowed", offText: current ? "Next" : "Not yet")
+            OBStatusTag(on: false, offText: "Not granted")
                 .accessibilityElement(children: .ignore)
                 .obLabel("\(p.name): not allowed yet")
             Button(button) {
@@ -454,10 +597,10 @@ struct OnboardingView: View {
                     PermissionsModel.open(p.pane)
                 }
             }
-            .buttonStyle(current ? AnyButtonStyle(OBPrimaryButton()) : AnyButtonStyle(OBSecondaryButton()))
+            .buttonStyle(OBSecondaryButton())
             .disabled(isMic && mic.requesting)
-            .obControl(button == "Allow" ? "Allow \(p.name)" : "Open System Settings for \(p.name)",
-                       hint: button == "Allow" ? "macOS asks you once" : "Opens Privacy & Security > \(p.name). Turn on Rashy there.")
+            .obControl("Grant \(p.name)",
+                       hint: isMic && mic.status == .notDetermined ? "macOS asks you once" : "Opens Privacy & Security > \(p.name). Turn on Rashy there.")
         }
         .padding(14)
         .background(Rectangle().fill(current ? OB.cardOn : OB.card))
@@ -590,7 +733,7 @@ struct OnboardingView: View {
             OB.sky
             switch flow.step {
             case .agent, .voice: EmptyView()
-            case .share: ShareArt(recipients: state.shownRecipients, privateApp: state.captureMode == .app ? (state.sharedApp ?? "One app") : nil)
+            case .share: EmptyView()
             case .permissions: PermissionsArt(granted: grants)
             case .practice: PracticeStage(phase: guide)
             }

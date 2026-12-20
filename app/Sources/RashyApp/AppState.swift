@@ -384,6 +384,14 @@ final class AppState: ObservableObject {
         get { defaults.string(forKey: "onboardingStep") }
         set { defaults.set(newValue, forKey: "onboardingStep") }
     }
+
+    @Published var onboardingSpeechChoice: String? {
+        didSet { defaults.set(onboardingSpeechChoice, forKey: "onboardingSpeechChoice") }
+    }
+
+    lazy var onboardingSpeechModels = SpeechModels()
+    var onboardingMicTest: OnboardingMicTest?
+    var onboardingVisible = false
     /// The first-run dry run: nil = not run, else what happened.
     @Published var demo: DemoState = .idle
     /// The first look (onboarding's agent page): running now. While it is,
@@ -533,7 +541,7 @@ final class AppState: ObservableObject {
         drawingsVisible = d.object(forKey: "drawingsVisible") as? Bool ?? true
         cursorSpeed = Theme.Buddy.Speed(rawValue: d.string(forKey: "cursorSpeed") ?? "") ?? .normal
         onboarded = d.bool(forKey: "onboarded")
-        captureMode = CaptureMode(rawValue: d.string(forKey: "captureMode") ?? "") ?? .defaultMode
+        captureMode = CaptureMode(rawValue: d.string(forKey: "captureMode") ?? "") ?? (d.bool(forKey: "onboarded") ? .defaultMode : .app)
         privateApp = d.string(forKey: "privateApp") ?? ""
         consent = Disclosure.Consent()
         speechModel = LocalSpeechModel.named(d.string(forKey: "speechModel"))?.id ?? ""
@@ -541,6 +549,7 @@ final class AppState: ObservableObject {
         autoStartBrain = d.object(forKey: "autoStartBrain") as? Bool ?? true
         updateDaily = d.bool(forKey: "updateDailyCheck")  // off unless turned on
         voiceLocal = d.bool(forKey: "voiceLocal")
+        onboardingSpeechChoice = d.string(forKey: "onboardingSpeechChoice")
         voiceLanguage = d.string(forKey: "voiceLanguage") ?? ""
         // Answers are written on screen; speaking them is opt-in (off until turned on).
         voiceOn = d.object(forKey: "voiceOn") as? Bool ?? false
@@ -615,6 +624,12 @@ final class AppState: ObservableObject {
     /// The voice is set to stay on this Mac: the Whisper server or a speech
     /// model downloaded in Settings > Voice. Live, which streams the mic, stays off.
     var voiceKeptLocal: Bool { voiceLocal || !speechModel.isEmpty }
+    var appleOnlySpeech: Bool { (onboardingSpeechChoice != nil || onboardingVisible && !onboarded) && onboardingSpeechChoice != "cloud" && !voiceKeptLocal }
+    var onboardingVoiceMode: OnboardingVoiceMode {
+        if onboardingSpeechChoice == "cloud" { return .cloud }
+        if voiceKeptLocal || onboardingSpeechChoice.flatMap(LocalSpeechModel.named) != nil { return .onDevice }
+        return .none
+    }
     var brainArguments: [String] { BrainLaunch.Voice(local: voiceLocal, language: voiceLanguage, model: speechModel).serveArguments }
 
     /// What the connected brain says about its speech-to-text
@@ -692,7 +707,7 @@ final class AppState: ObservableObject {
     }
 
     var disclosureText: String {
-        Disclosure.firstRun(recipients: shownRecipients, voiceLocal: voiceStaysLocal, memoryOn: companion.memoryEnabled)
+        Disclosure.firstRun(recipients: shownRecipients, voiceLocal: voiceStaysLocal || appleOnlySpeech, memoryOn: companion.memoryEnabled)
     }
 
     /// The app Private mode shares, nil when none is picked.
@@ -1044,6 +1059,7 @@ final class AppState: ObservableObject {
         cfg.speechKey = { KeychainStore.read(account: "OPENAI_API_KEY") }
         // Push to talk's last path: Apple's speech, on this Mac only.
         cfg.onDeviceSpeech = AppleOnDeviceSpeech()
+        cfg.transcribeBeforeSendingAudio = appleOnlySpeech || (onboardingVoiceMode == .onDevice && cfg.ownerToken == nil && !voiceStaysLocal)
         cfg.speechLocale = SpeechFallback.locale(voiceLanguage: voiceLanguage)
         if quietSessions || firstLook {
             cfg = Self.withoutCapture(cfg, drawOnScreen: !quietSessions)
@@ -1421,7 +1437,7 @@ final class AppState: ObservableObject {
         if !on { wantsLive = false; endLive(notify: true); return }
         // Live streams the mic to its model: refused while the voice stays on
         // this Mac (the brain refuses it too), before asking for any consent.
-        if voiceKeptLocal || voiceStaysLocal {
+        if voiceKeptLocal || voiceStaysLocal || appleOnlySpeech {
             wantsLive = false
             notify(.liveRefused(model: LocalSpeechModel.named(speechModel), whisperServer: voiceLocal), state: .error)
             return
@@ -1461,6 +1477,8 @@ final class AppState: ObservableObject {
 
     /// Push to talk: hold ⌃Space. In Live mode the mic is already open.
     func startListening() {
+        if let onboardingMicTest { Task { @MainActor in onboardingMicTest.begin() }; return }
+        guard !onboardingVisible else { return }
         session?.stopSpeaking()  // the talk shortcut silences Rashy at once
         guard !listening, !live else { return }
         guard disclosureAccepted else { needsDisclosure = true; showDisclosure(); return }
@@ -1485,6 +1503,7 @@ final class AppState: ObservableObject {
     }
 
     func stopListening() {
+        if let onboardingMicTest { Task { @MainActor in onboardingMicTest.end() }; return }
         guard listening, !live else { return }
         mic.stop()
         endAudioCapture()
