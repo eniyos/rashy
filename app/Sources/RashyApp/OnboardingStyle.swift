@@ -30,6 +30,7 @@ enum OB {
     static let actionText = P.onAction
     static let accentText = P.landed
     static let ok = P.landed
+    static let warning = Color(red: 0.96, green: 0.76, blue: 0.49)
     static let line = P.hairline
     static let focus = P.focus
     static let heroInk = P.ink
@@ -43,7 +44,7 @@ enum OB {
         let text: String
         init(_ text: String) { self.text = text }
         var body: some View {
-            Text(text.uppercased()).font(OB.mono(10.5)).tracking(0.08).foregroundStyle(OB.ink2)
+            Text(text.uppercased()).font(OB.mono(12)).tracking(0.8).foregroundStyle(OB.ink2)
         }
     }
 
@@ -107,6 +108,36 @@ extension View {
 
 // MARK: - Buttons
 
+struct OBKeyboardRing: ViewModifier {
+    @Environment(\.isFocused) var focused
+    @Environment(\.colorSchemeContrast) var contrast
+
+    func body(content: Content) -> some View {
+        content.overlay {
+            if focused {
+                Rectangle().strokeBorder(OB.focus, lineWidth: contrast == .increased ? 3 : 2)
+                    .padding(-2).allowsHitTesting(false).accessibilityHidden(true)
+            }
+        }
+        .focusEffectDisabled()
+    }
+}
+
+struct OBFocusButton: ButtonStyle {
+    @ViewState private var hovered = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background(OB.ink.opacity(hovered ? 0.07 : 0))
+            .opacity(configuration.isPressed ? 0.78 : 1)
+            .contentShape(Rectangle())
+            .onHover { hovered = $0 }
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: hovered)
+            .modifier(OBKeyboardRing())
+    }
+}
+
 struct OBPrimaryButton: ButtonStyle {
     @Environment(\.isEnabled) var enabled
     func makeBody(configuration: Configuration) -> some View {
@@ -119,6 +150,7 @@ struct OBPrimaryButton: ButtonStyle {
             .overlay(Rectangle().strokeBorder(OB.focus, lineWidth: 1).allowsHitTesting(false))
             .opacity(enabled ? (configuration.isPressed ? 0.9 : 1) : 0.45)
             .contentShape(Rectangle())
+            .modifier(OBKeyboardRing())
     }
 }
 
@@ -131,9 +163,10 @@ struct OBSecondaryButton: ButtonStyle {
             .padding(.horizontal, 18)
             .frame(minHeight: 38)
             .background(Rectangle().fill(OB.card))
-            .overlay(Rectangle().stroke(OB.line, lineWidth: 1))
+            .overlay(Rectangle().stroke(OB.ink2.opacity(0.62), lineWidth: 1))
             .opacity(enabled ? (configuration.isPressed ? 0.75 : 1) : 0.45)
             .contentShape(Rectangle())
+            .modifier(OBKeyboardRing())
     }
 }
 
@@ -148,6 +181,7 @@ struct OBTextButton: ButtonStyle {
             .padding(.vertical, 6).padding(.horizontal, 4)
             .opacity(enabled ? (configuration.isPressed ? 0.6 : 1) : 0.45)
             .contentShape(Rectangle())
+            .modifier(OBKeyboardRing())
     }
 }
 

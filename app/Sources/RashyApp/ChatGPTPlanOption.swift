@@ -241,14 +241,16 @@ extension AppState {
     /// each with its own deadline. Only categories are kept; no credential
     /// file of any of them is opened. Codex's answer also updates the ChatGPT plan state.
     func checkAgentAccounts() {
+        guard !agentAccounts.values.contains(.checking) else { return }
         let env = ProcessInfo.processInfo.environment
         let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let start = DispatchTime.now()
         agentAccounts = Dictionary(uniqueKeysWithValues: AgentCLI.allCases.map { ($0, AgentAccount.checking) })
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let nvm = (try? FileManager.default.contentsOfDirectory(atPath: home + "/.nvm/versions/node"))?
                 .map { "\(home)/.nvm/versions/node/\($0)/bin" } ?? []
             let found = AgentAccounts.detect(env: env, home: home, nvmBins: nvm)
-            DispatchQueue.main.async {
+            DispatchQueue.main.asyncAfter(deadline: start + .milliseconds(400)) {
                 guard let self else { return }
                 self.agentAccounts = found
                 switch found[.codex] {

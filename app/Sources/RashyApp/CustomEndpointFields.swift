@@ -6,6 +6,7 @@ struct CustomEndpointFields: View {
     @ObservedObject var state: AppState
     @ViewState var draftBaseURL: String
     @ViewState var draftModel: String
+    var onApply: () -> Void = {}
     @ViewState private var key = ""
     @ViewState private var replacingKey = false
     @ViewState private var removingKey = false
@@ -97,5 +98,6 @@ struct CustomEndpointFields: View {
         draftBaseURL = endpoint.baseURL
         draftModel = endpoint.model
         state.applyCustomEndpoint(endpoint)
+        onApply()
     }
 }
