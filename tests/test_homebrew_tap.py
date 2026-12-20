@@ -34,7 +34,7 @@ def test_version_from_tag():
 def test_unnotarized_fill_keeps_the_caveat_without_markers():
     out = fill_cask.fill(TEMPLATE.read_text(), "0.3.0", "ab" * 32)
     assert CAVEAT in out
-    assert "ai.rashy.app.plist" in out
+    assert fill_cask.bundle_id() + ".plist" in out
     assert "__UNNOTARIZED_CAVEAT" not in out
     assert "__BUNDLE_ID__" not in out
     assert 'version "0.3.0"' in out and f'sha256 "{"ab" * 32}"' in out
