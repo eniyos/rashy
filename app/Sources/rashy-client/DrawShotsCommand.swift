@@ -118,9 +118,17 @@ enum DrawShotsCommand {
         let light = args.options["fixture"].flatMap { DrawShots.loadPNG(URL(fileURLWithPath: $0)) }
         let dark = args.options["fixture-dark"].flatMap { DrawShots.loadPNG(URL(fileURLWithPath: $0)) } ?? light
         _ = NSApplication.shared
+        let picked: CursorCharacter?
+        if let slug = args.options["character"] {
+            guard let c = CursorCharacter(rawValue: slug) else { fail("draw-shots: unknown character \(slug)") }
+            picked = c
+        } else {
+            picked = nil
+        }
         MainActor.assumeIsolated {
             for (name, var scene) in shots() {
                 if name == "hover-close" { scene.hover = scene.items.first?.id }
+                if let picked { scene.companionCharacter = picked }
                 guard let img = DrawShots.scene(scene, fixture: scene.dark ? dark : light, size: size, windowOrigin: window) else {
                     fail("draw-shots: could not render \(name)")
                 }

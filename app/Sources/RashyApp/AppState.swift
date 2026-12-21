@@ -221,6 +221,15 @@ final class AppState: ObservableObject {
     var activationPolicy: NSApplication.ActivationPolicy { showInDock ? .regular : .accessory }
     var dockPreferenceChanged: (NSApplication.ActivationPolicy) -> Void = { _ in }
     @Published var followCursor: Bool { didSet { defaults.set(followCursor, forKey: "followCursor"); overlay.model.followPointer = followCursor } }
+    /// The companion character picked in Settings > General. Lufy, the
+    /// original supplied cursor pack, stays the default; the choice drives
+    /// the overlay, onboarding art and draw-shots through `overlay.model`.
+    @Published var companionCharacter: CursorCharacter {
+        didSet {
+            defaults.set(companionCharacter.rawValue, forKey: "companionCharacter")
+            overlay.model.character = companionCharacter
+        }
+    }
     @Published var speed: Double { didSet { defaults.set(speed, forKey: "speed") } }
     @Published var letModelSeeRashy: Bool { didSet { defaults.set(letModelSeeRashy, forKey: "seeRashy") } }
     /// Drawings (Settings > General): the model may draw on screen, sees its
@@ -569,6 +578,7 @@ final class AppState: ObservableObject {
         showBuddy = d.object(forKey: "showBuddy") as? Bool ?? true
         showInDock = d.object(forKey: "showInDock") as? Bool ?? true
         followCursor = d.object(forKey: "followCursor") as? Bool ?? true
+        companionCharacter = CursorCharacter(rawValue: d.string(forKey: "companionCharacter") ?? "") ?? .luffy
         speed = d.object(forKey: "speed") as? Double ?? 0.5
         letModelSeeRashy = d.bool(forKey: "seeRashy")
         drawingOn = d.object(forKey: "drawingOn") as? Bool ?? true
@@ -604,6 +614,7 @@ final class AppState: ObservableObject {
         }
         if talkMoved { talkMovedNote = SystemShortcuts.movedNote() }
         Theme.Buddy.speed = cursorSpeed  // didSet does not run in init
+        overlay.model.character = companionCharacter
         overlay.drawing.setVisibleToModel(drawingsVisible)
         if !drawingOn { overlay.drawing.store.setPaused(true) }
     }

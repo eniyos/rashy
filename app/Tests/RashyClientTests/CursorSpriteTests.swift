@@ -5,7 +5,8 @@ import Testing
 @testable import RashyClient
 
 /// The companion's pixel-art cursors: state → face table, bundled frames,
-/// hotspot placement, frame timing and crisp offscreen rendering.
+/// hotspot placement, frame timing and crisp offscreen rendering, for Lufy
+/// (the default supplied pack) and the four original characters.
 @Suite struct CursorSpriteTests {
     // MARK: State → face
 
@@ -19,6 +20,23 @@ import Testing
             #expect(CursorSprite.face(for: state) == face, "\(state) should show \(face)")
         }
         #expect(Set(BuddyState.allCases.map { CursorSprite.face(for: $0) }) == Set(CursorFace.allCases))
+    }
+
+    // MARK: Roster
+
+    @Test func rosterKeepsLufyDefaultAndAddsFourOriginals() {
+        #expect(CursorCharacter.allCases == [.luffy, .pip, .mochi, .fenn, .nori])
+        #expect(CursorCharacter.originals == [.pip, .mochi, .fenn, .nori])
+        #expect(CursorCharacter.allCases.first == .luffy)
+        #expect(Set(CursorCharacter.allCases.map(\.name)).count == CursorCharacter.allCases.count)
+        for character in CursorCharacter.allCases {
+            #expect(!character.name.isEmpty)
+            #expect(!character.blurb.isEmpty)
+            #expect(character.id == character.rawValue)
+        }
+        #expect(CursorSprite.spec(for: .idle).character == .luffy)
+        #expect(CursorSprite.hotspot(for: .idle) == CGPoint(x: 0, y: 0))
+        #expect(CursorSprite.hotspot(for: .working) == CGPoint(x: 8, y: 24))
     }
 
     @Test func hotspotsAndRatesMatchTheDecodedANI() {
@@ -38,8 +56,47 @@ import Testing
         }
     }
 
-    /// The bundled manifest is the decode script's record of the .ani files;
-    /// the Swift table must not drift from it.
+    @Test func everyCharacterKeepsThePoseMappingAndItsOwnHotspotsAndRates() {
+        let expected: [(BuddyState, CursorFace)] = [
+            (.idle, .resting), (.paused, .resting), (.error, .resting),
+            (.listening, .thinking), (.thinking, .thinking), (.done, .thinking),
+            (.working, .acting), (.waiting, .acting),
+        ]
+        for character in CursorCharacter.allCases {
+            for (state, face) in expected {
+                let spec = CursorSprite.spec(for: state, character: character)
+                #expect(spec.character == character)
+                #expect(spec.face == face)
+                #expect(spec == CursorSprite.spec(for: face, character: character))
+                #expect(CursorSprite.hotspot(for: state, character: character) == spec.hotspot)
+                #expect(CursorSprite.hotspot(for: face, character: character) == spec.hotspot)
+                #expect(abs(CursorSprite.frameDuration(for: state, character: character) - spec.frameDuration) < 1e-9)
+            }
+            #expect(CursorSprite.spec(for: .resting, character: character).jiffies == [50, 50])
+            #expect(CursorSprite.spec(for: .acting, character: character).jiffies == [20, 20])
+            #expect(CursorSprite.spec(for: CursorFace.thinking, character: character).jiffies == [20, 20])
+            #expect(abs(CursorSprite.frameDuration(for: .resting, character: character) - 50.0 / 60.0) < 1e-9)
+            #expect(abs(CursorSprite.frameDuration(for: .acting, character: character) - 20.0 / 60.0) < 1e-9)
+            #expect(abs(CursorSprite.frameDuration(for: CursorFace.thinking, character: character) - 20.0 / 60.0) < 1e-9)
+            for face in CursorFace.allCases {
+                let spec = CursorSprite.spec(for: face, character: character)
+                #expect(spec.jiffies.count == CursorSprite.frameCount)
+                #expect(abs(spec.frameDuration - Double(spec.jiffies[0]) / 60) < 1e-9)
+            }
+        }
+        // The original characters' hotspots sit on their own pointer/implement/feet pixels.
+        for character in CursorCharacter.originals {
+            #expect(CursorSprite.hotspot(for: .resting, character: character) == CGPoint(x: 0, y: 0))
+            #expect(CursorSprite.hotspot(for: CursorFace.thinking, character: character) == CGPoint(x: 16, y: 29))
+        }
+        #expect(CursorSprite.hotspot(for: .acting, character: .pip) == CGPoint(x: 3, y: 27))
+        #expect(CursorSprite.hotspot(for: .acting, character: .mochi) == CGPoint(x: 5, y: 30))
+        #expect(CursorSprite.hotspot(for: .acting, character: .fenn) == CGPoint(x: 4, y: 30))
+        #expect(CursorSprite.hotspot(for: .acting, character: .nori) == CGPoint(x: 5, y: 30))
+    }
+
+    /// The bundled manifest is the generator's record of the .ani files and
+    /// the original art; the Swift table must not drift from it.
     @Test func bundledManifestMatchesTheSwiftTable() throws {
         let manifestURL = try #require(CursorAssets.url(face: .resting, frame: 0)?.deletingLastPathComponent()
             .appendingPathComponent("manifest.json"))
@@ -67,6 +124,64 @@ import Testing
         }
     }
 
+    @Test func bundledManifestListsEveryCharacterWithItsFacts() throws {
+        let manifestURL = try #require(CursorAssets.url(character: .pip, face: .resting, frame: 0)?
+            .deletingLastPathComponent().appendingPathComponent("manifest.json"))
+        struct Manifest: Decodable {
+            struct Face: Decodable {
+                let width: Int
+                let height: Int
+                let hotspot: [Int]
+                let rateJiffies: [Int]
+                let frames: [String]
+                let cursor: String?
+            }
+            struct Character: Decodable {
+                let name: String
+                let theme: String?
+                let origin: String
+                let provenance: String
+                let faces: [String: Face]
+            }
+            let defaultCharacter: String
+            let characters: [String: Character]
+        }
+        let manifest = try JSONDecoder().decode(Manifest.self, from: Data(contentsOf: manifestURL))
+        #expect(manifest.defaultCharacter == CursorCharacter.luffy.rawValue)
+        #expect(Set(manifest.characters.keys) == Set(CursorCharacter.allCases.map(\.rawValue)))
+        #expect(manifest.characters.count == CursorCharacter.allCases.count)
+        for character in CursorCharacter.allCases {
+            let entry = try #require(manifest.characters[character.rawValue], "manifest missing \(character.rawValue)")
+            #expect(entry.name == character.name)
+            #expect(entry.theme?.isEmpty == false)
+            #expect(entry.origin == (character == .luffy ? "supplied-ani" : "original"))
+            let provenance = entry.provenance.lowercased()
+            if character == .luffy {
+                #expect(provenance.contains("user-supplied"))
+            } else {
+                #expect(provenance.contains("original"))
+                #expect(provenance.contains("no third-party licence"))
+            }
+            #expect(Set(entry.faces.keys) == Set(CursorFace.allCases.map(\.poseName)))
+            for face in CursorFace.allCases {
+                let spec = CursorSprite.spec(for: face, character: character)
+                let fact = try #require(entry.faces[face.poseName], "\(character)/\(face) missing from manifest")
+                #expect(fact.width == 32 && fact.height == 32)
+                #expect(fact.hotspot == [Int(spec.hotspot.x), Int(spec.hotspot.y)])
+                #expect(fact.rateJiffies == spec.jiffies)
+                #expect(fact.frames == (0..<CursorSprite.frameCount).map {
+                    CursorSprite.resourceName(character: character, face: face, frame: $0) + ".png"
+                })
+                if character == .luffy {
+                    #expect(fact.cursor == face.rawValue)
+                } else {
+                    #expect(fact.cursor == nil)
+                    #expect(fact.frames.allSatisfy { $0.hasPrefix("cursor-\(character.rawValue)-\(face.poseName)-") })
+                }
+            }
+        }
+    }
+
     // MARK: Timing and Reduce Motion
 
     @Test func framesAdvanceAtTheANIRateAndWrap() {
@@ -87,6 +202,40 @@ import Testing
         // Negative times (clock before start) hold the first frame.
         #expect(CursorSprite.frameIndex(for: .idle, at: -5) == 0)
         #expect(CursorSprite.frameIndex(for: .working, at: -5) == 0)
+    }
+
+    @Test func frameTimingIsPerCharacterAndStillStatesHoldFrameZero() {
+        let slow = 50.0 / 60.0
+        let fast = 20.0 / 60.0
+        for character in CursorCharacter.allCases {
+            #expect(CursorSprite.frameIndex(for: .idle, at: 0, character: character) == 0)
+            #expect(CursorSprite.frameIndex(for: .idle, at: slow - 0.001, character: character) == 0)
+            #expect(CursorSprite.frameIndex(for: .idle, at: slow, character: character) == 1)
+            #expect(CursorSprite.frameIndex(for: .idle, at: 2 * slow - 0.001, character: character) == 1)
+            #expect(CursorSprite.frameIndex(for: .idle, at: 2 * slow, character: character) == 0)
+            #expect(CursorSprite.frameIndex(for: .working, at: fast - 0.001, character: character) == 0)
+            #expect(CursorSprite.frameIndex(for: .working, at: fast, character: character) == 1)
+            #expect(CursorSprite.frameIndex(for: .waiting, at: fast, character: character) == 1)
+            #expect(CursorSprite.frameIndex(for: CursorFace.thinking, at: fast, character: character) == 1)
+            #expect(CursorSprite.frameIndex(for: .done, at: 1.0, character: character) == 1)
+            #expect(CursorSprite.frameIndex(for: .working, at: -5, character: character) == 0)
+            #expect(CursorSprite.frameIndex(for: .resting, at: slow, character: character) == 1)
+            #expect(CursorSprite.frameIndex(for: .acting, at: fast, character: character) == 1)
+            #expect(CursorSprite.frameIndex(for: CursorFace.thinking, at: fast, character: character) == 1)
+            for state in BuddyState.allCases {
+                #expect(CursorSprite.frameIndex(for: state, at: 10, reduceMotion: true, character: character) == 0)
+                #expect(CursorSprite.frameIndex(for: state, at: 10, reduceMotion: true, character: character) == 0)
+                #expect(!CursorSprite.animates(state, reduceMotion: true))
+            }
+            // Paused is still: frame 0 even without Reduce Motion, for every character.
+            #expect(CursorSprite.frameIndex(for: .paused, at: 10, reduceMotion: false, character: character) == 0)
+            #expect(!CursorSprite.animates(.paused, reduceMotion: false))
+            for state in BuddyState.allCases where state != .paused {
+                #expect(CursorSprite.animates(state, reduceMotion: false))
+                let d = CursorSprite.frameDuration(for: state, character: character)
+                #expect(CursorSprite.frameIndex(for: state, at: d, reduceMotion: false, character: character) == 1)
+            }
+        }
     }
 
     @Test func reduceMotionAndPausedHoldTheFirstFrame() {
@@ -128,6 +277,34 @@ import Testing
         #expect(CursorSprite.hotspot(for: CursorFace.thinking) == CGPoint(x: 15, y: 25))
     }
 
+    @Test func hotspotPlacementUsesTheSelectedCharacter() {
+        let tip = CGPoint(x: 412.5, y: 233.25)
+        for character in CursorCharacter.allCases {
+            for state in BuddyState.allCases {
+                let hot = CursorSprite.hotspot(for: state, character: character)
+                let topLeft = CursorSprite.topLeft(for: state, hotspotAt: tip, character: character)
+                let center = CursorSprite.center(for: state, hotspotAt: tip, character: character)
+                #expect(abs(topLeft.x + hot.x - tip.x) < 1e-9)
+                #expect(abs(topLeft.y + hot.y - tip.y) < 1e-9)
+                #expect(abs(center.x - (topLeft.x + CursorSprite.canvas.width / 2)) < 1e-9)
+                #expect(abs(center.y - (topLeft.y + CursorSprite.canvas.height / 2)) < 1e-9)
+            }
+            #expect(CursorSprite.topLeft(for: .idle, hotspotAt: tip, character: character) == tip)
+        }
+        // Known values: the same tip places different characters by their own hotspot.
+        #expect(CursorSprite.center(for: .working, hotspotAt: tip, character: .pip)
+                == CGPoint(x: tip.x - 3 + 16, y: tip.y - 27 + 16))
+        #expect(CursorSprite.center(for: .working, hotspotAt: tip, character: .luffy)
+                == CGPoint(x: tip.x - 8 + 16, y: tip.y - 24 + 16))
+        #expect(CursorSprite.center(for: .thinking, hotspotAt: tip, character: .fenn)
+                == CGPoint(x: tip.x - 16 + 16, y: tip.y - 29 + 16))
+        #expect(CursorSprite.center(for: .listening, hotspotAt: tip, character: .nori)
+                == CGPoint(x: tip.x - 16 + 16, y: tip.y - 29 + 16))
+        // Pip's acting box sits two pixels further right at the same target (hotspot 3 vs 5).
+        #expect(CursorSprite.topLeft(for: .working, hotspotAt: tip, character: .pip).x
+                == CursorSprite.topLeft(for: .working, hotspotAt: tip, character: .mochi).x + 2)
+    }
+
     // MARK: Bundled pixels
 
     @Test func bundledFramesAreExact32SquarePixelsWithBinaryAlpha() throws {
@@ -158,6 +335,76 @@ import Testing
                 frames.append(pixels)
             }
             #expect(frames[0] != frames[1], "\(face) should have two different frames")
+        }
+    }
+
+    @Test func originalCharactersBundleCrispAnimatedFramesWithOpaqueHotspots() throws {
+        // The exact RGBA of every (character, face) hotspot pixel, frame 0 and 1.
+        let hotspotPixel: [CursorCharacter: [CursorFace: [UInt8]]] = [
+            .luffy: [.resting: [0, 0, 0, 255], .acting: [255, 115, 72, 255], .thinking: [255, 212, 142, 255]],
+            .pip: [.resting: [27, 42, 56, 255], .acting: [27, 42, 56, 255], .thinking: [27, 42, 56, 255]],
+            .mochi: [.resting: [58, 31, 43, 255], .acting: [43, 25, 38, 255], .thinking: [58, 31, 43, 255]],
+            .fenn: [.resting: [52, 28, 26, 255], .acting: [52, 28, 26, 255], .thinking: [52, 28, 26, 255]],
+            .nori: [.resting: [26, 22, 48, 255], .acting: [26, 22, 48, 255], .thinking: [96, 106, 214, 255]],
+        ]
+        // One exact palette pixel per original character's resting frame 0.
+        let accentPixel: [CursorCharacter: (x: Int, y: Int, rgba: [UInt8])] = [
+            .pip: (1, 2, [120, 232, 255, 255]),      // cyan pointer arrow
+            .mochi: (18, 24, [232, 66, 88, 255]),    // strawberry nose
+            .fenn: (19, 6, [255, 255, 255, 255]),    // white star glint on the hat
+            .nori: (17, 10, [255, 214, 96, 255]),    // gold forehead crescent
+        ]
+        var signatures: [CursorCharacter: [[UInt8]]] = [:]
+        for character in CursorCharacter.allCases {
+            var allFrames: [[UInt8]] = []
+            for face in CursorFace.allCases {
+                var frames: [[UInt8]] = []
+                for frame in 0..<CursorSprite.frameCount {
+                    let name = character == .luffy
+                        ? "cursor-\(face.rawValue)-\(frame)"
+                        : "cursor-\(character.rawValue)-\(face.poseName)-\(frame)"
+                    #expect(CursorSprite.resourceName(character: character, face: face, frame: frame) == name)
+                    #expect(CursorAssets.url(character: character, face: face, frame: frame)?.lastPathComponent == "\(name).png")
+                    let image = try #require(CursorAssets.cgImage(character: character, face: face, frame: frame),
+                                             "missing \(name).png")
+                    #expect(image.width == 32 && image.height == 32)
+                    let pixels = try rgba(image)
+                    #expect(pixels.count == 32 * 32 * 4)
+                    var opaque = 0
+                    for i in stride(from: 3, to: pixels.count, by: 4) {
+                        #expect(pixels[i] == 0 || pixels[i] == 255)
+                        if pixels[i] == 255 { opaque += 1 }
+                    }
+                    #expect(opaque > 400, "\(name) should be a full character, not a placeholder")
+                    let h = CursorSprite.hotspot(for: face, character: character)
+                    let at = (Int(h.y) * 32 + Int(h.x)) * 4
+                    #expect(Array(pixels[at..<at + 4]) == hotspotPixel[character]?[face],
+                            "hotspot pixel of \(character.rawValue)/\(face.rawValue) frame \(frame)")
+                    #expect(pixels[(31 * 32 + 31) * 4 + 3] == 0, "\(name) bottom-right corner stays transparent")
+                    frames.append(pixels)
+                    allFrames.append(pixels)
+                }
+                // Real motion: the two frames must differ in a meaningful number of pixels, not a near-duplicate.
+                var changed = 0
+                for p in 0..<(32 * 32) where frames[0][p * 4..<p * 4 + 4] != frames[1][p * 4..<p * 4 + 4] {
+                    changed += 1
+                }
+                #expect(changed >= 40, "\(character.rawValue)/\(face.rawValue) needs real motion between frames")
+            }
+            if let accent = accentPixel[character] {
+                let rest0 = try #require(CursorAssets.cgImage(character: character, face: .resting, frame: 0))
+                let pixels = try rgba(rest0)
+                let at = (accent.y * 32 + accent.x) * 4
+                #expect(Array(pixels[at..<at + 4]) == accent.rgba, "\(character.rawValue) resting accent pixel")
+            }
+            signatures[character] = allFrames
+        }
+        // No two characters share a frame: each is its own original art.
+        for a in CursorCharacter.allCases {
+            for b in CursorCharacter.allCases where a != b {
+                #expect(signatures[a]?[0] != signatures[b]?[0], "\(a.rawValue) and \(b.rawValue) share resting frame 0")
+                #expect(signatures[a]?[3] != signatures[b]?[3], "\(a.rawValue) and \(b.rawValue) share acting frame 1")
+            }
         }
     }
 
@@ -197,6 +444,90 @@ import Testing
         // Transparent source pixels stay transparent around the sprite.
         let corner = (0 * 64 + 63) * 4
         #expect(out[corner + 3] == 0)
+    }
+
+    @MainActor @Test func everyCharacterDrawsCrispAtTwoXInAllThreePoses() throws {
+        _ = NSApplication.shared
+        let poses: [(BuddyState, CursorFace)] = [(.idle, .resting), (.working, .acting), (.listening, .thinking)]
+        for character in CursorCharacter.allCases {
+            for (state, face) in poses {
+                let view = CursorSpriteView(state: state, time: 0, reduceMotion: true, character: character)
+                    .frame(width: 32, height: 32)
+                let rendered = try #require(DrawShots.render(view, size: CGSize(width: 32, height: 32), scale: 2),
+                                            "render failed for \(character.rawValue)/\(face.rawValue)")
+                #expect(rendered.width == 64 && rendered.height == 64)
+                let out = try rgba(rendered)
+                let source = try rgba(try #require(CursorAssets.cgImage(character: character, face: face, frame: 0)))
+                var badBlocks = 0
+                var checked = 0
+                for y in 0..<32 {
+                    for x in 0..<32 {
+                        let o = (y * 32 + x) * 4
+                        guard source[o + 3] == 255 else { continue }
+                        var ok = true
+                        for dy in 0..<2 {
+                            for dx in 0..<2 {
+                                let p = ((y * 2 + dy) * 64 + (x * 2 + dx)) * 4
+                                if out[p + 3] != 255 { ok = false }
+                                for c in 0..<3 where abs(Int(out[p + c]) - Int(source[o + c])) > 1 {
+                                    ok = false
+                                }
+                            }
+                        }
+                        if !ok { badBlocks += 1 }
+                        checked += 1
+                    }
+                }
+                #expect(badBlocks == 0, "\(character.rawValue)/\(face.rawValue) has blended or missing 2×2 blocks")
+                #expect(checked > 400)
+                let corner = (0 * 64 + 63) * 4
+                #expect(out[corner + 3] == 0)
+            }
+        }
+    }
+
+    @MainActor @Test func spriteViewShowsThePickedCharacterAndHoldsFrameZeroWhenStill() throws {
+        _ = NSApplication.shared
+        // Mochi resting frame 1 is shown at the slow rate, frame 0 when Reduce Motion or Paused.
+        let slow = 50.0 / 60.0
+        func render(_ state: BuddyState, at time: Double, reduceMotion: Bool, character: CursorCharacter) throws -> [UInt8] {
+            let view = CursorSpriteView(state: state, time: time, reduceMotion: reduceMotion, character: character)
+                .frame(width: 32, height: 32)
+            let image = try #require(DrawShots.render(view, size: CGSize(width: 32, height: 32), scale: 1))
+            return try rgba(image)
+        }
+        let mochiFrame0 = try rgba(try #require(CursorAssets.cgImage(character: .mochi, face: .resting, frame: 0)))
+        let mochiFrame1 = try rgba(try #require(CursorAssets.cgImage(character: .mochi, face: .resting, frame: 1)))
+        let pipFrame1 = try rgba(try #require(CursorAssets.cgImage(character: .pip, face: .resting, frame: 1)))
+        #expect(try render(.idle, at: 0, reduceMotion: false, character: .mochi) == mochiFrame0)
+        #expect(try render(.idle, at: slow, reduceMotion: false, character: .mochi) == mochiFrame1)
+        #expect(try render(.idle, at: slow, reduceMotion: true, character: .mochi) == mochiFrame0)
+        #expect(try render(.paused, at: slow, reduceMotion: false, character: .mochi) == mochiFrame0)
+        // The character parameter really picks the bundled art (not Lufy's or another character's).
+        #expect(try render(.idle, at: slow, reduceMotion: false, character: .pip) == pipFrame1)
+        #expect(try render(.idle, at: slow, reduceMotion: false, character: .pip) != mochiFrame1)
+    }
+
+    @MainActor @Test func drawShotsSceneDrawsTheSceneCharacterAtItsHotspot() throws {
+        _ = NSApplication.shared
+        let size = CGSize(width: 160, height: 160)
+        let origin = CGPoint(x: 20, y: 20)
+        func render(_ character: CursorCharacter) throws -> [UInt8] {
+            let scene = DrawShots.Scene(items: [], time: 0, companion: CGPoint(x: 110, y: 90),
+                                        companionState: .working, companionCharacter: character)
+            let image = try #require(DrawShots.scene(scene, fixture: nil, size: size, windowOrigin: origin, scale: 1))
+            return try rgba(image)
+        }
+        let lufy = try render(.luffy)
+        let pip = try render(.pip)
+        let mochi = try render(.mochi)
+        // The picked character changes what draw-shots draws (not just the default Lufy sprite).
+        #expect(pip != lufy)
+        #expect(mochi != lufy)
+        #expect(pip != mochi)
+        // The characters put their implement hotspot at different spots at the same target.
+        #expect(CursorSprite.hotspot(for: .working, character: .pip)
+                != CursorSprite.hotspot(for: .working, character: .mochi))
     }
 
     /// Top-down RGBA8 bytes of an image (alpha last, straight/premultiplied

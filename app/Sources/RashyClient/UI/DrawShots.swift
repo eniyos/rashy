@@ -73,15 +73,19 @@ public enum DrawShots {
         public var companion: CGPoint?
         /// Which face the companion shows at `companion`/`flight`.
         public var companionState: BuddyState
+        /// Which companion character is drawn at `companion`/`flight`.
+        public var companionCharacter: CursorCharacter
         public var dark = false
         public init(items: [DrawItem], time: Double = 3, hover: String? = nil, flight: (from: CGPoint, to: CGPoint, progress: Double)? = nil,
-                    companion: CGPoint? = nil, companionState: BuddyState = .working, dark: Bool = false) {
+                    companion: CGPoint? = nil, companionState: BuddyState = .working,
+                    companionCharacter: CursorCharacter = .luffy, dark: Bool = false) {
             self.items = items
             self.time = time
             self.hover = hover
             self.flight = flight
             self.companion = companion
             self.companionState = companionState
+            self.companionCharacter = companionCharacter
             self.dark = dark
         }
     }
@@ -113,8 +117,8 @@ public enum DrawShots {
                                  with: .color(Theme.Palette.ink.opacity(a)))
                     }
                 }
-                let center = CursorSprite.center(for: s.companionState, hotspotAt: tip)
-                BuddyView(state: s.companionState, time: s.time)
+                let center = CursorSprite.center(for: s.companionState, hotspotAt: tip, character: s.companionCharacter)
+                BuddyView(state: s.companionState, time: s.time, character: s.companionCharacter)
                     .position(x: center.x, y: center.y)
             }
         }

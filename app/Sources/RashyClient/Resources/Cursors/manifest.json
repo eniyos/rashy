@@ -1,4 +1,289 @@
 {
+  "characters": {
+    "fenn": {
+      "faces": {
+        "acting": {
+          "frames": [
+            "cursor-fenn-acting-0.png",
+            "cursor-fenn-acting-1.png"
+          ],
+          "height": 32,
+          "hotspot": [
+            4,
+            30
+          ],
+          "rateJiffies": [
+            20,
+            20
+          ],
+          "width": 32
+        },
+        "resting": {
+          "frames": [
+            "cursor-fenn-resting-0.png",
+            "cursor-fenn-resting-1.png"
+          ],
+          "height": 32,
+          "hotspot": [
+            0,
+            0
+          ],
+          "rateJiffies": [
+            50,
+            50
+          ],
+          "width": 32
+        },
+        "thinking": {
+          "frames": [
+            "cursor-fenn-thinking-0.png",
+            "cursor-fenn-thinking-1.png"
+          ],
+          "height": 32,
+          "hotspot": [
+            16,
+            29
+          ],
+          "rateJiffies": [
+            20,
+            20
+          ],
+          "width": 32
+        }
+      },
+      "name": "Fenn",
+      "origin": "original",
+      "provenance": "Original pixel art drawn in-repo for Rashy (app/scripts/generate_companion_cursors.py); no third-party artwork, no third-party licence.",
+      "theme": "Fox wizard"
+    },
+    "luffy": {
+      "faces": {
+        "acting": {
+          "cursor": "1156",
+          "frames": [
+            "cursor-1156-0.png",
+            "cursor-1156-1.png"
+          ],
+          "height": 32,
+          "hotspot": [
+            8,
+            24
+          ],
+          "rateJiffies": [
+            20,
+            20
+          ],
+          "width": 32
+        },
+        "resting": {
+          "cursor": "1162",
+          "frames": [
+            "cursor-1162-0.png",
+            "cursor-1162-1.png"
+          ],
+          "height": 32,
+          "hotspot": [
+            0,
+            0
+          ],
+          "rateJiffies": [
+            50,
+            50
+          ],
+          "width": 32
+        },
+        "thinking": {
+          "cursor": "1155",
+          "frames": [
+            "cursor-1155-0.png",
+            "cursor-1155-1.png"
+          ],
+          "height": 32,
+          "hotspot": [
+            15,
+            25
+          ],
+          "rateJiffies": [
+            20,
+            20
+          ],
+          "width": 32
+        }
+      },
+      "name": "Lufy",
+      "origin": "supplied-ani",
+      "provenance": "User-supplied Windows cursor pack (Lufy by I.Kano, app/Assets/Cursors, decoded by decode_cursors.py); the default companion.",
+      "theme": "Original supplied cursor pack"
+    },
+    "mochi": {
+      "faces": {
+        "acting": {
+          "frames": [
+            "cursor-mochi-acting-0.png",
+            "cursor-mochi-acting-1.png"
+          ],
+          "height": 32,
+          "hotspot": [
+            5,
+            30
+          ],
+          "rateJiffies": [
+            20,
+            20
+          ],
+          "width": 32
+        },
+        "resting": {
+          "frames": [
+            "cursor-mochi-resting-0.png",
+            "cursor-mochi-resting-1.png"
+          ],
+          "height": 32,
+          "hotspot": [
+            0,
+            0
+          ],
+          "rateJiffies": [
+            50,
+            50
+          ],
+          "width": 32
+        },
+        "thinking": {
+          "frames": [
+            "cursor-mochi-thinking-0.png",
+            "cursor-mochi-thinking-1.png"
+          ],
+          "height": 32,
+          "hotspot": [
+            16,
+            29
+          ],
+          "rateJiffies": [
+            20,
+            20
+          ],
+          "width": 32
+        }
+      },
+      "name": "Mochi",
+      "origin": "original",
+      "provenance": "Original pixel art drawn in-repo for Rashy (app/scripts/generate_companion_cursors.py); no third-party artwork, no third-party licence.",
+      "theme": "Strawberry bunny"
+    },
+    "nori": {
+      "faces": {
+        "acting": {
+          "frames": [
+            "cursor-nori-acting-0.png",
+            "cursor-nori-acting-1.png"
+          ],
+          "height": 32,
+          "hotspot": [
+            5,
+            30
+          ],
+          "rateJiffies": [
+            20,
+            20
+          ],
+          "width": 32
+        },
+        "resting": {
+          "frames": [
+            "cursor-nori-resting-0.png",
+            "cursor-nori-resting-1.png"
+          ],
+          "height": 32,
+          "hotspot": [
+            0,
+            0
+          ],
+          "rateJiffies": [
+            50,
+            50
+          ],
+          "width": 32
+        },
+        "thinking": {
+          "frames": [
+            "cursor-nori-thinking-0.png",
+            "cursor-nori-thinking-1.png"
+          ],
+          "height": 32,
+          "hotspot": [
+            16,
+            29
+          ],
+          "rateJiffies": [
+            20,
+            20
+          ],
+          "width": 32
+        }
+      },
+      "name": "Nori",
+      "origin": "original",
+      "provenance": "Original pixel art drawn in-repo for Rashy (app/scripts/generate_companion_cursors.py); no third-party artwork, no third-party licence.",
+      "theme": "Moon owl"
+    },
+    "pip": {
+      "faces": {
+        "acting": {
+          "frames": [
+            "cursor-pip-acting-0.png",
+            "cursor-pip-acting-1.png"
+          ],
+          "height": 32,
+          "hotspot": [
+            3,
+            27
+          ],
+          "rateJiffies": [
+            20,
+            20
+          ],
+          "width": 32
+        },
+        "resting": {
+          "frames": [
+            "cursor-pip-resting-0.png",
+            "cursor-pip-resting-1.png"
+          ],
+          "height": 32,
+          "hotspot": [
+            0,
+            0
+          ],
+          "rateJiffies": [
+            50,
+            50
+          ],
+          "width": 32
+        },
+        "thinking": {
+          "frames": [
+            "cursor-pip-thinking-0.png",
+            "cursor-pip-thinking-1.png"
+          ],
+          "height": 32,
+          "hotspot": [
+            16,
+            29
+          ],
+          "rateJiffies": [
+            20,
+            20
+          ],
+          "width": 32
+        }
+      },
+      "name": "Pip",
+      "origin": "original",
+      "provenance": "Original pixel art drawn in-repo for Rashy (app/scripts/generate_companion_cursors.py); no third-party artwork, no third-party licence.",
+      "theme": "Mint robot"
+    }
+  },
   "cursors": {
     "1155": {
       "ani": "ani1155.ani",
@@ -64,6 +349,7 @@
       "width": 32
     }
   },
+  "defaultCharacter": "luffy",
   "format": "RIFF ACON (Windows animated cursor)",
   "source": "user-supplied"
 }

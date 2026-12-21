@@ -23,7 +23,8 @@ enum OverlayDemo {
         let vf = main.visibleFrame
 
         if args.flags.contains("sheet") || args.options["state"] == "sheet" {
-            let host = NSHostingView(rootView: BuddySheetView())
+            let picked = args.options["character"].flatMap { CursorCharacter(rawValue: $0) } ?? .luffy
+            let host = NSHostingView(rootView: BuddySheetView(character: picked))
             let size = host.fittingSize
             let w = window(NSRect(x: vf.midX - size.width / 2, y: vf.midY - size.height / 2, width: size.width, height: size.height))
             w.contentView = host

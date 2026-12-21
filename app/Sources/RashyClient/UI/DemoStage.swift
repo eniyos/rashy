@@ -57,7 +57,11 @@ public final class DemoCard: ObservableObject {
 
 /// Every buddy state side by side, with its pill, like the design strip.
 public struct BuddySheetView: View {
-    public init() {}
+    public var character: CursorCharacter
+
+    public init(character: CursorCharacter = .luffy) {
+        self.character = character
+    }
     let states: [(BuddyState, String, String)] = [
         (.idle, "Idle", "Resting face, pointer"),
         (.listening, "Listening", "Arms-up, voice rings"),
@@ -77,7 +81,8 @@ public struct BuddySheetView: View {
                         ZStack {
                             Theme.Palette.surfaceSunken
                             VStack(spacing: 14) {
-                                BuddyView(state: s.0, micLevel: 0.45 + 0.35 * sin(t * 5), time: t, breath: 0)
+                                BuddyView(state: s.0, micLevel: 0.45 + 0.35 * sin(t * 5), time: t, breath: 0,
+                                          character: character)
                                     .scaleEffect(1.5)
                                     .frame(width: 48, height: 48)
                                 if s.0 != .idle {

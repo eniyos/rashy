@@ -93,6 +93,7 @@ struct SettingsView: View {
                 }
                 Toggle("Show the companion", isOn: $state.showBuddy)
                 Toggle("Follow my cursor when idle", isOn: $state.followCursor)
+                CompanionPicker(selected: $state.companionCharacter)
                 Toggle("Show Rashy in the Dock", isOn: $state.showInDock)
             }
             Section(header: FormHeader("Drawing on screen")) {
@@ -744,5 +745,59 @@ struct SettingsView: View {
             .padding(20)
             .frame(width: 560, height: 440)
         }
+    }
+}
+
+/// Settings > General: the companion character swatches (preview + name).
+/// Lufy stays the default; the picked character drives every sprite.
+struct CompanionPicker: View {
+    @Binding var selected: CursorCharacter
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Companion").font(T.body).foregroundStyle(P.ink)
+            HStack(spacing: 8) {
+                ForEach(CursorCharacter.allCases) { character in
+                    CompanionSwatch(character: character, selected: character == selected) {
+                        selected = character
+                    }
+                }
+            }
+            Text(selected.blurb).font(T.callout).foregroundStyle(P.ink2)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Companion character")
+    }
+}
+
+private struct CompanionSwatch: View {
+    let character: CursorCharacter
+    let selected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 4) {
+                CursorSpriteView(state: .idle, time: 0, reduceMotion: true, character: character)
+                Text(character.name).font(T.caption).foregroundStyle(P.ink).lineLimit(1)
+            }
+            .frame(width: 68, height: 64)
+            .background(selected ? P.canopySoft : P.elevated)
+            .overlay(Rectangle().stroke(selected ? P.canopy : P.hairline, lineWidth: selected ? 2 : 1))
+            .overlay(alignment: .topTrailing) {
+                if selected {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 12, weight: .bold)).foregroundStyle(P.onAction)
+                        .background(Circle().fill(P.canopy))
+                        .padding(3)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(character.blurb)
+        .accessibilityLabel("\(character.name) companion")
+        .accessibilityHint(character.blurb)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }

@@ -77,6 +77,7 @@ enum Shots {
             app.appearance = NSAppearance(named: argv[i + 1] == "dark" ? .darkAqua : .aqua)
         }
         let state = sample()
+        state.companionCharacter = character(in: argv)
         let w: NSWindow
         switch name {
         case "popover", "popover-demo":
@@ -99,11 +100,13 @@ enum Shots {
             w.contentView = host
         case "settings-safety":
             w = AppWindows.make("settings", state: state, pane: .safety)
+        case "settings-general", "settings-companion":
+            w = AppWindows.make("settings", state: state, pane: .general)
         case "companion":
             // The buddy-state strip, drawn from the same view the overlay
             // demo's sheet uses. OverlayDemo itself is a live window over a
             // stage and still needs `screencapture`; this path does not.
-            let host = NSHostingView(rootView: BuddySheetView())
+            let host = NSHostingView(rootView: BuddySheetView(character: state.companionCharacter))
             let size = host.fittingSize
             w = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: false)
             w.isOpaque = false
@@ -174,6 +177,12 @@ enum Shots {
             DispatchQueue.main.asyncAfter(deadline: .now() + (argv.contains("--hold") ? 120 : 4)) { exit(0) }
         }
         app.run()
+    }
+
+    /// `--character SLUG` picks a companion for the shot; Lufy when absent or unknown.
+    static func character(in argv: [String]) -> CursorCharacter {
+        guard let i = argv.firstIndex(of: "--character"), i + 1 < argv.count else { return .luffy }
+        return CursorCharacter(rawValue: argv[i + 1]) ?? .luffy
     }
 
     /// Sample tasks shaped like the design mock. Never saved to disk.
