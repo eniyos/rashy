@@ -713,7 +713,10 @@ public final class Executor {
 
     func focusedField(_ app: AXNode) -> AXTextField? {
         if let provider = focusedTextFieldProvider { return provider(app) }
-        guard let node = [app.focused, lastFocused].compactMap({ $0 }).first(where: { $0.isText && $0.pid == app.pid }) else {
+        // A browser page's app-level focus is AXWebArea: resolve the focused
+        // control inside it so AX insertion and read-back work there too.
+        guard let node = [app.focused, lastFocused].compactMap({ $0 }).compactMap({ $0.resolvedWebFocus() })
+            .first(where: { $0.isText && $0.pid == app.pid }) else {
             return nil
         }
         return AXTextField(node)

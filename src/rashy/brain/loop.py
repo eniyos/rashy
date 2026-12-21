@@ -1263,7 +1263,7 @@ class Brain:
             and self._pointer_at is not None
         ):
             out.append(self._hit(*self._pointer_at))
-        elif focus_key or (v == "type" and any(c in a["text"] for c in " \n\r")):
+        elif focus_key or v == "type":
             out += self._focused()
         targets = [e for e in out if e]
         # Planned state after this line.
@@ -1290,7 +1290,13 @@ class Brain:
             elif v in ("el_focus", "el_type"):
                 self._focus = a.get("element")
             elif v == "type":
-                pass  # typing stays in the focused element
+                # Typing stays in the focused element: remember a known text
+                # focus (from the plan or the client report) so Space, Return
+                # or more typing later in this turn still knows it. A control
+                # character in the text already cleared it above.
+                known = next((e for e in reversed(targets) if e.get("role") in TEXT_ROLES), None)
+                if known is not None:
+                    self._focus = known
             elif v in ("el_press", "click", "double") or focus_key:
                 # A text field keeps focus once clicked; a button may open a
                 # dialog whose default button takes it.

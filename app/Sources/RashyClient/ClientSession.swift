@@ -188,6 +188,7 @@ public final class ClientSession {
     var lastRanCmd: String?  // cmd_id of the last command this client finished
     var seenCmds = SeenCommands()  // each cmd_id runs once per session
     var readingFocus = false
+    var focusReadAgain = false  // another read was asked for while one was in flight
     var stateTimer: Timer?
     /// The brain answered session.created and, for the brain the app
     /// started, proved it holds the owner token. Until then nothing leaves
@@ -1387,7 +1388,36 @@ public final class ClientSession {
         publishState(force: true)
     }
 
-    func publishState(force: Bool = false) {
+    /// Start one off-thread focus read for the app AX may read (the target,
+    /// else the frontmost app). The result is tagged with the last command
+    /// that had run when the read started (`after_cmd`) and published at once
+    /// on change, not left to the next 0.5 s state tick. A request while a
+    /// read is in flight asks for one more read when it finishes.
+    func startFocusRead() {
+        guard AXPermission.trusted else { return }
+        guard !readingFocus else {
+            focusReadAgain = true
+            return
+        }
+        readingFocus = true
+        let app = AXSearch.app(target: config.targetApp, bound: capturer?.bound)
+        let after = lastRanCmd
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let f = AXSearch.focus(of: app)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.lastFocus = f
+                self.lastFocusAfter = after
+                self.readingFocus = false
+                let again = self.focusReadAgain
+                self.focusReadAgain = false
+                if again { self.startFocusRead() }
+                self.publishState(force: true, readFocus: false)
+            }
+        }
+    }
+
+    func publishState(force: Bool = false, readFocus: Bool = true) {
         guard mayTalk else { return }
         let issue = captureIssue()
         let issueChanged = !captureIssueReported || issue != lastCaptureIssue
@@ -1420,19 +1450,7 @@ public final class ClientSession {
         // Each read carries the last command that had run when it started
         // (`after_cmd`): the brain discards a read that a later focus-moving
         // command may have made stale, however late the read arrives.
-        if AXPermission.trusted, !readingFocus {
-            readingFocus = true
-            let app = AXSearch.app(target: config.targetApp, bound: capturer?.bound)
-            let after = lastRanCmd
-            DispatchQueue.global(qos: .utility).async { [weak self] in
-                let f = AXSearch.focus(of: app)
-                DispatchQueue.main.async {
-                    self?.lastFocus = f
-                    self?.lastFocusAfter = after
-                    self?.readingFocus = false
-                }
-            }
-        }
+        if readFocus { startFocusRead() }
         let focus = lastFocus
         var s = ClientState(held: executor.held.names, frontmostApp: frontName, pointerX: p.x.rounded(), pointerY: p.y.rounded(),
                             axFocus: focus.map { ($0.role, $0.title) }, focusContext: focus?.context,
@@ -1916,6 +1934,8 @@ public final class ClientSession {
         events.commandDone(cmd, out)
         if !queue.isEmpty {
             DispatchQueue.main.async { [weak self] in self?.pump() }
+        } else {
+            startFocusRead()  // read focus after the command now, not at the next timer tick
         }
     }
 

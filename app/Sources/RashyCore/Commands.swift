@@ -193,12 +193,57 @@ public enum CommandParser {
         return out
     }
 
-    static func clean(_ line: String) -> String {
-        var s = line
-        for (a, b) in [("“", "\""), ("”", "\""), ("„", "\""), ("‘", "'"), ("’", "'")] {
-            s = s.replacingOccurrences(of: a, with: b)
+    static func normalizeTypedText(_ text: String) -> String {
+        guard let first = text.first else { return text }
+        let close: Character
+        let quote: Character
+        switch first {
+        case "“": close = "”"; quote = "\""
+        case "‘": close = "’"; quote = "'"
+        default: return text
         }
-        s = s.trimmingCharacters(in: .whitespaces)
+        if text.count >= 2, text.last == close {
+            return String(quote) + String(text.dropFirst().dropLast()) + String(quote)
+        }
+        return String(quote) + String(text.dropFirst())
+    }
+
+    /// Normalize smart quotes as syntax without rewriting punctuation the
+    /// user asked to type (don’t, “quoted” inside a typed string).
+    static func smart(_ line: String) -> String {
+        let map: [Character: Character] = ["“": "\"", "”": "\"", "„": "\"", "‘": "'", "’": "'"]
+        let letters = line.prefix { $0.isLetter || $0 == "_" }
+        let verb = letters.lowercased()
+        guard verb == "type" || verb == "write" else {
+            return String(line.map { map[$0] ?? $0 })
+        }
+        var rest = String(line[letters.endIndex...])
+        if let next = rest.first, next.isNumber { return String(line.map { map[$0] ?? $0 }) }
+        var lead = String(rest.prefix { $0.isWhitespace })
+        rest = String(rest.dropFirst(lead.count))
+        if rest.hasPrefix(":") {
+            rest.removeFirst()
+            let gap = String(rest.prefix { $0.isWhitespace })
+            rest.removeFirst(gap.count)
+            lead += ":" + gap
+        } else if let m = rest.range(of: #"^#(\d{1,6})\b"#, options: .regularExpression) {
+            let number = rest[m]
+            rest = String(rest[m.upperBound...])
+            let gap = String(rest.prefix { $0.isWhitespace })
+            rest.removeFirst(gap.count)
+            lead += number + gap
+            if rest.hasPrefix(":") {
+                rest.removeFirst()
+                let cgap = String(rest.prefix { $0.isWhitespace })
+                rest.removeFirst(cgap.count)
+                lead += ":" + cgap
+            }
+        }
+        return String(line.prefix(letters.count)) + lead + normalizeTypedText(rest)
+    }
+
+    static func clean(_ line: String) -> String {
+        var s = line.trimmingCharacters(in: .whitespaces)
         // strip one prefix: bullets, "1." / "1)", or backticks
         if let r = s.range(of: #"^(?:[-*•>]+\s*|\d+[.)]\s+|`+)"#, options: .regularExpression) {
             s.removeSubrange(r)
@@ -211,7 +256,7 @@ public enum CommandParser {
         {
             s = String(s[..<open]) + " " + String(s[s.index(after: open)..<close])
         }
-        return s
+        return smart(s)
     }
 
     static func isNumber(_ t: String) -> Bool {

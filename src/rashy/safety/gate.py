@@ -1443,7 +1443,16 @@ SAFE_KEYS = {"up", "down", "left", "right", "tab", "escape", "pageup", "pagedown
 # and "document" from Windows UIA and Linux AT-SPI). Return in one can send a
 # message, submit a form or post: a chat composer is a text area like any
 # other (dev #353).
-TEXT_INPUT_ROLES = {"AXTextField", "AXTextArea", "AXSearchField", "AXComboBox", "field", "combobox", "document"}
+TEXT_INPUT_ROLES = {
+    "AXTextField",
+    "AXTextArea",
+    "AXSearchField",
+    "AXComboBox",
+    "AXSecureTextField",
+    "field",
+    "combobox",
+    "document",
+}
 # Single-line inputs, where a search or address field's Return only searches
 # or opens the address. A text area or document is never one of these.
 SINGLE_LINE_ROLES = {"AXTextField", "AXSearchField", "AXComboBox", "field", "combobox"}
@@ -1453,6 +1462,57 @@ SINGLE_LINE_ROLES = {"AXTextField", "AXSearchField", "AXComboBox", "field", "com
 # and Firefox's placeholder. Compared lowercase.
 ADDRESS_BAR_IDS = frozenset({"web_browser_address_and_search_field", "urlbar-input"})
 ADDRESS_BAR_NAMES = frozenset({"address and search bar", "search or enter address"})
+# Browsers (macOS bundle ids, lowercase) whose web pages report a search box
+# without the AXSearchField subrole (Chromium often reports AXComboBox
+# "Search query" or AXTextField "Search"). Return in a search box submits
+# the site's search; it does not send a message. Only a browser bundle id
+# the client reports, a single-line field, a search-like name and none of
+# the chat/send/credential words qualify; every other text input still asks.
+BROWSER_APPS = frozenset(
+    {
+        "com.apple.safari",
+        "com.google.chrome",
+        "com.google.chrome.beta",
+        "com.google.chrome.dev",
+        "com.google.chrome.canary",
+        "org.chromium.chromium",
+        "org.mozilla.firefox",
+        "org.mozilla.firefoxdeveloperedition",
+        "org.mozilla.nightly",
+        "com.microsoft.edgemac",
+        "com.microsoft.edgemac.beta",
+        "com.microsoft.edgemac.dev",
+        "com.microsoft.edgemac.canary",
+        "com.brave.browser",
+        "com.brave.browser.beta",
+        "com.brave.browser.nightly",
+        "company.thebrowser.browser",  # Arc
+        "com.vivaldi.vivaldi",
+        "com.operasoftware.opera",
+        "com.operasoftware.operagx",
+    }
+)
+BROWSER_SEARCH_NAME = re.compile(r"(?i)\b(search|find|query|google|bing|duckduckgo|youtube|look ?up)\b")
+BROWSER_NOT_SEARCH = re.compile(
+    r"(?i)\b(chat|message|messages|reply|comment|comments|post|send|compose|mail|email|password|"
+    r"passcode|passphrase|sign in|log in|credit|card|payment|cvv|cvc|otp|pin)\b"
+)
+
+
+def is_secure_field(el: object) -> bool:
+    """A password field: its role or subrole names AXSecureTextField (or any
+    other secure role). Typing into one always asks, whatever it is called."""
+    if not isinstance(el, dict):
+        return False
+    return "secure" in f"{el.get('role') or ''} {el.get('subrole') or ''}".lower()
+
+
+def is_typing_field(el: object) -> bool:
+    """A positively identified non-secure text input: where typed text is
+    ordinary input. A button, link, icon or unknown role is not one."""
+    if not isinstance(el, dict) or is_secure_field(el):
+        return False
+    return str(el.get("role") or "") in TEXT_INPUT_ROLES
 
 
 def presses_return(cmd: Command) -> bool:
@@ -1469,6 +1529,8 @@ def search_or_address_field(el: dict) -> bool:
     (ADDRESS_BAR_IDS, ADDRESS_BAR_NAMES): its Return searches or loads, it
     does not send. A field merely named like one ("Email address", "Search
     notes") is a form field and asks."""
+    if is_secure_field(el):
+        return False
     role = str(el.get("role") or "")
     if role == "AXSearchField":
         return True
@@ -1567,15 +1629,34 @@ def editor_text_area(el: dict, app: str | None) -> bool:
     return True
 
 
+def browser_search_field(el: dict, app: str | None) -> bool:
+    """A browser page's single-line search box: in a browser bundle id the
+    client reports, a search-like name, and nothing around it that names a
+    chat, message, send or credential field. Return there searches; the
+    field itself must still be a non-secure text input."""
+    if (app or "").lower() not in BROWSER_APPS or str(el.get("role") or "") not in SINGLE_LINE_ROLES:
+        return False
+    if not is_typing_field(el) or element_dialog(el):
+        return False
+    names = element_names(el)
+    around = element_surroundings(el)
+    if any(BROWSER_NOT_SEARCH.search(n.replace("_", " ")) for n in around):
+        return False
+    if any(risky(n) or sensitive_floor_field(n) for n in names):
+        return False
+    return any(BROWSER_SEARCH_NAME.search(n.replace("_", " ")) for n in names)
+
+
 def return_may_send(el: object, app: str | None = None) -> bool:
     """A text input whose Return can send or submit: every text input but a
-    single-line search or address field and, with `app` (the bundle id of the
-    app it is in), a text area or document in an editor app."""
+    single-line search or address field, a search box in a browser page
+    (browser_search_field), and with `app` (the bundle id of the app it is
+    in), a text area or document in an editor app."""
     if not isinstance(el, dict):
         return False
     if str(el.get("role") or "") not in TEXT_INPUT_ROLES or search_or_address_field(el):
         return False
-    return not editor_text_area(el, app)
+    return not editor_text_area(el, app) and not browser_search_field(el, app)
 
 
 def is_focus_key(cmd: Command) -> bool:
@@ -2131,6 +2212,10 @@ class SafetyGate:
             return f"target is {under}"
         for el in SafetyGate._elements(cmd, targets):
             names = element_names(el)
+            if typed and is_secure_field(el):
+                return f"target is {element_describe(el)}"
+            if typed and cmd.verb == "el_type" and not is_typing_field(el):
+                return f"target is {element_describe(el)}"
             if any(risky(n) for n in names):
                 return f"target is {element_describe(el)}"
             if typed and any(sensitive_floor_field(n) for n in names):
@@ -2265,18 +2350,29 @@ class SafetyGate:
                 return Verdict("allow", f"fast path: {why}", None, 0.0, "fast path", fast=True)
             score, ms, backend = await self.risk(cmd, frame, context, under, targets)
             floor = self.floor(cmd, under, targets)
+            if not floor and cmd.verb in TEXT_VERBS and not command_element(cmd) and targets:
+                # Typing goes wherever focus is. A known focus that is not a
+                # non-secure text input (a button, link, web area...) is no
+                # place to type: asks, like unknown focus does.
+                bad = next((el for el in targets if not is_typing_field(el)), None)
+                if bad is not None:
+                    if str(bad.get("role") or ""):
+                        floor = f"the focused element is {element_describe(bad)}, not a text field"
+                    else:
+                        floor = "the focused element is unknown"
             if not floor and presses_focus(cmd) and not command_element(cmd) and not targets and not under:
                 floor = "the focused element is unknown"
             if not floor and presses_return(cmd):
                 # A known text field with focus is no reason to trust the
                 # score: Return in a chat composer sends, and a low score let
                 # it run (dev #353). It asks like unknown focus does, unless
-                # the field is a single-line search or address field, or a
-                # plain Return (Shift at most) in a document or text area of
-                # an editor app the client named.
+                # the field is a single-line search or address field, a search
+                # box of a browser page the client named, or a plain Return
+                # (Shift at most) in a document or text area of an editor app
+                # the client named.
                 plain = self.keys_down(cmd, held) <= {"return", "shift"}
-                editor = app if plain and self.platform == "macos" else None
-                field = next((el for el in self._elements(cmd, targets) if return_may_send(el, editor)), None)
+                return_app = app if plain and self.platform == "macos" else None
+                field = next((el for el in self._elements(cmd, targets) if return_may_send(el, return_app)), None)
                 if field is not None:
                     # Worded so the confirmation names it (dispatch.ask).
                     floor = f"the focused element is {element_describe(field)}, where Return may send"

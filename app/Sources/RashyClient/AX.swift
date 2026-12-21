@@ -186,6 +186,99 @@ public struct AXNode: CustomStringConvertible {
     }
 }
 
+/// Resolves a web page's focused control when the app reports only its page
+/// (`AXWebArea`), as Chromium browsers and Electron apps do. Without this the
+/// safety gate sees the page (not a text input) or nothing, and typing with
+/// spaces into a search box is treated as unknown focus while the brain has
+/// no idea which field is ready. Mirrors `SecureFieldMask.webFocus`: ask each
+/// page and frame for its focused element, then for the element at the caret,
+/// lift a caret inside a field up to its enclosing control (at most three
+/// parents), and fail closed to nil when the page has no exposed children,
+/// frames nest past four levels, or nothing control-like is focused. Pure
+/// over closures so tests need no live Accessibility tree.
+public enum WebFocusResolver {
+    public static func resolve<N>(
+        top: N,
+        role: (N) -> String,
+        focused: (N) -> N?,
+        caret: (N) -> N?,
+        parent: (N) -> N?,
+        childCount: (N) -> Int?,
+        same: (N, N) -> Bool,
+        isControl: (N) -> Bool,
+        isSecure: (N) -> Bool
+    ) -> N? {
+        func lift(_ e: N) -> N? {
+            var cur = e
+            for _ in 0..<3 {
+                if isControl(cur) || isSecure(cur) { return cur }
+                guard let p = parent(cur), role(p) != "AXWebArea" else { break }
+                cur = p
+            }
+            return isControl(cur) || isSecure(cur) ? cur : nil
+        }
+        guard role(top) == "AXWebArea" else { return top }
+        var area = top
+        for _ in 0..<4 {
+            guard let count = childCount(area), count > 0 else { return nil }
+            var inner: N?
+            if let f = focused(area), !same(f, area) {
+                if role(f) != "AXWebArea" {
+                    if let hit = lift(f) { return hit }
+                } else {
+                    inner = f
+                }
+            }
+            if let c = caret(area), !same(c, area), role(c) != "AXWebArea" {
+                if let hit = lift(c) { return hit }
+            }
+            guard let next = inner else { return nil }
+            area = next
+        }
+        return nil
+    }
+}
+
+extension AXNode {
+    /// The focused control, resolving a web page's `AXWebArea` to its focused
+    /// control (`WebFocusResolver`); nil when a page's focus cannot be
+    /// resolved. Never reads a field's value.
+    public func resolvedWebFocus() -> AXNode? {
+        func timed(_ n: AXNode) -> AXNode {
+            AXUIElementSetMessagingTimeout(n.element, 0.1)
+            return n
+        }
+        func childCount(_ n: AXNode) -> Int? {
+            (n.attr(kAXChildrenAttribute) as? [AXUIElement])?.count
+        }
+        func pageFocused(_ n: AXNode) -> AXNode? {
+            guard let v = n.attr(kAXFocusedUIElementAttribute), CFGetTypeID(v) == AXUIElementGetTypeID() else { return nil }
+            return timed(AXNode(v as! AXUIElement))
+        }
+        func caret(_ n: AXNode) -> AXNode? {
+            var range: CFTypeRef?
+            let err = AXUIElementCopyAttributeValue(n.element, "AXSelectedTextMarkerRange" as CFString, &range)
+            guard err == .success, let range, CFGetTypeID(range) == AXTextMarkerRangeGetTypeID() else { return nil }
+            let start = AXTextMarkerRangeCopyStartMarker(range as! AXTextMarkerRange)
+            var el: CFTypeRef?
+            let e2 = AXUIElementCopyParameterizedAttributeValue(n.element, "AXUIElementForTextMarker" as CFString, start, &el)
+            guard e2 == .success, let el, CFGetTypeID(el) == AXUIElementGetTypeID() else { return nil }
+            return timed(AXNode(el as! AXUIElement))
+        }
+        return WebFocusResolver.resolve(
+            top: self,
+            role: { $0.role },
+            focused: pageFocused(_:),
+            caret: caret(_:),
+            parent: { $0.parent.map(timed) },
+            childCount: childCount(_:),
+            same: { CFEqual($0.element, $1.element) },
+            isControl: { AXNode.textRoles.contains($0.role) || AXNode.pressRoles.contains($0.role) },
+            isSecure: { ElementContext.isSecure(role: $0.role, subrole: $0.subrole) }
+        )
+    }
+}
+
 public enum AXPermission {
     public static var trusted: Bool { AXIsProcessTrusted() }
 
