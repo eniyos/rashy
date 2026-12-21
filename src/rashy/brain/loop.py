@@ -169,12 +169,16 @@ def capture_issue_text(reason):
     """What the app's frames_unavailable reason means for the user, or None."""
     if not reason:
         return None
-    return CAPTURE_ISSUE_TEXT.get(reason) or f"The app cannot send screen frames ({reason}); check the Mac and try again."
+    return (
+        CAPTURE_ISSUE_TEXT.get(reason) or f"The app cannot send screen frames ({reason}); check the Mac and try again."
+    )
 
 
 def no_frames_error(reason=None):
     """The planner's no-frame error, naming the client's reason when it gave one."""
     return capture_issue_text(reason) or NO_FRAMES_ERROR
+
+
 # Summary language that admits the requested outcome did not happen. A done
 # with such a summary is not success even when the verifier cannot see pixels
 # (the offline local checker answers every step_done with 0.5).

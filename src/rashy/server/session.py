@@ -23,7 +23,7 @@ from ..audio.early import EarlyTranscriber, early_enabled
 from ..audio.stt import AudioTooLong, MissingSTTKey, SpeechOff, make_stt, voice_stays_local
 from ..audio.utterance import clean_transcript, heard_speech, is_stop, strip_wake
 from ..brain import BrainConfig
-from ..brain.loop import REFUSED_STUCK, capture_issue_text, no_frames_error
+from ..brain.loop import REFUSED_STUCK, capture_issue_text
 from ..brain.prompt import BACKGROUND_HINT
 from ..commands import PIXELS
 from ..config import split_spec
@@ -1209,8 +1209,11 @@ class Session:
         frames right now, absent once frames can be sent again."""
         reason = self._check_frames_unavailable(reason)
         if reason is None:
-            self.frames_unavailable = None
-            self.ring.notify()
+            if self.frames_unavailable is not None:
+                self.frames_unavailable = None
+                self.ring.notify()
+            return
+        if self.frames_unavailable is not None and self.frames_unavailable[0] == reason:
             return
         since = self.frames_unavailable[1] if self.frames_unavailable else self.clock.now()
         self.frames_unavailable = (reason, since)

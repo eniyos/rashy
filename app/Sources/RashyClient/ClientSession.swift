@@ -1115,8 +1115,9 @@ public final class ClientSession {
     /// True when capture start failed for a reason other than the screen state
     /// (Private mode without its target window, or a stream error).
     var captureStartFailure = false
-    /// How long a running capture may deliver no frame before it is reported.
-    public static let captureStallAfter: TimeInterval = 3.0
+    /// How long a running capture may deliver no frame before it is reported:
+    /// the same window that makes a frame stale proof for readiness.
+    public static let captureStallAfter: TimeInterval = InputReadiness.framesSeenWindow
     var captureIssueReported = false
     var lastCaptureIssue: InputReadiness.CaptureIssue?
 
@@ -1135,7 +1136,7 @@ public final class ClientSession {
         }
         if framesHeld != nil || captureStartFailure { return nil }
         let since = lastScreenFrameAt ?? started
-        return now.timeIntervalSince(since) >= Self.captureStallAfter ? .framesMissing : nil
+        return now.timeIntervalSince(since) > Self.captureStallAfter ? .framesMissing : nil
     }
 
     func heldFrames(_ why: SecureFieldMask.Hold?, since: Double) {

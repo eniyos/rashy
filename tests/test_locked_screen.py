@@ -117,6 +117,7 @@ def test_instant_no_frames_names_the_client_reason(reason, expected):
 def test_instant_without_a_client_reason_keeps_the_old_message():
     async def run():
         async with client("background", with_frame=False) as (ws, s):
+
             async def no_frames(timeout=5.0):
                 return None
 
@@ -140,8 +141,7 @@ def test_planner_locked_screen_says_unlock_and_never_plans(monkeypatch, stale_fr
             await send(ws, "input.text.append", text="take a screenshot")
             _, events = await until_event(
                 ws,
-                lambda e: e["type"] == "error"
-                or (e["type"] == "task.updated" and e["data"].get("state") == "stopped"),
+                lambda e: e["type"] == "error" or (e["type"] == "task.updated" and e["data"].get("state") == "stopped"),
                 timeout=2,
             )
             errors = [e["data"]["message"] for e in events if e["type"] == "error"]
@@ -159,6 +159,7 @@ def test_planner_without_a_client_reason_keeps_the_old_message(monkeypatch):
 
     async def run():
         async with client("dry-run", with_frame=False) as (ws, s):
+
             async def no_frames(timeout=5.0):
                 return None
 
@@ -205,7 +206,10 @@ def test_unlocking_and_new_frames_run_requests_again():
 def test_reason_texts_and_fallbacks():
     assert capture_issue_text(LOCKED) == LOCKED_MESSAGE
     assert capture_issue_text(None) is None
-    assert capture_issue_text("future_reason") == "The app cannot send screen frames (future_reason); check the Mac and try again."
+    assert (
+        capture_issue_text("future_reason")
+        == "The app cannot send screen frames (future_reason); check the Mac and try again."
+    )
     assert no_frames_error(LOCKED) == LOCKED_MESSAGE
     assert no_frames_error(None).startswith("no frames captured (Screen Recording permission?")
 
@@ -239,3 +243,16 @@ def test_doctor_surfaces_capture_issue_instead_of_false_all_clear():
     lines, fixes = app_status.report(status, None, now=1_800_000_000.0)
     assert any("Capture" in line and "LOCKED" in line for line in lines)
     assert fixes == ["Rashy.app cannot see the screen: the Mac's screen is locked. Unlock your Mac and try again."]
+
+
+def test_fresh_refuses_a_stale_frame_when_the_screen_cannot_send_frames():
+    async def run():
+        async with client("background") as (ws, s):
+            s.fresh_after = s.clock.now()
+            await state(ws, frames_unavailable=LOCKED)
+            with pytest.raises(ValueError, match="screen is locked"):
+                await s.fresh()
+            with pytest.raises(ValueError, match="screen is locked"):
+                await s.fresh(allow_held=True)
+
+    asyncio.run(run())
