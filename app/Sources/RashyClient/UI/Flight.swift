@@ -1,9 +1,10 @@
 import CoreGraphics
 import Foundation
 
-/// The Drop's flight from S to T: a quadratic Bezier that always arcs over
-/// (up the screen) to the target of an action. Coordinates are
-/// Quartz global points (Y down). Pure math, unit tested.
+/// Flight: a quadratic Bezier that always arcs over (up the screen) to the
+/// target of an action. Coordinates are Quartz global points (Y down). The
+/// target is the companion's logical tip: the sprite hotspot lands on it.
+/// Pure math, unit tested.
 public struct Flight: Equatable, Sendable {
     public var start: CGPoint
     public var control: CGPoint
@@ -41,12 +42,12 @@ public struct Flight: Equatable, Sendable {
                 y: 2 * (1 - e) * (control.y - start.y) + 2 * e * (end.y - control.y))
     }
 
-    /// Position, tilt (degrees) and scale of the Drop at `time`.
+    /// Position, tilt (degrees) and scale of the companion at `time`.
     public func pose(at time: Double) -> (point: CGPoint, tilt: Double, scale: Double) {
         let u = progress(at: time)
         let e = Self.easeInOutCubic(u)
         let tan = tangent(e)
-        // Rotate toward travel; the Drop's tip points up-left (-135 deg) at rest.
+        // Rotate toward travel (resting heading is up-left, -135 deg).
         var angle = atan2(tan.y, tan.x) * 180 / .pi + 135
         while angle > 180 { angle -= 360 }
         while angle < -180 { angle += 360 }

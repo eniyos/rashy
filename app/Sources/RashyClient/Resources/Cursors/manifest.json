@@ -1,0 +1,69 @@
+{
+  "cursors": {
+    "1155": {
+      "ani": "ani1155.ani",
+      "author": null,
+      "frames": [
+        "cursor-1155-0.png",
+        "cursor-1155-1.png"
+      ],
+      "headerJifRate": 10,
+      "height": 32,
+      "hotspot": [
+        15,
+        25
+      ],
+      "rateJiffies": [
+        20,
+        20
+      ],
+      "sha256": "13957386f94891803a319a4f20cd6659f09d7ed0f131e1d5f9f489e247a925fc",
+      "title": null,
+      "width": 32
+    },
+    "1156": {
+      "ani": "ani1156.ani",
+      "author": "I.Kano",
+      "frames": [
+        "cursor-1156-0.png",
+        "cursor-1156-1.png"
+      ],
+      "headerJifRate": 10,
+      "height": 32,
+      "hotspot": [
+        8,
+        24
+      ],
+      "rateJiffies": [
+        20,
+        20
+      ],
+      "sha256": "8aefa0d2106e6854a7f4f2f451f2373c9fae33b0a0cfd81b0d841e6e916c6e19",
+      "title": "Lufy",
+      "width": 32
+    },
+    "1162": {
+      "ani": "ani1162.ani",
+      "author": "I.Kano",
+      "frames": [
+        "cursor-1162-0.png",
+        "cursor-1162-1.png"
+      ],
+      "headerJifRate": 10,
+      "height": 32,
+      "hotspot": [
+        0,
+        0
+      ],
+      "rateJiffies": [
+        50,
+        50
+      ],
+      "sha256": "05c4453de5fd3484f4472061daa4ca9b8ceab19d90d2ba240dcc2bf31dec9e30",
+      "title": "Lufy",
+      "width": 32
+    }
+  },
+  "format": "RIFF ACON (Windows animated cursor)",
+  "source": "user-supplied"
+}

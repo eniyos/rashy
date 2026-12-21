@@ -128,6 +128,13 @@ make_app() {
     cp ../src/rashy/model_picks.json "$app/Contents/Resources/model_picks.json"
     # Plain license text, shown from Settings > About and shipped with the app.
     cp ../LICENSE ../NOTICE "$app/Contents/Resources/"
+    # SwiftPM resource bundle (companion cursor PNG frames), found via Bundle.module.
+    if [ -d "$BIN/Rashy_RashyClient.bundle" ]; then
+      cp -R "$BIN/Rashy_RashyClient.bundle" "$app/Contents/Resources/"
+    else
+      echo "error: missing $BIN/Rashy_RashyClient.bundle" >&2
+      exit 1
+    fi
   fi
   printf 'APPL????' > "$app/Contents/PkgInfo"
   if [ -n "$SIGN_ID" ]; then
@@ -144,6 +151,11 @@ make_app "Rashy" RashyApp Resources/Rashy-Info.plist Resources/Rashy.entitlement
 make_app "FixtureApp" FixtureApp Resources/FixtureApp-Info.plist Resources/FixtureApp.entitlements
 # Headless client next to the apps, same signature.
 cp "$BIN/rashy-client" "$OUT/rashy-client"
+# Its own SwiftPM resource bundle (cursor frames) travels beside it.
+if [ -d "$BIN/Rashy_RashyClient.bundle" ]; then
+  rm -rf "$OUT/Rashy_RashyClient.bundle"
+  cp -R "$BIN/Rashy_RashyClient.bundle" "$OUT/Rashy_RashyClient.bundle"
+fi
 if [ -n "$SIGN_ID" ]; then
   sign --force --options runtime "$TIMESTAMP" --sign "$SIGN_ID" "$OUT/rashy-client"
 else

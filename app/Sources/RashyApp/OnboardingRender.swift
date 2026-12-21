@@ -85,7 +85,10 @@ enum OnboardingRender {
             s.voiceOn = true
         },
         Shot(name: "4-practice", step: .practice),
+        Shot(name: "4-practice-asked", step: .practice, guide: .asked),
+        Shot(name: "4-practice-clickfield", step: .practice, guide: .clickField),
         Shot(name: "4-practice-typing", step: .practice, guide: .typing),
+        Shot(name: "4-practice-presssearch", step: .practice, guide: .pressSearch),
         Shot(name: "4-practice-done", step: .practice, guide: .done),
     ]
 

@@ -169,7 +169,8 @@ public enum Theme {
     }
 }
 
-/// What the Drop shows. One mapping from protocol labels, in one place.
+/// What the companion shows. One mapping from protocol labels, in one place.
+/// The state → cursor-face table lives in `CursorSprite.face(for:)`.
 public enum BuddyState: String, CaseIterable, Sendable {
     case idle, listening, thinking, working, waiting, paused, error, done
 
