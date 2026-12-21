@@ -77,7 +77,7 @@ make app                      # Python brain in .venv and app/build/Rashy.app
 open app/build/Rashy.app
 ```
  
-**Windows and Linux (preview).** An unsigned Windows MSI and a Linux AppImage are on the [releases page](https://github.com/eniyos/rashy/releases/latest). Auto-update is off in this build: Rashy will not install an update it cannot verify.
+**Windows and Linux (preview).** An unsigned Windows MSI and a Linux AppImage are on the [releases page](https://github.com/eniyos/rashy/releases/latest). Auto-update accepts only a newer release whose manifest is signed by Rashy's offline update key. Builds now ship that public key; v0.3.0 has no signed manifest, so Check for Updates reports no verified update, and the signed manifest is attached starting with v0.3.1. See [docs/update-signing.md](docs/update-signing.md) for the release runbook.
  
 ## Quick start
  
