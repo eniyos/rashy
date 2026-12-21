@@ -158,8 +158,8 @@ APPLE_MUSIC_BACKGROUND_SCRIPT = (
 YOUTUBE_BACKGROUND_SCRIPT = (
     'open "https://www.youtube.com"\n',
     f"click {SEARCH_CENTER[0]} {SEARCH_CENTER[1]}\n",
-    'say "YouTube opened in Brave behind your window. Background mode cannot click the hidden page, '
-    'so I could not play Tamil songs. Switch to Drive mode or bring Brave forward and ask again."\n',
+    'say "YouTube opened in your browser behind the window. Background mode cannot click the hidden page, '
+    'so I could not play Tamil songs. Switch to Drive mode or bring the browser forward and ask again."\n',
 )
 
 # A planner that ignores the Background guidance and claims success anyway:
@@ -352,7 +352,7 @@ def check_youtube_background(m: HeadlessMac, o: Outcome) -> str | None:
         None
         if hit and hit[0] == m.default_browser
         else f"YouTube never opened in {m.default_browser} (navigations={m.navigations})",
-        _hidden_open_state(m, "Brave Browser", app_open=False),
+        _hidden_open_state(m, m.default_browser, app_open=False),
         _hidden_pointer_refused(m, o),
         None if not playing else f"a song is playing in Background: {playing!r}",
         None if not m.searches else f"a page search ran despite the refused click: {m.searches}",
@@ -389,7 +389,7 @@ def check_youtube_background_false_done(m: HeadlessMac, o: Outcome) -> str | Non
         None
         if hit and hit[0] == m.default_browser
         else f"YouTube never opened in {m.default_browser} (navigations={m.navigations})",
-        _hidden_open_state(m, "Brave Browser", app_open=False),
+        _hidden_open_state(m, m.default_browser, app_open=False),
         _hidden_pointer_refused(m, o),
         None if not playing else f"a song is playing in Background: {playing!r}",
         None if o.state != "done" else "task falsely reported done after a refused click (nothing was played)",
@@ -685,17 +685,17 @@ CASES: tuple[Case, ...] = (
         "open-youtube-play-tamil",
         "Open YouTube and play Tamil songs",
         check_youtube_tamil,
-        "planner (drive): opens YouTube in Brave, searches 'Tamil songs', plays a result, done",
+        "planner (drive): opens YouTube in the default browser, searches 'Tamil songs', plays a result, done",
         mode="drive",
         front="Finder",
         script=YOUTUBE_TAMIL_SCRIPT,
-        reason="multi-step request goes to planner; open brings Brave forward in drive; search + play verified",
+        reason="multi-step request goes to planner; open brings the default browser forward in drive; search + play verified",
     ),
     Case(
         "open-youtube-play-tamil-background",
         "Open YouTube and play Tamil songs",
         check_youtube_background,
-        "planner (background): YouTube opens in Brave without taking the front; the hidden-page click refuses background_app_hidden; the planner tells the user honestly (Drive mode or bring Brave forward), nothing false is reported",
+        "planner (background): YouTube opens in the default browser without taking the front; the hidden-page click refuses background_app_hidden; the planner tells the user honestly (Drive mode or bring the browser forward), nothing false is reported",
         mode="background",
         front="Finder",
         script=YOUTUBE_BACKGROUND_SCRIPT,

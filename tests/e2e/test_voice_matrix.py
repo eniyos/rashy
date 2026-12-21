@@ -168,6 +168,23 @@ def test_headless_mac_drive_pointer_actions_land_and_ax_focus_is_reported():
     assert page.tabs["Safari"][-1].scroll_y == 360
 
 
+@pytest.mark.parametrize("browser", ["Safari", "Brave Browser"])
+def test_background_youtube_cases_follow_the_platform_default_browser(browser):
+    """Regression: clean macOS CI runners default to Safari. The Background
+    YouTube cases must judge the hidden-open app against the session's default
+    browser, not a hardcoded Brave Browser."""
+    for cid in (
+        "open-youtube",
+        "open-youtube-play-tamil-background",
+        "open-youtube-play-tamil-background-false-done",
+    ):
+        case = next(c for c in CASES if c.id == cid)
+        result = run_case(case, default_browser=browser)
+        assert result["status"] == "PASS", (cid, browser, result["failure"])
+        hit = next((app for app, _ in result["mac"]["navigations"] if "youtube.com" in _), None)
+        assert hit == browser, (cid, hit, result["mac"]["navigations"])
+
+
 def test_instant_case_is_deterministic(default_browser):
     case = next(c for c in CASES if c.id == "open-notes")
     a = run_case(case, default_browser=default_browser)

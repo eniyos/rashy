@@ -20,8 +20,9 @@ utterance (input.text.append, spoken=True, pointer)
   and Drive semantics of the Swift client: `open` resolves bundles the way
   `ApplicationNames`/`OpenTarget` do on this Mac (`Apple Music` and `Music`
   open Music.app; an installed app wins over a same-named folder, while
-  `Music folder` and `~/Music` stay folders), opening a URL uses the default
-  browser (Brave Browser here), Background `open` stays non-activating
+  `Music folder` and `~/Music` stay folders), opening a URL uses the detected
+  platform default browser (Brave Browser on this Mac, Safari on a clean CI
+  runner), Background `open` stays non-activating
   (`frontmost: "false"`) so the screen still shows the front app and keys go
   to the last opened app, coordinate pointer actions on a Background-opened
   hidden app refuse `background_app_hidden`, raw pointer input in Background
