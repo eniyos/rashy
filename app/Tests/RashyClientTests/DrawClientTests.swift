@@ -12,7 +12,7 @@ import Testing
 
     /// Main-actor polling can wait behind a concurrent SwiftUI render on slow
     /// CI runners; keep the cap generous so commands finish before giving up.
-    func waitUntil(_ cond: () -> Bool, timeout: Double = 10) async {
+    func waitUntil(_ cond: () -> Bool, timeout: Double = 15) async {
         let end = Date().addingTimeInterval(timeout)
         while !cond() && Date() < end { try? await Task.sleep(nanoseconds: 10_000_000) }
     }

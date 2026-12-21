@@ -103,7 +103,7 @@ final class FakeRecognizer: OnDeviceRecognizer {
     }
 
     func waitFor(_ done: () -> Bool) async throws {
-        for _ in 0..<200 where !done() { try await Task.sleep(nanoseconds: 5_000_000) }
+        for _ in 0..<2000 where !done() { try await Task.sleep(nanoseconds: 5_000_000) }
     }
 
     @Test func aRecordingTheBrainCouldNotTranscribeIsSentAsTextFromAppleOnDevice() async throws {

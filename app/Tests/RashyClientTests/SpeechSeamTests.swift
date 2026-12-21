@@ -215,7 +215,10 @@ final class SeamTimeouts: @unchecked Sendable {
 
 // MARK: - Helpers
 
-func seamWait(timeout: TimeInterval = 3, _ done: () -> Bool) async throws {
+/// Polls on the main actor in 5 ms steps. The cap is generous because a slow
+/// CI runner can queue many @MainActor tests at once; callers assert the final
+/// state, so a genuine stall still fails there.
+func seamWait(timeout: TimeInterval = 15, _ done: () -> Bool) async throws {
     let end = Date().addingTimeInterval(timeout)
     while !done() && Date() < end {
         try await Task.sleep(nanoseconds: 5_000_000)
