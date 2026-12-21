@@ -2,7 +2,7 @@ import Foundation
 import RashyClient
 import RashyCore
 
-/// Design-layer helpers carried onto Freefall's `AppState`: the toast queue,
+/// Design-layer helpers carried onto the baseline v0.3.0 `AppState`: the toast queue,
 /// companion cursor picker, onboarding view state and the Settings/Palette
 /// model helpers live here; the small stored-property block sits in
 /// `AppState.swift` under `MARK: - Design surface` (Swift extensions cannot
