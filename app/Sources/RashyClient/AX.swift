@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import RashyCore
 
 /// Thin, fail-soft wrapper over the Accessibility API. Every call returns nil
 /// or false instead of throwing, so the executor can fall back to events.
@@ -198,8 +199,19 @@ public enum AXPermission {
 /// Finding running apps by name or bundle id.
 public enum Apps {
     public static func find(_ nameOrBundle: String) -> NSRunningApplication? {
-        let q = nameOrBundle.lowercased()
+        let trimmed = nameOrBundle.trimmingCharacters(in: .whitespaces)
+        if let pid = pid_t(trimmed), let app = NSRunningApplication(processIdentifier: pid) { return app }
+        let q = trimmed.lowercased()
         let apps = NSWorkspace.shared.runningApplications
+        if let browser = WebBrowser.allCases.first(where: {
+            $0.rawValue.lowercased() == q || $0.displayName.lowercased() == q
+        }), let hit = apps.first(where: { $0.bundleIdentifier?.lowercased() == browser.bundleIdentifier.lowercased() }) {
+            return hit
+        }
+        if let aliasID = ApplicationNames.aliases[q],
+           let hit = apps.first(where: { $0.bundleIdentifier?.lowercased() == aliasID.lowercased() }) {
+            return hit
+        }
         return apps.first { $0.bundleIdentifier?.lowercased() == q }
             ?? apps.first { $0.localizedName?.lowercased() == q }
             ?? apps.first { $0.executableURL?.lastPathComponent.lowercased() == q }
@@ -207,18 +219,20 @@ public enum Apps {
 
     public static var frontmost: NSRunningApplication? { NSWorkspace.shared.frontmostApplication }
 
-    /// The app that owns the on-screen window under a global point.
+    /// The app that owns the topmost visible on-screen window under a global
+    /// point. Floating windows count: a menu bar, Dock or popover belongs to
+    /// its real owner, not to whatever app sits behind it.
     public static func pidAt(_ p: CGPoint, excluding: Set<pid_t> = []) -> pid_t? {
         guard let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
             return nil
         }
         for w in info {
-            guard let layer = w[kCGWindowLayer as String] as? Int, layer == 0,
-                let pid = w[kCGWindowOwnerPID as String] as? pid_t, !excluding.contains(pid),
-                let b = w[kCGWindowBounds as String] as? [String: CGFloat]
-            else { continue }
+            guard let pid = (w[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value, !excluding.contains(pid),
+                let b = w[kCGWindowBounds as String] as? [String: CGFloat] else { continue }
+            let alpha = (w[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1
+            if alpha <= 0 { continue }
             let r = CGRect(x: b["X"] ?? 0, y: b["Y"] ?? 0, width: b["Width"] ?? 0, height: b["Height"] ?? 0)
-            if r.contains(p) { return pid }
+            if r.width > 0, r.height > 0, r.contains(p) { return pid }
         }
         return nil
     }
