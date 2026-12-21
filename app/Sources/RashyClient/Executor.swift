@@ -320,6 +320,9 @@ public final class Executor {
         }
         if case .open(let name, let browser) = cmd { return open(name, in: browser) }
         if case .media(let action) = cmd { return media(action) }
+        if case .press(let keys) = cmd, keys.count == 1, Self.volumeKeyTypes[keys[0]] != nil {
+            return volumeKey(keys[0])
+        }
         // The picture travels with the wire command; the session calls copyPicture.
         if case .copyRegion = cmd { return copyPicture(nil) }
         var planHeld = held
@@ -1241,7 +1244,7 @@ public final class Executor {
         return ExecOutcome(ok: true, via: "workspace", postedAt: t, observed: observed)
     }
 
-    // MARK: - media keys
+    // MARK: - media and volume keys
 
     /// NX_KEYTYPE_* codes carried by a system-defined media key event.
     /// play, pause and playpause are one toggle key (NX_KEYTYPE_PLAY = 16).
@@ -1249,9 +1252,15 @@ public final class Executor {
         "play": 16, "pause": 16, "playpause": 16, "next": 17, "previous": 18,
     ]
 
-    /// The NX_SYSDEFINED event for one media-key transition (subtype 8,
+    /// NX_KEYTYPE_* codes carried by a system-defined volume key event:
+    /// NX_KEYTYPE_SOUND_UP (0), NX_KEYTYPE_SOUND_DOWN (1), NX_KEYTYPE_MUTE (7).
+    public static let volumeKeyTypes: [String: Int32] = [
+        "volumeup": 0, "volumedown": 1, "mute": 7,
+    ]
+
+    /// The NX_SYSDEFINED event for one system-defined key transition (subtype 8,
     /// data1 = key type << 16 | NX_KEYDOWN/NX_KEYUP << 8).
-    public static func mediaKeyEvent(_ keyType: Int32, down: Bool) -> NSEvent? {
+    public static func systemKeyEvent(_ keyType: Int32, down: Bool) -> NSEvent? {
         let flags = down ? 0xA00 : 0xB00
         let data1 = (Int(keyType) << 16) | flags
         return NSEvent.otherEvent(with: .systemDefined, location: .zero, modifierFlags: [],
@@ -1259,23 +1268,51 @@ public final class Executor {
                                   subtype: 8, data1: data1, data2: -1)
     }
 
-    /// Posts a media key on the HID stream (it is global transport, not text
-    /// typed into an app). Returns nil on success or an error message.
-    /// Replaceable in tests.
-    public var postMediaKey: (String) -> String? = { action in
-        guard let keyType = Executor.mediaKeyTypes[action] else { return "bad_command: unknown media key" }
+    /// The NX_SYSDEFINED event for one media-key transition.
+    public static func mediaKeyEvent(_ keyType: Int32, down: Bool) -> NSEvent? {
+        systemKeyEvent(keyType, down: down)
+    }
+
+    /// The NX_SYSDEFINED event for one volume-key transition, or nil for any
+    /// other key name.
+    public static func volumeKeyEvent(_ key: String, down: Bool) -> NSEvent? {
+        guard let keyType = volumeKeyTypes[key] else { return nil }
+        return systemKeyEvent(keyType, down: down)
+    }
+
+    /// Posts one system key down/up pair on the HID stream (a transport or
+    /// volume key is global, not text typed into an app). Returns nil on
+    /// success or an error message.
+    static func postSystemKey(_ keyType: Int32, kind: String = "media") -> String? {
         guard CGPreflightPostEventAccess() else {
             return "no_post_access: macOS has not allowed Rashy to post events (Accessibility), so nothing was sent"
         }
-        guard let down = Executor.mediaKeyEvent(keyType, down: true)?.cgEvent,
-              let up = Executor.mediaKeyEvent(keyType, down: false)?.cgEvent else {
-            return "could not create media key event"
+        guard let down = systemKeyEvent(keyType, down: true)?.cgEvent,
+              let up = systemKeyEvent(keyType, down: false)?.cgEvent else {
+            return "could not create \(kind) key event"
         }
         down.setIntegerValueField(.eventSourceUserData, value: Rashy.eventTag)
         up.setIntegerValueField(.eventSourceUserData, value: Rashy.eventTag)
         down.post(tap: .cghidEventTap)
+        // The volume controller ignores a down/up pair posted back-to-back too
+        // often; a short hold makes the key press reliable.
+        usleep(50_000)
         up.post(tap: .cghidEventTap)
         return nil
+    }
+
+    /// Posts a media key on the HID stream. Returns nil on success or an
+    /// error message. Replaceable in tests.
+    public var postMediaKey: (String) -> String? = { action in
+        guard let keyType = Executor.mediaKeyTypes[action] else { return "bad_command: unknown media key" }
+        return Executor.postSystemKey(keyType)
+    }
+
+    /// Posts a volume key on the HID stream. Returns nil on success or an
+    /// error message. Replaceable in tests.
+    public var postVolumeKey: (String) -> String? = { key in
+        guard let keyType = Executor.volumeKeyTypes[key] else { return "bad_command: unknown key" }
+        return Executor.postSystemKey(keyType, kind: "volume")
     }
 
     /// `media play|pause|playpause|next|previous`: one system media key.
@@ -1292,6 +1329,22 @@ public final class Executor {
         if let err = postMediaKey(action) { return fail(err) }
         postedCount += 1
         return ExecOutcome(ok: true, via: "media", postedAt: t, observed: ["media": action])
+    }
+
+    /// `press volumeup|volumedown|mute`: one system volume key. Guide refuses
+    /// (not guide-safe); dry-run reports only. Background and Drive post it on
+    /// the HID stream: a volume key is global and never types into the shared app.
+    public func volumeKey(_ key: String) -> ExecOutcome {
+        func fail(_ why: String) -> ExecOutcome { ExecOutcome(ok: false, error: why, via: "none") }
+        if mode == .guide { return fail(Self.guideRefusal) }
+        guard Self.volumeKeyTypes[key] != nil else { return fail("bad_command: unknown key") }
+        if mode == .dryRun {
+            return ExecOutcome(ok: true, via: "dry-run", postedAt: clock.now(), observed: ["press": key])
+        }
+        let t = clock.now()
+        if let err = postVolumeKey(key) { return fail(err) }
+        postedCount += 1
+        return ExecOutcome(ok: true, via: "hid-events", postedAt: t, observed: ["press": key])
     }
 
     // MARK: - copy X Y W H
