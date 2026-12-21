@@ -21,7 +21,7 @@ from ..audio import local_speech
 from ..audio.local_speech import LocalSpeechError, is_local
 from ..audio.early import EarlyTranscriber, early_enabled
 from ..audio.stt import AudioTooLong, MissingSTTKey, SpeechOff, make_stt, voice_stays_local
-from ..audio.utterance import clean_transcript, heard_speech, is_stop
+from ..audio.utterance import clean_transcript, heard_speech, is_stop, strip_wake
 from ..brain import BrainConfig
 from ..brain.loop import REFUSED_STUCK
 from ..brain.prompt import BACKGROUND_HINT
@@ -351,6 +351,10 @@ class Session:
         self.app_notes = getattr(cfg, "app_notes", True)  # per-app notes in the prompt
         self.last_error = None
         self.capabilities = set()
+        # The client turns push to talk into text on its own Mac (Apple's
+        # on-device speech; capability "speech.ondevice"): audio never comes
+        # here, so the session reports the voice local and refuses Live.
+        self.speech_on_device = False
         # (t, verb, line) per acknowledged mutating command, newest ACTION_TIMES_KEPT
         # only: the lines hold typed text, and benches read just their own run.
         self.acted: deque[tuple] = deque(maxlen=ACTION_TIMES_KEPT)
@@ -469,6 +473,7 @@ class Session:
             self.display = data["displays"][0]["id"]
         self.displays = {d["id"]: d for d in displays if isinstance(d, dict) and type(d.get("id")) is int}
         self.capabilities = {c for c in data.get("capabilities", []) if isinstance(c, str)}
+        self.speech_on_device = "speech.ondevice" in self.capabilities
         target = data.get("target_app")
         if target is not None and not (isinstance(target, str) and len(target) <= 256 and target.isprintable()):
             raise ValueError("invalid target_app")
@@ -490,6 +495,7 @@ class Session:
         self.platform = platform
         if data.get("app_notes") is False:
             self.app_notes = False
+        speech_local = voice_stays_local(self.cfg) or self.speech_on_device
         await self.emit(
             "session.created",
             session=self.id,
@@ -497,11 +503,14 @@ class Session:
             provider=self.cfg.provider,
             decider=self.cfg.decider,
             # The app names every company these send data to in its disclosure,
-            # including for a brain it did not start (public #1250).
-            stt=self.cfg.stt,
-            # Speech-to-text runs on this Mac (whisper-local): the app says
-            # "your voice stays on this Mac" only when its brain reports this.
-            voice_local=voice_stays_local(self.cfg),
+            # including for a brain it did not start (public #1250). A client
+            # that transcribes on device ("speech.ondevice") sends no audio
+            # here, so no speech company is named for it.
+            stt="off" if self.speech_on_device and not voice_stays_local(self.cfg) else self.cfg.stt,
+            # Speech-to-text runs on this Mac (whisper-local, or the client's
+            # own on-device speech): the app says "your voice stays on this Mac"
+            # only when its brain reports this.
+            voice_local=speech_local,
             **({"routines": True} if "routines" in self.capabilities else {}),
             **({"owner_proof": self.owner_proof} if self.owner_proof else {}),
         )
@@ -527,6 +536,10 @@ class Session:
         if not math.isfinite(ts) or ts < 0:
             raise ValueError("invalid timestamp")
         payload = msg[HEADER.size :]
+        if kind == 2 and self.speech_on_device:
+            # Speech is transcribed on the client's Mac before it reaches this
+            # brain: never keep or transcribe audio in this session.
+            return
         if kind == 2 and self.live is not None:
             if len(payload) % 2:
                 raise ValueError("invalid PCM16")
@@ -663,7 +676,7 @@ class Session:
                 text = await self.transcribe(pcm) if heard_speech(pcm, 24000) else ""
             # Speech-to-text writes noise as tags ("[BLANK_AUDIO]", "(coughing)"):
             # those are not a request, so nothing is planned for them.
-            text = clean_transcript(text)
+            text = strip_wake(clean_transcript(text))
             if not text:
                 await self.emit("error", code="audio", message="No speech heard")
                 return
@@ -1099,7 +1112,8 @@ class Session:
         re-activated user task): their origin is "user" and the app may
         remember them. Live delegation, MCP clients and model-added tasks are not."""
         self.idle()
-        if not text.strip():
+        text = strip_wake(text)
+        if not text:
             raise ValueError("empty task")
         self.validate_mode(mode or self.mode)
         routine = None
@@ -1330,7 +1344,7 @@ class Session:
     def start_instant(self, text, intent, mode=None, decider=None, user=False):
         """Run an instant command as a task of its own (src/rashy/instant.py)."""
         self.mode = mode or self.mode
-        t = self.tasks.add(text, activate=True)
+        t = self.tasks.add(strip_wake(text), activate=True)
         if user:
             self.user_tasks.add(t.id)
         if self.telemetry:
@@ -1464,12 +1478,15 @@ class Session:
                 log(f"refused live.start: {exc}")
                 await self.emit("live.state", on=False, provider=redact(provider[:256]), error=str(exc))
                 raise LiveStartError(str(exc)) from None
-        if voice_stays_local(cfg) and split_spec(spec)[0] != "fake":
+        if (voice_stays_local(cfg) or self.speech_on_device) and split_spec(spec)[0] != "fake":
             # Live streams the microphone to its model; "voice stays on this
-            # Mac" (stt = whisper-local) rules that out, so refuse in code.
-            # A speech model the brain runs itself does too, with that switch
-            # off: name the model then (#1237).
-            why = f"{cfg.stt} is in use on this Mac" if is_local(cfg.stt) else "Voice stays on this Mac is on"
+            # Mac" (stt = whisper-local, or the client's own on-device speech)
+            # rules that out, so refuse in code. A speech model the brain runs
+            # itself does too, with that switch off: name the model then (#1237).
+            if voice_stays_local(cfg):
+                why = f"{cfg.stt} is in use on this Mac" if is_local(cfg.stt) else "Voice stays on this Mac is on"
+            else:
+                why = "Speech recognition is on this Mac"
             await self.emit(
                 "live.state",
                 on=False,

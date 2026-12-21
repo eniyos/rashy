@@ -300,6 +300,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     /// Talk (hold), open the command box, and the optional extra stop
     /// shortcut, from Settings. Esc twice is separate (the input tap) and always on.
     func registerShortcuts() {
+        state.cancelListening()  // rebinding while the talk keys are held: the old key-up never arrives
         hotkey = nil
         stopHotkey = nil
         openHotkey = nil

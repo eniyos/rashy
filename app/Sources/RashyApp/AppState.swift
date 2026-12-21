@@ -143,6 +143,7 @@ final class AppState: ObservableObject {
         didSet {
             defaults.set(mode.rawValue, forKey: "mode")
             if mode != oldValue, let active = session {
+                if listening { cancelListening() }
                 active.close()
                 session = nil
                 status = .off
@@ -386,7 +387,12 @@ final class AppState: ObservableObject {
     }
 
     @Published var onboardingSpeechChoice: String? {
-        didSet { defaults.set(onboardingSpeechChoice, forKey: "onboardingSpeechChoice") }
+        didSet {
+            defaults.set(onboardingSpeechChoice, forKey: "onboardingSpeechChoice")
+            // Apple-only speech never streams the mic to Live's model: end Live
+            // when the choice switches to it while Live is on.
+            if appleOnlySpeech && live { endLive(notify: true) }
+        }
     }
 
     lazy var onboardingSpeechModels = SpeechModels()
@@ -454,6 +460,9 @@ final class AppState: ObservableObject {
     var forcedMode: InputMode?
     var session: ClientSession?
     let mic: any MicrophoneStreaming
+    /// The talk keys' system state for the lost-key-up watch; replaced in tests.
+    var talkKeyState: (Shortcut) -> TalkKeyWatch.State = { TalkKeyWatch.systemState($0) }
+    private var talkWatch: TalkKeyWatch?
     var audioSeq: UInt32 = 0
     /// Monotonic clock for the microphone arrival watchdog; replaced in tests.
     var audioClock: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
@@ -630,7 +639,12 @@ final class AppState: ObservableObject {
         if voiceKeptLocal || onboardingSpeechChoice.flatMap(LocalSpeechModel.named) != nil { return .onDevice }
         return .none
     }
-    var brainArguments: [String] { BrainLaunch.Voice(local: voiceLocal, language: voiceLanguage, model: speechModel).serveArguments }
+    var brainArguments: [String] {
+        // Apple-only speech transcribes on this Mac and sends only text, so the
+        // brain runs without its own speech-to-text (no cloud STT is set up).
+        if appleOnlySpeech { return ["--stt", "off"] }
+        return BrainLaunch.Voice(local: voiceLocal, language: voiceLanguage, model: speechModel).serveArguments
+    }
 
     /// What the connected brain says about its speech-to-text
     /// (`session.created.voice_local`); nil before it says so or for an older brain.
@@ -720,7 +734,7 @@ final class AppState: ObservableObject {
     /// The streaming indicator line, while connected.
     var sendingText: String {
         Disclosure.indicator(capture: captureMode, targetApp: sharedApp, recipients: recipients(includeLive: live),
-                             active: menuBarActivity.isActive, voiceLocal: voiceStaysLocal)
+                             active: menuBarActivity.isActive, voiceLocal: voiceStaysLocal || appleOnlySpeech)
     }
 
     /// Apps Private mode can share: running apps with a Dock icon, not Rashy.
@@ -856,6 +870,7 @@ final class AppState: ObservableObject {
         reconnectWork = nil
         let attempt = UUID()
         connectionAttempt = attempt
+        if listening { cancelListening() }
         session?.close()
         session = nil
         brainReportsVoiceLocal = nil  // the next brain says for itself
@@ -1092,6 +1107,7 @@ final class AppState: ObservableObject {
             // close before anything is sent, and ask with that company named.
             // Queued requests wait for the answer.
             guard self.disclosureAccepted else {
+                if self.listening { self.cancelListening() }
                 s.close()
                 self.session = nil
                 self.status = .off
@@ -1110,7 +1126,7 @@ final class AppState: ObservableObject {
                 self.notify(.reconnected, state: .done)
             }
             // A reconnect keeps Live on, unless the voice now stays on this Mac.
-            if self.live && !self.voiceKeptLocal && !self.voiceStaysLocal {
+            if self.live && !self.voiceKeptLocal && !self.voiceStaysLocal && !self.appleOnlySpeech {
                 s.startLive(provider: LiveProviders.forApp(self.liveProvider))
             } else if self.live {
                 self.endLive(notify: false)
@@ -1309,6 +1325,7 @@ final class AppState: ObservableObject {
 
     func stop() {
         pendingText.removeAll()  // a request still waiting for the brain is dropped too
+        cancelListening()  // an active hold ends too: nothing spoken after Stop is sent
         session?.userStop()
         cancelFirstLook("Stopped before it finished.")
     }
@@ -1405,6 +1422,15 @@ final class AppState: ObservableObject {
     func checkMicrophoneAudio() {
         guard listening || live else { return }
         let now = audioClock()
+        if listening, var watch = talkWatch {
+            let keys = talkKeyState(watch.shortcut)
+            let held = watch.stillHeld(now: now, state: { keys })
+            talkWatch = watch
+            if held == false {
+                stopListening()
+                return
+            }
+        }
         audioWatchLock.lock()
         let stalled = audioWatch.check(now: now)
         let stalledFor = audioWatch.stalledFor(now: now)
@@ -1488,28 +1514,69 @@ final class AppState: ObservableObject {
             return
         }
         if session == nil || status != .connected { connect() }
-        session?.resumeInput()
+        // A brain starting here has no session yet: nothing would receive the
+        // microphone's chunks, so keep the mic closed and say so.
+        guard let active = session else {
+            switch status {
+            case .connecting:
+                notify(CompanionNotice(short: "Starting the brain",
+                                       full: "Rashy is still starting its brain. Hold the talk keys again in a moment."),
+                       state: .error)
+            case .unreachable(let why):
+                notify(CompanionNotice(short: "Can't reach the brain",
+                                       full: "Rashy is not connected to the brain: \(why) Hold the talk keys again once it connects."),
+                       state: .error)
+            default:
+                notify(CompanionNotice(short: "Can't reach the brain",
+                                       full: "Rashy is not connected to the brain. Hold the talk keys again once it connects."),
+                       state: .error)
+            }
+            return
+        }
         mic.deviceID = chosenMicrophone
-        session?.beginTalk()
+        active.beginTalk()
+        talkWatch = TalkKeyWatch(shortcut: companion.talk)
+        talkWatch?.begin(now: audioClock())
         beginAudioCapture(requiresLive: false)
         do {
             try mic.start()
+            active.resumeInput()
             listening = true
             overlay.model.set(state: .listening)
         } catch {
             endAudioCapture()
+            talkWatch?.end()
+            talkWatch = nil
+            active.cancelTalk()
             overlay.model.showError("Microphone unavailable")
         }
     }
 
     func stopListening() {
         if let onboardingMicTest { Task { @MainActor in onboardingMicTest.end() }; return }
+        endTalk(cancel: false)
+    }
+
+    /// Stops an active hold and drops it without transcribing or sending it:
+    /// the talk shortcut changed or Stop was pressed while its keys were held.
+    func cancelListening() {
+        endTalk(cancel: true)
+    }
+
+    private func endTalk(cancel: Bool) {
+        talkWatch?.end()
+        talkWatch = nil
         guard listening, !live else { return }
         mic.stop()
         endAudioCapture()
         listening = false
-        session?.endAudio()
-        overlay.model.set(state: .thinking)
+        if cancel {
+            session?.cancelTalk()
+            overlay.model.set(state: .idle)
+        } else {
+            session?.endAudio()
+            overlay.model.set(state: .thinking)
+        }
     }
 
     // MARK: - Companion: microphone, answer, memory
