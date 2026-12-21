@@ -290,13 +290,10 @@ fn normalize_typed_text(text: &str) -> String {
     let rest: Vec<char> = chars.collect();
     let mut out = String::new();
     out.push(quote);
-    let end = if rest.last() == Some(&close) {
-        rest.len() - 1
-    } else {
-        rest.len()
-    };
+    let closed = !rest.is_empty() && rest.last() == Some(&close);
+    let end = if closed { rest.len() - 1 } else { rest.len() };
     out.extend(&rest[..end]);
-    if rest.len() >= 1 && rest.last() == Some(&close) {
+    if closed {
         out.push(quote);
     }
     out
