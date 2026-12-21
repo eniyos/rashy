@@ -8,7 +8,7 @@ import Testing
 /// empty readiness `problems` list and a misleading Screen Recording error.
 /// These tests drive the real capture recovery paths without ScreenCaptureKit.
 @MainActor
-@Suite struct CaptureUnlockTests {
+@Suite(.serialized) struct CaptureUnlockTests {
     final class Box: @unchecked Sendable {
         private let lock = NSLock()
         private var _locked: Bool
