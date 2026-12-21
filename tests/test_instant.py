@@ -75,7 +75,7 @@ from ws_test_server import APP_OWNER_TOKEN, owner_fields, socket_dir, ws_connect
         ("open Safari", "open", dict(text="Safari")),
         ("open\tSafari", "open", dict(text="Safari")),
         ("open\u00a0Safari", "open", dict(text="Safari")),
-        ("open the Downloads folder", "open", dict(text="Downloads")),
+        ("open the Downloads folder", "open", dict(text="Downloads folder")),
         ("open System Settings", "open", dict(text="System Settings")),
         ("open ~/Projects", "open", dict(text="~/Projects")),
     ],
@@ -114,7 +114,9 @@ def test_everything_else_goes_to_the_model(text):
 @pytest.mark.parametrize("gap", [" \t\u00a0", " " * 600], ids=["mixed", "padded"])
 def test_strip_only_the_separators_of_trailing_words(gap):
     assert instant.match(f"open my Rain  Notes{gap}APP,{gap}Please.!") == instant.Intent("open", text="Rain  Notes")
-    assert instant.match(f"open the Downloads{gap}folder{gap}application") == instant.Intent("open", text="Downloads")
+    assert instant.match(f"open the Downloads{gap}folder{gap}application") == instant.Intent(
+        "open", text="Downloads folder"
+    )
     assert instant.match(f"press the ctrl+t{gap}keys{gap}please") == instant.Intent("press", keys=("control", "t"))
     assert instant.match(f'type "hello  there"{gap}please') == instant.Intent("type", text="hello  there")
     assert instant.match(f"scroll down,,{gap}please!") is None
@@ -129,7 +131,7 @@ def test_padded_requests_match_or_fall_through_promptly():
         start = time.perf_counter()
         assert instant.match(f'type "A{gap}B"') == instant.Intent("type", text=f"A{gap}B")
         assert instant.match(f"press ctrl{gap}t") == instant.Intent("press", keys=("control", "t"))
-        assert instant.match(f"open Downloads{gap}folder") == instant.Intent("open", text="Downloads")
+        assert instant.match(f"open Downloads{gap}folder") == instant.Intent("open", text="Downloads folder")
         assert instant.match(f"open Notes{gap}and type hello") is None
         assert instant.match(f"scroll down,{gap}please continue") is None
         elapsed.append(time.perf_counter() - start)

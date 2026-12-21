@@ -27,6 +27,34 @@ def test_strip_wake_removes_only_a_leading_wake_phrase():
     assert strip_wake("   ") == ""
 
 
+def test_planner_prompt_wake_rule_matches_the_session_rule():
+    """One wake rule for the session title, the planner Task and the Swift client."""
+    from rashy.brain.prompt import strip_wake as prompt_strip
+
+    for text in (
+        "Hey Rashy, open YouTube and play Tamil songs",
+        "Rashy, open Safari",
+        "Rashy: open notes",
+        "hey rashy open notes",
+        "OK Rashy — open YouTube",
+        "Rashy open Safari",
+        "open the Rashy app",
+        "open Rashy's window",
+        "Rashy's window is open",
+        "Hey Rashy's window is open",
+        "Rashy is ready",
+        "Rashy said open notes",
+        "Rashy keeps closing Safari",
+        "open YouTube and play Tamil songs",
+    ):
+        assert prompt_strip(text) == strip_wake(text), text
+    # The planner prompt keeps a wake-only message as written; the session
+    # treats an empty request as "asked for a command" instead.
+    assert prompt_strip("Hey Rashy") == "Hey Rashy"
+    assert prompt_strip("Rashy,") == "Rashy,"
+    assert strip_wake("Hey Rashy") == ""
+
+
 def test_spoken_and_typed_starts_drop_the_wake_phrase_from_the_stored_title():
     async def run():
         async def send(raw):

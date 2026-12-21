@@ -182,42 +182,101 @@ def no_frames_error(reason=None):
 # Summary language that admits the requested outcome did not happen. A done
 # with such a summary is not success even when the verifier cannot see pixels
 # (the offline local checker answers every step_done with 0.5).
+#
+# Words inside quotes are a name, title or typed content ("Opened the 'Failed
+# login attempts' page", "Typed 'error' into the search box"), not the model's
+# own admission. Contraction apostrophes ("hasn't", "couldn't") are not quote
+# delimiters.
+_QUOTED_TEXT = re.compile(r'"[^"]*"|“[^”]*”|(?<![\w])\'[^\']*\'(?![\w])|(?<![\w])‘[^’]*’(?![\w])')
 _INCOMPLETE_EN = re.compile(
-    r"\b(?:"
-    r"(?:couldn't|could not|cannot|can't|wasn't able|was not able|unable to|not able to|failed to)"
-    r"|(?:didn't|did not|hasn't|has not|haven't|have not|hadn't|had not|wasn't|was not|weren't|were not|"
-    r"isn't|is not|aren't|are not|won't|will not)\s+(?:work|load|open|start|play|finish|complete|appear|"
-    r"respond|launch|run|succeed|find|show|submit|send)"
-    r"|(?:not|never)\s+(?:loaded|opened|started|played|finished|completed|done|visible|playing|found|working)"
-    r"|still\s+(?:loading|opening|starting|buffering|waiting)"
-    r"|(?:has|have|had)n't\s+(?:loaded|opened|started|played|finished|appeared)"
-    r"|(?:is|are|was|were)\s+(?:not\s+yet|still\s+loading|buffering)"
-    r"|page\s+(?:hasn't|has not|didn't|did not|isn't|is not)"
-    r"|unfinished|incomplete|incompletely|partially|partly|not\s+complete|not\s+finished|not\s+done"
-    r"|(?:is|are|was|were|got)\s+blocked|timeout|timed out|no luck|didn't work|doesn't work|not working"
-    r"|no results?|not found|try again|still need|unsuccessful|failed|failure"
-    r"|(?<!no )(?<!without )error(?!-free)|sorry|unfortunately|unable|impossible"
-    r")\b",
+    r"(?:"
+    # Explicit inability or non-completion of an action
+    r"\b(?:couldn't|could not|cannot|can't|wasn't able|was not able|unable to|not able to|failed to)\b"
+    r"|\b(?:didn't|did not|doesn't|does not|hasn't|has not|haven't|have not|hadn't|had not|wasn't|was not|"
+    r"weren't|were not|isn't|is not|aren't|are not|won't|will not)\s+(?:actually\s+|really\s+|even\s+)?"
+    r"(?:work|load|open|start|play|finish|complete|appear|respond|launch|run|succeed|find|show|submit|send|happen)"
+    r"(?:ed|ing)?\b"
+    r"|\b(?:not|never)\s+(?:actually\s+|really\s+)?(?:loaded|opened|started|played|finished|completed|done|visible|"
+    r"playing|found|working|appeared|happened)\b"
+    r"|\bstill\s+(?:loading|opening|starting|buffering|waiting)\b"
+    r"|\b(?:has|have|had)n't\s+(?:loaded|opened|started|played|finished|appeared)\b"
+    r"|\b(?:is|are|was|were)\s+(?:not\s+yet|still\s+loading|buffering)\b"
+    r"|\bpage\s+(?:hasn't|has not|didn't|did not|isn't|is not)\b"
+    r"|\b(?:unfinished|incomplete|incompletely|partially|partly|unsuccessful|impossible)\b"
+    r"|\bnot\s+(?:complete|finished|done|working)\b"
+    r"|\b(?:is|are|was|were|got)\s+blocked\b"
+    r"|\bno luck\b|\bnot found\b|\btry again\b|\bstill need\b|\bsorry\b|\bunfortunately\b|\bunable\b"
+    # Failure predicates, not the words as objects or labels ("closed the
+    # error dialog", "set the timeout to 30 seconds", "failed login attempts")
+    r"|\btimed out\b"
+    r"|\b(?:got|had|hit|there\s+(?:was|is))\s+(?:a\s+|an\s+)?timeout\b|\btimeout\s+(?:error|occurred|happened)\b"
+    r"|\bfailed\b(?=\s*(?:[.,;:!?]|$|to\b|because\b|since\b|when\b|while\b|and\b|but\b|after\b|again\b|"
+    r"loading\b|opening\b|starting\b|playing\b|fetching\b|sending\b|saving\b|downloading\b))"
+    r"|\b(?:has|have|had|is|was|were|it|that|this|which|page|load|action|command|attempt|search|open|playback)"
+    r"\s+failed\b"
+    r"|\bfailure\b(?=\s*(?:[.,;:!?]|$|to\b|when\b|while\b|because\b|since\b|occurred\b|happened\b))"
+    r"|\b(?:an?|the)\s+(?:unexpected\s+)?error\s+(?:occurred|happened|appeared|popped|showed|came up)\b"
+    r"|\b(?:got|get|getting|hit|saw|see|seeing|encountered|threw|throwing|returned|returns?|shows?|showing|"
+    r"displayed|gave|gives|produced|raised|reported)\s+(?:an?\s+|the\s+)?(?:unexpected\s+)?error\b"
+    r"|\bthere\s+(?:was|is)\s+(?:an?\s+)?error\b"
+    r"|\berror\s*(?::|occurred|happened|loading|opening|starting|playing|when|while)\b"
+    r"|^\s*error\b"
+    # The requested outcome never happened
+    r"|\bnothing\s+(?:is\s+|was\s+|got\s+|has\s+|had\s+)?(?:played|playing|happened|opened|loaded|started|appeared|"
+    r"showed|changed|rang)\b"
+    r"|\b(?:there\s+(?:was|were|are)\s+|were\s+|are\s+)?no\s+(?:songs?|music|videos?|audio|sound|results?|tabs?|"
+    r"windows?|files?|items?|matches?|output|response)\s+(?:played|playing|started|opened|loaded|appeared|showed|"
+    r"found|happened|were\s+found|came\s+up|yet)\b"
+    r"|\b(?:there\s+(?:was|were|are)\s+|were\s+|are\s+)no\s+(?:songs?|music|videos?|audio|sound|results?|tabs?|"
+    r"matches?)\b"
+    r"|\b(?:got|get|getting|found|find|received|returned|heard|hear)\s+no\s+(?:songs?|music|videos?|audio|sound|"
+    r"results?|response|output)\b"
+    r"|\bno\s+results?\s+(?:found|returned|appeared|were\s+found|came\s+back|yet)\b"
+    r"|^\s*no\s+results?\b"
+    r")",
     re.I,
 )
-# Common failure wording outside English (the summary follows the user's language).
+# Common failure wording outside English (the summary follows the user's
+# language). Bare nouns ("error", "erreur", "Fehler", "erro", "ошибка") are
+# left out on purpose: "closed the error dialog" is a success summary.
 _INCOMPLETE_OTHER = re.compile(
-    r"no se pudo|no pude|no carg[oó]|no ha cargado|fall[oó]|error|"
-    r"n'ai pas pu|n'a pas pu|n'a pas charg[ée]|[ée]chec|erreur|"
-    r"konnte nicht|nicht geladen|fehlgeschlagen|fehler|"
-    r"n[aã]o consegui|n[aã]o carregou|falhou|erro|"
-    r"не удалось|не загрузил|ошибка|"
-    r"नहीं कर सका|लोड नहीं|विफल|"
-    r"முடியவில்லை|ஏற்றப்படவில்லை",
+    # Spanish
+    r"no se pudo|no pude|no carg[oó]|no ha cargado|no se reprodujo|no se escuch[oó]|no son[oó]|no suena|"
+    r"no est[aá] sonando|no pas[oó] nada|no ocurri[oó] nada|no consegu[ií]|no obtuve|"
+    r"no hubo (?:sonido|m[uú]sica|canciones)|nada (?:se reprodujo|son[oó]|carg[oó])|"
+    r"ning[uú]n (?:sonido|tema|canciones)|ninguna canci[oó]n (?:se reprodujo|son[oó])|"
+    r"falló\b|algo sali[oó] mal|error al |se produjo un error|hubo un error|dio un error|"
+    # French
+    r"n'ai pas pu|n'a pas pu|n'a pas charg[ée]|[ée]chou[ée]|"
+    r"rien n'a (?:jou[ée]|march[ée]|fonctionn[ée])|aucune (?:chanson|musique) n'a|rien ne s'est pass[ée]|"
+    r"pas eu de (?:chanson|musique)|erreur lors|une erreur s'est produite|il y a eu une erreur|"
+    # German
+    r"konnte nicht|nicht geladen|fehlgeschlagen|"
+    r"nichts\s+(?:(?:wurde|ist|hat)\s+)?(?:abgespielt|passiert|gestartet|geladen|ge[oö]ffnet)|"
+    r"keine (?:lieder|songs|musik)\s+(?:(?:wurden|sind)\s+)?(?:abgespielt|gefunden|gestartet)|"
+    r"keine (?:lieder|songs) bekommen|fehler beim|ein fehler\s+(?:ist\s+)?(?:aufgetreten|passiert)|"
+    r"es gab einen fehler|"
+    # Portuguese
+    r"n[aã]o consegui|n[aã]o carregou|falhou\b|"
+    r"nada (?:tocou|aconteceu|carregou)|nenhuma (?:m[uú]sica|can[cç][aã]o) (?:tocou|carregou)|"
+    r"n[aã]o aconteceu nada|n[aã]o recebi|erro ao |ocorreu um erro|houve um erro|deu um erro|"
+    # Russian
+    r"не удалось|не загрузил|не получилось|не сработал|"
+    r"ничего не (?:воспроизвелось|играло|произошло|открылось|загрузилось)|"
+    r"ни одна песня не|ошибка при |произошла ошибка|"
+    # Hindi
+    r"नहीं कर सका|लोड नहीं|विफल|कुछ नहीं (?:चला|हुआ)|कोई गाना नहीं|"
+    # Tamil
+    r"முடியவில்லை|ஏற்றப்படவில்லை|எதுவும் இயக்கப்படவில்லை|பாடல் இயக்கப்படவில்லை",
     re.I,
 )
 
 
 def done_admits_incomplete(summary: str) -> str | None:
     """The phrase in a done summary that says the task did not finish, or None."""
-    text = summary or ""
+    text = _QUOTED_TEXT.sub(" ", summary or "")
     m = _INCOMPLETE_EN.search(text) or _INCOMPLETE_OTHER.search(text)
-    return m.group(0) if m else None
+    return m.group(0).strip() if m else None
 
 
 def link_key(text: str) -> str | None:

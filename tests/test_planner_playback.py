@@ -334,6 +334,23 @@ def test_done_that_admits_failure_with_no_turns_left_is_unverified():
         "تم تشغيل الأغنية",
         "nothing left",
         "never",
+        # Words that name the thing worked on, not a failure admission.
+        "Closed the error dialog",
+        "Opened the 'Failed login attempts' help page",
+        "Typed 'error' into the search box and clicked Search",
+        "Set the timeout to 30 seconds",
+        "Cleared the search box showing no results",
+        "Opened the Failed login attempts help page",
+        "Typed error into the search box and clicked Search",
+        "Dismissed the error message and continued",
+        "Increased the timeout setting to 60 seconds",
+        "Cerré el cuadro de error",
+        "J'ai fermé la boîte d'erreur",
+        "Fermé le message d'échec",
+        "Fehlerdialog geschlossen",
+        "Die Fehlermeldung geschlossen",
+        "Fechei a caixa de erro",
+        "Закрыл окно ошибки",
     ],
 )
 def test_positive_done_summaries_are_not_flagged(summary):
@@ -352,6 +369,34 @@ def test_positive_done_summaries_are_not_flagged(summary):
         "The video is not playing.",
         "No se pudo reproducir la canción.",
         "Die Seite konnte nicht geladen werden.",
+        "Opened YouTube but nothing played",
+        "Nothing is playing",
+        "No songs played",
+        "Playback didn't happen",
+        "Searched YouTube but got no songs",
+        "Searched but there were no results",
+        "The search failed.",
+        "The request timed out",
+        "Got an error while loading",
+        "There was an error opening the page",
+        "No se reprodujo nada",
+        "No sonó ninguna canción",
+        "No pasó nada",
+        "No conseguí canciones",
+        "Rien n'a joué",
+        "Aucune chanson n'a joué",
+        "Rien ne s'est passé",
+        "Nichts wurde abgespielt",
+        "Nichts ist passiert",
+        "Keine Lieder wurden abgespielt",
+        "Nada tocou",
+        "Nenhuma música tocou",
+        "Não aconteceu nada",
+        "Ничего не воспроизвелось",
+        "Ничего не произошло",
+        "Ошибка при загрузке",
+        "कुछ नहीं चला",
+        "முடியவில்லை",
     ],
 )
 def test_self_admitted_failure_summaries_are_flagged(summary):
@@ -587,12 +632,38 @@ def test_typing_a_screenshot_chord_as_text_is_not_a_shortcut():
         ("open YouTube and play Tamil songs", "open YouTube and play Tamil songs"),
         ("open Rashy's window", "open Rashy's window"),
         ("Rashy's window is open", "Rashy's window is open"),
+        ("Rashy is ready", "Rashy is ready"),
+        ("Rashy said open notes", "Rashy said open notes"),
+        ("Rashy keeps closing Safari", "Rashy keeps closing Safari"),
+        ("Rashy close Safari", "close Safari"),
         ("Hey Rashy", "Hey Rashy"),
         ("Rashy,", "Rashy,"),
     ],
 )
 def test_strip_wake_removes_only_a_leading_wake_phrase(raw, cleaned):
     assert strip_wake(raw) == cleaned
+
+
+@pytest.mark.parametrize(
+    "task",
+    [
+        "Rashy is ready",
+        "Rashy said open notes",
+        "Rashy keeps closing Safari",
+    ],
+)
+def test_brain_task_text_keeps_rashy_when_it_is_not_a_wake_phrase(task):
+    brain, provider, _, _ = make(
+        ['done "ok"\n'],
+        decider=FakeDecider({"risk": 0, "step_done": 0.95}),
+        dry_run=False,
+        app_response_timeout_s=0.01,
+        early_done_threshold=None,
+    )
+    asyncio.run(brain.run(task))
+    assert brain.task == task
+    context = provider.calls[0]["messages"][1].content
+    assert f"Task: {task}" in context
 
 
 def test_brain_task_context_has_the_wake_word_stripped():

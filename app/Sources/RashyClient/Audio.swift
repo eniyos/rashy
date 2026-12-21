@@ -170,6 +170,15 @@ public final class MicStreamer: MicrophoneStreaming {
 
     public static var permission: AVAuthorizationStatus { AVCaptureDevice.authorizationStatus(for: .audio) }
 
+    /// After start() fails before a tap is running: drop the converter and
+    /// refuse any buffer still on its way from the audio thread.
+    func abandonStart() {
+        stateLock.lock()
+        converter = nil
+        accepting = false
+        stateLock.unlock()
+    }
+
     public func start() throws {
         guard !running else { return }
         let input = engine.inputNode
@@ -182,6 +191,7 @@ public final class MicStreamer: MicrophoneStreaming {
                                              node: input.outputFormat(forBus: 0)),
               let newConverter = PCMConverter(from: fmt)
         else {
+            abandonStart()
             throw MicStreamerError.noInput
         }
         stateLock.lock()
@@ -195,9 +205,7 @@ public final class MicStreamer: MicrophoneStreaming {
             // Left in place, this tap makes the next start install a second
             // one on bus 0, and AVAudioEngine raises an uncaught exception.
             input.removeTap(onBus: 0)
-            stateLock.lock()
-            converter = nil
-            stateLock.unlock()
+            abandonStart()
             throw error
         }
         running = true

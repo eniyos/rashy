@@ -461,7 +461,7 @@ def match(
 
     if verb == "open" and rest:
         name = rest.rstrip(",").strip()
-        name = re.sub(r"(?<!\S)from\s+(?:the|my)\s+dock$", "", name, flags=re.I).strip()
+        name = re.sub(r"(?<!\S)from\s+(?:(?:the|my)\s+)?dock$", "", name, flags=re.I).strip()
         name = re.sub(r"^(?:the|my)\s+", "", name, flags=re.I).strip()
         explicit_folder = bool(re.search(r"(?:^|\s)folder$", name, re.I))
         if not explicit_folder:
@@ -500,7 +500,11 @@ def match(
                 return Intent("open", text=alias)
             if _names_content(name):
                 return None
-        return Intent("open", text=name)
+            return Intent("open", text=name)
+        # Keep the explicit folder marker on the wire: clients resolve
+        # "<name> folder" to the folder even when an app has that name
+        # ("Music folder" opens ~/Music, never Music.app).
+        return Intent("open", text=f"{name} folder")
 
     m = _WAIT.match(low)
     if m:
@@ -563,7 +567,7 @@ def match(
         shortcut = "cmd" if resolve_platform(platform) == "macos" else "control"  # ctrl on Windows and Linux
         return Intent("press", keys=(shortcut, "=") if m.group(1) == "in" else (shortcut, "-"))
 
-    if go := _GO_TO.match(request):
+    if go := _GO_TO.match(s):
         rest_go = go.group(1).strip()
         if target := _OPEN_IN.search(rest_go):
             name, app_name = rest_go[: target.start()].strip(), rest_go[target.end() :].strip(" .!?,")
