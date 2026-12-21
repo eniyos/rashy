@@ -19,6 +19,7 @@ Format (RIFF ACON, embedded CUR frames; "Lufy" by I.Kano):
 
 Usage: python3 app/scripts/decode_cursors.py [--source DIR] [--out DIR]
 """
+
 import argparse
 import hashlib
 import json
@@ -39,11 +40,11 @@ def read_chunks(data, start, end):
     pos = start
     end = min(end, len(data))
     while pos + 8 <= end:
-        fourcc = data[pos:pos + 4]
-        size = struct.unpack("<I", data[pos + 4:pos + 8])[0]
+        fourcc = data[pos : pos + 4]
+        size = struct.unpack("<I", data[pos + 4 : pos + 8])[0]
         if pos + 8 + size > end:
             raise ValueError("truncated chunk %r" % fourcc)
-        payload = data[pos + 8:pos + 8 + size]
+        payload = data[pos + 8 : pos + 8 + size]
         yield fourcc, payload
         pos += 8 + size + (size & 1)
 
@@ -92,19 +93,20 @@ def decode_cur(icon):
     w, h, _colors, _res, hot_x, hot_y, _size, offset = struct.unpack("<BBBBHHII", icon[6:22])
     width = w or 256
     height = h or 256
-    header = struct.unpack("<IiiHHIIiiII", icon[offset:offset + 40])
+    header = struct.unpack("<IiiHHIIiiII", icon[offset : offset + 40])
     bi_size, bi_w, bi_h, _planes, bits, compression, _img, _xp, _yp, clr_used, _imp = header
     if bits != 8 or compression != 0 or bi_w != width or bi_h != height * 2:
-        raise ValueError("unsupported frame: %dx%d height %d, %d-bit, compression %d"
-                         % (bi_w, height, bi_h, bits, compression))
+        raise ValueError(
+            "unsupported frame: %dx%d height %d, %d-bit, compression %d" % (bi_w, height, bi_h, bits, compression)
+        )
     colors = clr_used or 256
     pal_at = offset + bi_size
-    palette = icon[pal_at:pal_at + colors * 4]
+    palette = icon[pal_at : pal_at + colors * 4]
     xor_at = pal_at + colors * 4
-    xor = icon[xor_at:xor_at + width * height]
+    xor = icon[xor_at : xor_at + width * height]
     and_at = xor_at + width * height
     row_bytes = ((width + 31) // 32) * 4
-    mask = icon[and_at:and_at + row_bytes * height]
+    mask = icon[and_at : and_at + row_bytes * height]
     if len(mask) != row_bytes * height:
         raise ValueError("truncated AND mask")
     rgba = bytearray(width * height * 4)
@@ -112,21 +114,22 @@ def decode_cur(icon):
         src_row = height - 1 - y  # DIB rows are bottom-up
         for x in range(width):
             idx = xor[src_row * width + x]
-            b, g, r, _ = palette[idx * 4:idx * 4 + 4]
+            b, g, r, _ = palette[idx * 4 : idx * 4 + 4]
             transparent = (mask[src_row * row_bytes + x // 8] >> (7 - (x % 8))) & 1
             o = (y * width + x) * 4
-            rgba[o:o + 4] = bytes((r, g, b, 0 if transparent else 255))
+            rgba[o : o + 4] = bytes((r, g, b, 0 if transparent else 255))
     return {"width": width, "height": height, "hotspot": [hot_x, hot_y], "rgba": bytes(rgba)}
 
 
 def write_png(path, width, height, rgba):
     def chunk(tag, body):
         return struct.pack(">I", len(body)) + tag + body + struct.pack(">I", zlib.crc32(tag + body) & 0xFFFFFFFF)
+
     rows = bytearray()
     stride = width * 4
     for y in range(height):
         rows.append(0)  # filter: none, so pixels stay exact
-        rows.extend(rgba[y * stride:(y + 1) * stride])
+        rows.extend(rgba[y * stride : (y + 1) * stride])
     png = b"\x89PNG\r\n\x1a\n"
     png += chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0))
     png += chunk(b"IDAT", zlib.compress(bytes(rows), 9))
@@ -177,13 +180,24 @@ def main():
             "headerJifRate": meta["header_rate"],
             "frames": files,
         }
-        print("ani%s: %dx%d, %d frames, hotspot %s, rate %s jiffies (%.3f s/frame)"
-              % (ani_id, meta["width"], meta["height"], len(frames), list(hotspots)[0],
-                 meta["rate"], meta["rate"][0] / 60.0))
+        print(
+            "ani%s: %dx%d, %d frames, hotspot %s, rate %s jiffies (%.3f s/frame)"
+            % (
+                ani_id,
+                meta["width"],
+                meta["height"],
+                len(frames),
+                list(hotspots)[0],
+                meta["rate"],
+                meta["rate"][0] / 60.0,
+            )
+        )
     with open(os.path.join(args.out, "manifest.json"), "w") as f:
         json.dump(manifest, f, indent=2, sort_keys=True)
         f.write("\n")
-    print("wrote %d PNGs + manifest.json to %s" % (sum(len(c["frames"]) for c in manifest["cursors"].values()), args.out))
+    print(
+        "wrote %d PNGs + manifest.json to %s" % (sum(len(c["frames"]) for c in manifest["cursors"].values()), args.out)
+    )
 
 
 if __name__ == "__main__":
