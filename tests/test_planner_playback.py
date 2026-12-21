@@ -41,11 +41,12 @@ def _mac(monkeypatch):
 class Flow:
     """A fake app client that acks commands, pushes frames and reports focus."""
 
-    def __init__(self, ws, session, *, focus_after=None, delay=0.15, frame_changes=True):
+    def __init__(self, ws, session, *, focus_after=None, delay=0.15, frame_changes=True, reply=None):
         self.ws, self.s = ws, session
         self.focus_after = focus_after or {}
         self.delay = delay
         self.frame_changes = frame_changes
+        self.reply = reply
         self.seq = 17
         self.lines: list[str] = []
         self.confirmations: list[str] = []
@@ -82,11 +83,11 @@ class Flow:
                         observed = (
                             {"via": "workspace", "open": "url"} if c["line"].startswith("open") else {"via": "noop"}
                         )
-                        await send(
-                            self.ws,
-                            "computer.command.results",
-                            results=[dict(cmd_id=c["cmd_id"], at=float(self.seq), ok=True, observed=observed)],
-                        )
+                        extra = self.reply(c["line"]) if self.reply is not None else None
+                        result = dict(cmd_id=c["cmd_id"], at=float(self.seq), ok=True, observed=observed)
+                        if extra:
+                            result.update(extra)
+                        await send(self.ws, "computer.command.results", results=[result])
                         await self.frame(next(colors, "white") if self.frame_changes else "white")
                         if c["line"] in self.focus_after:
                             self.tasks.append(
@@ -113,6 +114,7 @@ async def session_flow(
     lag=None,
     initial_frame=False,
     frame_changes=True,
+    reply=None,
 ):
     monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
     planner = FakeProvider(script=script, chunk=7)
@@ -127,7 +129,7 @@ async def session_flow(
         if max_turns is not None:
             s.cfg.max_turns = max_turns
         await send(ws, "client.state", held=[], frontmost_app="Finder", pointer={"x": 10, "y": 10})
-        flow = Flow(ws, s, focus_after=focus_after, frame_changes=frame_changes)
+        flow = Flow(ws, s, focus_after=focus_after, frame_changes=frame_changes, reply=reply)
         if initial_frame:
             await flow.frame("white")
         try:
@@ -486,6 +488,66 @@ def test_background_screenshot_shortcut_is_refused_with_clear_feedback_and_no_fa
     assert errors and errors[-1]["code"] == "stuck"
     assert "every planned line was refused" in errors[-1]["message"]
     assert final["state"] == "stopped"
+
+
+def test_standalone_done_after_refused_background_screenshot_is_not_success(monkeypatch):
+    """A refused screenshot line on one turn, then a standalone `done` on the
+    next, still claims something that did not happen: with nothing visible
+    since and a neutral verifier the done guard refuses it and the task ends
+    stopped/unverified, never done."""
+    script = ["press cmd+shift+3\n", 'done "Screenshot saved to the Desktop"\n']
+    flow, final, planner = asyncio.run(
+        session_flow(monkeypatch, script, mode="background", task="take a screenshot", max_turns=2)
+    )
+    assert not any(line.startswith("press ") for line in flow.lines)
+    assert len(planner.calls) == 2
+    second = planner.calls[1]["messages"][1].content
+    assert "screenshot shortcuts do not work" in second
+    assert 'done "Screenshot saved to the Desktop"' not in " ".join(flow.lines)
+    assert final["state"] == "stopped"
+    errors = flow.of("error")
+    assert errors and errors[-1]["code"] == "unverified"
+    assert "showed no visible screen change" in errors[-1]["message"]
+    assert "could not complete the action" not in errors[-1]["message"]
+
+
+def test_standalone_done_after_client_refused_background_click_is_not_success(monkeypatch):
+    """V1 in Background: the client refuses a coordinate click on the hidden
+    app with background_app_hidden; a later standalone done claiming playback
+    is refused by the false-done guard even though nothing visibly changed."""
+    hidden = (
+        "background_app_hidden: the app opened in Background is not visible at that point because another "
+        "window is in front; nothing was sent. Use Drive mode or bring the app forward first"
+    )
+    script = [
+        'open "https://www.youtube.com"\n',
+        "click 20 20\n",
+        'done "Playing Tamil songs on YouTube"\n',
+    ]
+    flow, final, planner = asyncio.run(
+        session_flow(
+            monkeypatch,
+            script,
+            mode="background",
+            task="Open YouTube and play Tamil songs",
+            max_turns=3,
+            frame_changes=False,
+            reply=lambda line: dict(ok=False, error=hidden) if line.startswith("click") else None,
+        )
+    )
+    assert [line for line in flow.lines if not line.startswith("done")] == [
+        'open "https://www.youtube.com"',
+        "click 20 20",
+    ]
+    second = planner.calls[1]["messages"][1].content
+    third = planner.calls[2]["messages"][1].content
+    assert "In Background mode a link opens without bringing the browser to the front" in second
+    assert "click 20 20 did not run (background_app_hidden)" in third
+    assert flow.confirmations == []
+    assert final["state"] == "stopped"
+    errors = flow.of("error")
+    assert errors and errors[-1]["code"] == "unverified"
+    assert "no visible screen change" in errors[-1]["message"]
 
 
 @pytest.mark.parametrize(

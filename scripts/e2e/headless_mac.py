@@ -9,27 +9,38 @@ app, window, key, pointer or screen.
 What it mirrors from the Swift client (app/Sources/RashyClient/Executor.swift,
 OpenTarget.swift, ApplicationNames.swift):
 
-* `open "Name"` resolves an app the way OpenTarget + ApplicationNames do on
+* `open "Name"` resolves an app the way ApplicationNames + OpenTarget do on
   this Mac: bundle filename, bundle id, CFBundleDisplayName, CFBundleName
-  (case-insensitive). So "Notes" and "Music" resolve; "Apple Music" does not
-  (the bundle is Music.app with CFBundleName/DisplayName "Music").
+  (case-insensitive), browser short names (`brave`) and spoken aliases
+  (`Apple Music` -> Music.app). An installed app wins over a same-named home
+  folder, so `Music` opens Music.app; `Music folder`, `~/Music` and other
+  explicit folder names stay folders.
 * `open "https://..."` opens the URL in the default browser (Brave Browser on
   this Mac); `open "https://..." in brave` opens it in that browser, with the
   supported browser list from open_links.BROWSERS and the installed ones here
   (brave, chrome, safari).
-* Background mode: `open` does NOT bring the app to the front. The opened app
-  stays behind the frontmost window, so the screen frame keeps showing the
-  front app; keys/typing go to the app last opened or clicked ("key target"),
-  and a click at screen coordinates targets the app under the point (the
-  front app's window when it covers the screen). Drive mode: `open` brings the
-  app to the front, and keys/typing follow the front app.
+* Background mode: `open` does NOT bring the app to the front (the ack says
+  `frontmost: "false"`). The opened app stays behind the frontmost window, so
+  the screen frame keeps showing the front app; keys/typing go to the app last
+  opened or clicked ("key target"). Coordinate pointer actions (click, double,
+  drag, scroll, hold) while a Background-opened app is pending refuse with
+  `background_app_hidden` (nothing is sent). Raw PID mouse events never reach
+  AppKit, so a coordinate click/scroll on the front app without an AX action
+  refuses with `background_pointer`; this model has no AX element tables, so
+  pointer actions in Background always refuse honestly (Dock clicks go through
+  an AX press). Drive mode: `open` brings the app to the front, and pointer,
+  keys and typing act on the front app.
 * Keyboard chords the Swift Executor refuses: session chords (lock/log out/
   force quit) always; app-only system shortcuts (Spotlight, app switcher,
   screenshot chords cmd+shift+3/4/5, Dock, VoiceOver, focus keys) while
   `keysStayInApp` (always in Background mode). A refused chord posts nothing
   and returns the Executor's error text.
 * Screenshot chords save a screenshot only where the Executor allows them
-  (Drive full-screen). In Background mode they are refused.
+  (Drive full-screen). In Background mode the planner refuses them with Drive
+  guidance before dispatch (and the client would refuse them too).
+* `ax_focus()` reports the focused AX element the way ClientSession's
+  `client.state.ax_focus` does (focused search/address fields, text areas),
+  so the safety gate knows what Space, Return or spaced typing lands on.
 * The screen renders a simple readable UI for each app/page so a real planner
   model can read it in live probes, and every visible change changes the JPEG
   bytes (a heartbeat with no change sends the identical picture).
@@ -37,7 +48,6 @@ OpenTarget.swift, ApplicationNames.swift):
 
 from __future__ import annotations
 
-import hashlib
 import re
 import shlex
 from dataclasses import dataclass, field
@@ -80,7 +90,7 @@ MUSIC_RESULT_CENTERS = [(MUSIC_RESULT_X, RESULT_Y0 + i * RESULT_H + RESULT_H // 
 # bundles in /Applications and /System/Applications on this Mac.
 INSTALLED_APPS: dict[str, tuple[str, ...]] = {
     "Notes": ("notes", "notes.app", "com.apple.notes"),
-    "Music": ("music", "music.app", "com.apple.music"),
+    "Music": ("music", "music.app", "com.apple.music", "apple music", "apple music.app"),
     "Safari": ("safari", "safari.app", "com.apple.safari"),
     "Brave Browser": ("brave browser", "brave browser.app", "brave", "com.brave.browser"),
     "Google Chrome": ("google chrome", "google chrome.app", "chrome", "com.google.chrome"),
@@ -90,6 +100,19 @@ INSTALLED_APPS: dict[str, tuple[str, ...]] = {
     "Finder": ("finder", "finder.app", "com.apple.finder"),
     "Calculator": ("calculator", "calculator.app", "com.apple.calculator"),
     "Messages": ("messages", "messages.app", "com.apple.mobilesms"),
+}
+BUNDLE_IDS: dict[str, str] = {
+    "Notes": "com.apple.Notes",
+    "Music": "com.apple.Music",
+    "Safari": "com.apple.Safari",
+    "Brave Browser": "com.brave.Browser",
+    "Google Chrome": "com.google.Chrome",
+    "Mail": "com.apple.mail",
+    "TextEdit": "com.apple.TextEdit",
+    "Terminal": "com.apple.Terminal",
+    "Finder": "com.apple.finder",
+    "Calculator": "com.apple.calculator",
+    "Messages": "com.apple.MobileSMS",
 }
 BROWSER_KEY_TO_APP = {
     "brave": "Brave Browser",
@@ -139,10 +162,20 @@ SCREENSHOT_CHORDS = {
     frozenset({"cmd", "shift", "control", "5"}),
 }
 APP_ONLY_REFUSED = (
-    "bad_command: system shortcut (app search, app switcher, screenshot, Dock, "
-    "VoiceOver or a focus key) is not sent while keys go only to the shared app"
+    "bad_command: system shortcuts (screenshots cmd+shift+3/4/5, app search, "
+    "app switcher, Dock, VoiceOver or a focus key) are not sent while keys go only to the shared app "
+    "(Background or Private Drive); use Drive mode on the whole screen or press the shortcut yourself"
 )
 SESSION_REFUSED = "bad_command: system chord (lock, log out or Force Quit) is never sent"
+BACKGROUND_APP_HIDDEN = (
+    "background_app_hidden: the app opened in Background is not visible at that point because another "
+    "window is in front; nothing was sent. Use Drive mode or bring the app forward first"
+)
+
+
+def background_pointer_refusal(what: str) -> str:
+    return f"background_pointer: {what}; nothing was sent. Use an element line (press #N, type #N) or Drive mode"
+
 
 _KEY_ALIASES = {
     "command": "cmd",
@@ -274,6 +307,7 @@ class HeadlessMac:
         self.default_browser = default_browser
         self.page_scrolls = page_scrolls
         self.key_target: str | None = None
+        self.background_opened: str | None = None
         self.tabs: dict[str, list[Tab]] = {b: [] for b in BROWSER_APPS}
         if front in BROWSER_APPS and (start_url or start_tabs):
             for _ in range(max(1, start_tabs)):
@@ -297,10 +331,12 @@ class HeadlessMac:
         self.typed: list[tuple[str, str]] = []
         self.pressed: list[tuple[str, str]] = []
         self.clicks: list[tuple[str, int, int]] = []
+        self.drags: list[tuple[str, int, int, int, int]] = []
         self.scrolls: list[tuple[str, int, int, int, int]] = []
         self.searches: list[tuple[str, str]] = []
         self.navigations: list[tuple[str, str]] = []
         self.refused: list[tuple[str, str]] = []
+        self.refused_cmds: list[tuple[str, str]] = []
         self.screenshots: list[str] = []
         self.find_bar: list[str] = []
         self.finder_window: str | None = None
@@ -380,6 +416,77 @@ class HeadlessMac:
                 return app
         return None
 
+    def bundle_id(self, app: str) -> str | None:
+        return BUNDLE_IDS.get(app)
+
+    def _folder_target(self, name: str) -> str | None:
+        """The folder (home subfolder, absolute path or well-known name) a
+        spoken/entered name means, mirroring OpenTarget's folders table."""
+        raw = name.strip()
+        low = raw.lower()
+        if low in FOLDERS:
+            return FOLDERS[low]
+        if low.endswith(" folder"):
+            key = low[: -len(" folder")].strip()
+            if key in FOLDERS:
+                return FOLDERS[key]
+            return None
+        home = "/users/enjo/"
+        if low.startswith("~/"):
+            rel = raw[2:].strip("/")
+        elif low.startswith(home):
+            rel = raw[len(home) :].strip("/")
+        elif low == "/applications":
+            return "/Applications"
+        else:
+            return None
+        for sub in FOLDERS.values():
+            if sub and sub.lower() == rel.lower():
+                return sub
+        return None
+
+    def _open_folder(self, folder: str) -> tuple[bool, str | None, dict]:
+        self.finder_window = folder or "Home"
+        self.running.add("Finder")
+        self.key_target = "Finder"
+        if self.mode == "drive":
+            self.front = "Finder"
+            self.background_opened = None
+        else:
+            # A Background folder open leaves no hidden app to protect.
+            self.background_opened = None
+        self.opens.append(f"folder:{self.finder_window}")
+        return True, None, {"via": "workspace", "open": "folder"}
+
+    def ax_focus(self) -> dict | None:
+        """The focused AX element of the visible app, as the Mac client reports
+        it in `client.state.ax_focus` ({role, title}); None when unknown (or
+        nothing focusable is focused)."""
+        app = self.front
+        if app in BROWSER_APPS:
+            tabs = self.tabs.get(app) or []
+            tab = tabs[-1] if tabs else None
+            if tab is None:
+                return None
+            if tab.search_focus:
+                return {"role": "AXSearchField", "title": "Search"}
+            if tab.address_focus:
+                return {"role": "AXTextField", "title": "Address and Search Bar"}
+            if tab.find_open:
+                return {"role": "AXTextField", "title": "Find"}
+            return None
+        if app == "Music":
+            if self.music.search_focus:
+                return {"role": "AXSearchField", "title": "Search"}
+            return None
+        if app == "Notes":
+            return {"role": "AXTextArea", "title": "Notes"}
+        if app == "TextEdit":
+            return {"role": "AXTextArea", "title": "TextEdit"}
+        if app == "Mail":
+            return {"role": "AXTextArea", "title": "Draft"} if self.draft_body else None
+        return None
+
     def _focus_address(self, tab: Tab) -> None:
         tab.address_focus = True
         tab.address_buf = ""
@@ -438,15 +545,44 @@ class HeadlessMac:
                 return self._press(rest)
             if verb in ("click", "double"):
                 return self._click(line, verb, rest)
+            if verb == "drag":
+                return self._drag(line, rest)
             if verb == "scroll":
                 return self._scroll(rest)
+            if verb == "hold" and rest.strip().lower().split()[:1] == ["mouse"] and self.mode == "background":
+                self.refused_cmds.append((line, "background_pointer"))
+                return (
+                    False,
+                    background_pointer_refusal(
+                        "Background mode cannot hold the mouse button without moving the pointer"
+                    ),
+                    {"via": "none"},
+                )
             if verb == "copy":
                 return True, None, {"via": "clipboard", "copied": "picture"}
             if verb == "wait":
                 return True, None, {"via": "noop"}
-            if verb in ("say", "done", "note", "task", "point", "inspect", "focus", "hold", "release", "move", "drag"):
+            if verb in ("say", "done", "note", "task", "point", "inspect", "focus", "hold", "release", "move"):
                 return True, None, {"via": "noop"}
-            if verb in ("answer", "circle", "arrow", "highlight", "clear", "box", "ellipse", "line", "stroke", "step", "label", "card", "text", "pen", "marker", "erase", "ink"):
+            if verb in (
+                "answer",
+                "circle",
+                "arrow",
+                "highlight",
+                "clear",
+                "box",
+                "ellipse",
+                "line",
+                "stroke",
+                "step",
+                "label",
+                "card",
+                "text",
+                "pen",
+                "marker",
+                "erase",
+                "ink",
+            ):
                 return True, None, {"via": "overlay"}
             return False, f"bad_command: unknown command {verb!r}", {"via": "none"}
         except Exception as exc:  # malformed line: report like the client would
@@ -487,40 +623,42 @@ class HeadlessMac:
             self.key_target = app
             if self.mode == "drive":
                 self.front = app
+                self.background_opened = None
+            else:
+                self.background_opened = app
             self.opens.append(f"url:{name}")
-            return True, None, {"via": "workspace", "open": "url"}
+            observed = {"via": "workspace", "open": "url", "frontmost": "true" if self.mode == "drive" else "false"}
+            return True, None, observed
         if requested is not None:
             return False, "open_browser_requires_web_link", {"via": "none"}
         low = name.strip().lower()
-        if low in FOLDERS:
-            folder = FOLDERS[low]
-            if folder.startswith("/"):
-                path = folder
-            elif folder == "":
-                path = "/Users/enjo"
-            else:
-                path = "/Users/enjo/" + folder
-            self.finder_window = folder or "Home"
-            self.running.add("Finder")
-            self.key_target = "Finder"
-            if self.mode == "drive":
-                self.front = "Finder"
-            self.opens.append(f"folder:{self.finder_window}")
-            return True, None, {"via": "workspace", "open": "folder"}
-        app = self._resolve_app(name)
-        if app is None:
+        # Explicit paths and "<name> folder" stay folders, never apps.
+        if low.startswith(("/", "~")) or low.endswith(" folder"):
+            folder = self._folder_target(name)
+            if folder is not None:
+                return self._open_folder(folder)
             return False, "open_not_found", {"via": "none"}
-        self.running.add(app)
-        if app in BROWSER_APPS:
-            self._browser(app)
-        self.key_target = app
-        if self.mode == "drive":
-            self.front = app
-        self.opens.append(app)
-        observed = {"via": "workspace", "open": "app"}
-        if self.mode == "drive":
-            observed["opened_app"] = app
-        return True, None, observed
+        if "/" in name:
+            return False, "open_not_found", {"via": "none"}
+        # An installed app wins over a same-named home folder ("Music" opens
+        # Music.app when installed, as ApplicationNames.resolve does).
+        app = self._resolve_app(name)
+        if app is not None:
+            self.running.add(app)
+            if app in BROWSER_APPS:
+                self._browser(app)
+            self.key_target = app
+            self.opens.append(app)
+            if self.mode == "drive":
+                self.front = app
+                self.background_opened = None
+                return True, None, {"via": "workspace", "open": "app", "opened_app": app, "frontmost": "true"}
+            self.background_opened = app
+            return True, None, {"via": "workspace", "open": "app", "frontmost": "false"}
+        folder = self._folder_target(name)
+        if folder is not None:
+            return self._open_folder(folder)
+        return False, "open_not_found", {"via": "none"}
 
     def _type(self, rest: str) -> tuple[bool, str | None, dict]:
         try:
@@ -740,6 +878,27 @@ class HeadlessMac:
             return False, "bad_command: point outside screenshot", {"via": "none"}
         button = "right" if "right" in tokens else "left"
         via = "pid-events" if self.mode == "background" else "hid-events"
+        if self.mode == "background":
+            if self.background_opened is not None:
+                self.refused_cmds.append((line, "background_app_hidden"))
+                return False, BACKGROUND_APP_HIDDEN, {"via": "none"}
+            dock = None
+            if y >= DOCK_TOP:
+                idx = (x - DOCK_X0) // DOCK_STEP
+                if 0 <= idx < len(DOCK_APPS):
+                    dock = DOCK_APPS[idx]
+            if verb == "double":
+                why = "Background mode cannot double-click without moving the pointer"
+                self.refused_cmds.append((line, "background_pointer"))
+                return False, background_pointer_refusal(why), {"via": "none"}
+            if dock is None:
+                why = (
+                    "no context menu action is available at that point"
+                    if button == "right"
+                    else "no accessible control was found at that point"
+                )
+                self.refused_cmds.append((line, "background_pointer"))
+                return False, background_pointer_refusal(why), {"via": "none"}
         if y >= DOCK_TOP:
             idx = (x - DOCK_X0) // DOCK_STEP
             if 0 <= idx < len(DOCK_APPS):
@@ -752,7 +911,7 @@ class HeadlessMac:
                 if self.mode == "drive":
                     self.front = app
                 self.clicks.append((f"Dock:{app}", x, y))
-                return True, None, {"via": via, "dock": app}
+                return True, None, {"via": "ax-press" if self.mode == "background" else via, "dock": app}
         app = self.front
         self.key_target = app
         self.clicks.append((app, x, y))
@@ -776,12 +935,41 @@ class HeadlessMac:
                 self.music.search_focus = False
         return True, None, {"via": via}
 
+    def _drag(self, line: str, rest: str) -> tuple[bool, str | None, dict]:
+        nums = [int(v) for v in rest.replace(",", " ").split()[:4] if re.fullmatch(r"-?\d+", v)]
+        if len(nums) < 4:
+            return False, "bad_command: drag needs X1 Y1 X2 Y2", {"via": "none"}
+        if self.mode == "background":
+            if self.background_opened is not None:
+                self.refused_cmds.append((line, "background_app_hidden"))
+                return False, BACKGROUND_APP_HIDDEN, {"via": "none"}
+            self.refused_cmds.append((line, "background_pointer"))
+            return (
+                False,
+                background_pointer_refusal("Background mode cannot drag without moving the pointer"),
+                {"via": "none"},
+            )
+        x1, y1, x2, y2 = nums
+        self.drags.append((self.front, x1, y1, x2, y2))
+        return True, None, {"via": "hid-events"}
+
     def _scroll(self, rest: str) -> tuple[bool, str | None, dict]:
         nums = [int(v) for v in rest.split()[:4] if re.fullmatch(r"-?\d+", v)]
         if len(nums) < 4:
             return False, "bad_command: scroll needs X Y DX DY", {"via": "none"}
         x, y, dx, dy = nums
-        via = "pid-events" if self.mode == "background" else "hid-events"
+        if self.mode == "background":
+            line = f"scroll {rest}"
+            if self.background_opened is not None:
+                self.refused_cmds.append((line, "background_app_hidden"))
+                return False, BACKGROUND_APP_HIDDEN, {"via": "none"}
+            self.refused_cmds.append((line, "background_pointer"))
+            return (
+                False,
+                background_pointer_refusal("Background mode cannot scroll without moving the pointer"),
+                {"via": "none"},
+            )
+        via = "hid-events"
         app = self.front
         if y >= DOCK_TOP:
             idx = (x - DOCK_X0) // DOCK_STEP
@@ -871,7 +1059,7 @@ class HeadlessMac:
 
     def _draw_window(self, d: ImageDraw.ImageDraw, app: str) -> None:
         d.rectangle((0, 28, W, DOCK_TOP - 2), fill=(255, 255, 255))
-        f20, f22, f26, f30, f44 = _FONTS[20], _FONTS[22], _FONTS[26], _FONTS[30], _FONTS[44]
+        f20, f22, f26, f30 = _FONTS[20], _FONTS[22], _FONTS[26], _FONTS[30]
         if app in BROWSER_APPS:
             tabs = self.tabs[app]
             tab = tabs[-1] if tabs else Tab()
@@ -883,10 +1071,18 @@ class HeadlessMac:
             d.text((W - 220, 36), f"{app}  tabs={len(tabs)}", fill=(60, 60, 66), font=f20)
             # Address bar.
             d.rectangle((0, ADDRESS_BAR_Y, W, ADDRESS_BAR_Y + ADDRESS_BAR_H), fill=(244, 244, 246))
-            d.rounded_rectangle((120, ADDRESS_BAR_Y + 6, W - 24, ADDRESS_BAR_Y + ADDRESS_BAR_H - 6), radius=8,
-                                outline=(90, 130, 190) if tab.address_focus else (200, 202, 208), width=2,
-                                fill=(255, 255, 255))
-            shown = (tab.address_buf + ("|" if tab.address_focus else "")) if tab.address_focus else (tab.url or "Search or enter address")
+            d.rounded_rectangle(
+                (120, ADDRESS_BAR_Y + 6, W - 24, ADDRESS_BAR_Y + ADDRESS_BAR_H - 6),
+                radius=8,
+                outline=(90, 130, 190) if tab.address_focus else (200, 202, 208),
+                width=2,
+                fill=(255, 255, 255),
+            )
+            shown = (
+                (tab.address_buf + ("|" if tab.address_focus else ""))
+                if tab.address_focus
+                else (tab.url or "Search or enter address")
+            )
             d.text((136, ADDRESS_BAR_Y + 11), shown[:110], fill=(30, 30, 36), font=f22)
             d.text((24, ADDRESS_BAR_Y + 11), app[:10], fill=(70, 70, 76), font=f20)
             # Page.
@@ -894,7 +1090,9 @@ class HeadlessMac:
             if page == "youtube":
                 d.rectangle((20, 108, W - 20, DOCK_TOP - 12), fill=(255, 250, 250))
                 d.text((32, 114), "YouTube", fill=(200, 25, 25), font=f30)
-                self._draw_search_box(d, SEARCH_BOX, tab.search_buf or tab.search_query or "Search", tab.search_focus, "Search YouTube")
+                self._draw_search_box(
+                    d, SEARCH_BOX, tab.search_buf or tab.search_query or "Search", tab.search_focus, "Search YouTube"
+                )
                 if tab.results:
                     self._draw_results(d, tab.results, tab.playing)
                 else:
@@ -906,7 +1104,9 @@ class HeadlessMac:
                 d.text((W - 180, 114), f"scroll y={tab.scroll_y}", fill=(120, 120, 126), font=_FONTS[16])
             elif page == "google":
                 d.text((32, 112), "Google", fill=(60, 100, 220), font=f30)
-                self._draw_search_box(d, SEARCH_BOX, tab.search_buf or tab.search_query or "Search", tab.search_focus, "Search Google")
+                self._draw_search_box(
+                    d, SEARCH_BOX, tab.search_buf or tab.search_query or "Search", tab.search_focus, "Search Google"
+                )
                 if tab.results:
                     self._draw_results(d, tab.results, tab.playing)
                 else:
@@ -927,7 +1127,12 @@ class HeadlessMac:
                 for i in range(10):
                     y = 180 + i * 46 - (tab.scroll_y % 46)
                     if 160 <= y <= DOCK_TOP - 40:
-                        d.text((44, y), f"Page content line {i + 1}  (scroll y={tab.scroll_y})", fill=(70, 70, 76), font=f22)
+                        d.text(
+                            (44, y),
+                            f"Page content line {i + 1}  (scroll y={tab.scroll_y})",
+                            fill=(70, 70, 76),
+                            font=f22,
+                        )
                 d.text((W - 180, 116), f"scroll y={tab.scroll_y}", fill=(120, 120, 126), font=_FONTS[16])
             return
         if app == "Music":
@@ -935,16 +1140,25 @@ class HeadlessMac:
             d.rectangle((0, 28, W, 72), fill=(250, 240, 244))
             d.text((24, 36), "Apple Music  —  Music", fill=(200, 30, 60), font=f26)
             bx, by, bw, bh = MUSIC_SEARCH_BOX
-            d.rounded_rectangle((bx, by, bx + bw, by + bh), radius=8,
-                                outline=(90, 130, 190) if m.search_focus else (190, 190, 196), width=2,
-                                fill=(255, 255, 255))
-            label = (m.search_buf + ("|" if m.search_focus else "")) if m.search_focus else (m.search_query or "Search Apple Music")
+            d.rounded_rectangle(
+                (bx, by, bx + bw, by + bh),
+                radius=8,
+                outline=(90, 130, 190) if m.search_focus else (190, 190, 196),
+                width=2,
+                fill=(255, 255, 255),
+            )
+            label = (
+                (m.search_buf + ("|" if m.search_focus else ""))
+                if m.search_focus
+                else (m.search_query or "Search Apple Music")
+            )
             d.text((bx + 12, by + 10), label[:48], fill=(40, 40, 46), font=f22)
             if m.results:
                 for i, title in enumerate(m.results[:6]):
                     cy = RESULT_Y0 + i * RESULT_H
-                    d.rounded_rectangle((20, cy, W - 20, cy + RESULT_H - 8), radius=8, fill=(248, 244, 246),
-                                        outline=(210, 200, 206))
+                    d.rounded_rectangle(
+                        (20, cy, W - 20, cy + RESULT_H - 8), radius=8, fill=(248, 244, 246), outline=(210, 200, 206)
+                    )
                     d.text((MUSIC_RESULT_X - 180, cy + 16), f"{i + 1}. {title}", fill=(40, 40, 46), font=f22)
             elif m.search_query:
                 d.text((40, 210), f"No results for {m.search_query}", fill=(90, 90, 96), font=f22)
@@ -982,17 +1196,28 @@ class HeadlessMac:
             return
         if app == "Finder":
             d.text((24, 36), "Finder", fill=(40, 110, 220), font=f26)
-            d.text((40, 110), f"Files: Desktop, Documents, Downloads  ({self.finder_window or 'Home'})", fill=(40, 40, 46), font=f22)
+            d.text(
+                (40, 110),
+                f"Files: Desktop, Documents, Downloads  ({self.finder_window or 'Home'})",
+                fill=(40, 40, 46),
+                font=f22,
+            )
             return
         d.text((24, 36), app, fill=(40, 40, 46), font=f26)
         d.text((40, 110), f"{app} window", fill=(80, 80, 86), font=f22)
 
-    def _draw_search_box(self, d: ImageDraw.ImageDraw, box: tuple[int, int, int, int], text: str, focused: bool, placeholder: str) -> None:
+    def _draw_search_box(
+        self, d: ImageDraw.ImageDraw, box: tuple[int, int, int, int], text: str, focused: bool, placeholder: str
+    ) -> None:
         x, y, w, h = box
-        d.rounded_rectangle((x, y, x + w, y + h), radius=10,
-                            outline=(70, 110, 200) if focused else (200, 202, 208), width=2,
-                            fill=(255, 255, 255))
-        shown = (text if text else placeholder)
+        d.rounded_rectangle(
+            (x, y, x + w, y + h),
+            radius=10,
+            outline=(70, 110, 200) if focused else (200, 202, 208),
+            width=2,
+            fill=(255, 255, 255),
+        )
+        shown = text if text else placeholder
         if focused and not shown.endswith("|"):
             shown += "|"
         d.text((x + 14, y + 10), shown[:58], fill=(35, 35, 40), font=_FONTS[22])
@@ -1000,9 +1225,13 @@ class HeadlessMac:
     def _draw_results(self, d: ImageDraw.ImageDraw, results: list[str], playing: str) -> None:
         for i, title in enumerate(results[:6]):
             cy = RESULT_Y0 + i * RESULT_H
-            d.rounded_rectangle((20, cy, W - 20, cy + RESULT_H - 8), radius=8,
-                                fill=(245, 250, 246) if title == playing else (250, 250, 252),
-                                outline=(120, 180, 130) if title == playing else (215, 217, 222), width=2)
+            d.rounded_rectangle(
+                (20, cy, W - 20, cy + RESULT_H - 8),
+                radius=8,
+                fill=(245, 250, 246) if title == playing else (250, 250, 252),
+                outline=(120, 180, 130) if title == playing else (215, 217, 222),
+                width=2,
+            )
             d.text((60, cy + 16), f"{i + 1}. {title}", fill=(40, 40, 46), font=_FONTS[22])
 
 
@@ -1012,8 +1241,15 @@ def snapshot(mac: HeadlessMac) -> dict:
     for app, lst in mac.tabs.items():
         if lst:
             tabs[app] = [
-                dict(url=t.url, title=t.title, scroll_y=t.scroll_y, search_query=t.search_query,
-                     playing=t.playing, zoom=t.zoom, reloads=t.reloads)
+                dict(
+                    url=t.url,
+                    title=t.title,
+                    scroll_y=t.scroll_y,
+                    search_query=t.search_query,
+                    playing=t.playing,
+                    zoom=t.zoom,
+                    reloads=t.reloads,
+                )
                 for t in lst
             ]
     return dict(
@@ -1021,11 +1257,16 @@ def snapshot(mac: HeadlessMac) -> dict:
         mode=mac.mode,
         running=sorted(mac.running),
         key_target=mac.key_target,
+        background_opened=mac.background_opened,
         opens=list(mac.opens),
         dock_clicks=list(mac.dock_clicks),
         tabs=tabs,
-        music=dict(search_query=mac.music.search_query, results=list(mac.music.results),
-                  playing=mac.music.playing, paused=mac.music.paused),
+        music=dict(
+            search_query=mac.music.search_query,
+            results=list(mac.music.results),
+            playing=mac.music.playing,
+            paused=mac.music.paused,
+        ),
         notes=mac.notes_doc,
         textedit=mac.textedit_doc,
         mail_sent=mac.mail_sent,
@@ -1034,10 +1275,12 @@ def snapshot(mac: HeadlessMac) -> dict:
         unfocused_typed=list(mac.unfocused_typed),
         pressed=list(mac.pressed),
         clicks=list(mac.clicks),
+        drags=list(mac.drags),
         scrolls=list(mac.scrolls),
         searches=list(mac.searches),
         navigations=list(mac.navigations),
         refused=list(mac.refused),
+        refused_cmds=list(mac.refused_cmds),
         screenshots=list(mac.screenshots),
         finder_window=mac.finder_window,
         lines=list(mac.lines),

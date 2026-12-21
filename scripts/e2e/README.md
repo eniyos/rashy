@@ -16,27 +16,41 @@ utterance (input.text.append, spoken=True, pointer)
 
 ## Files
 
-- `headless_mac.py` — simulated Mac app client. Models Background and Drive
-  semantics of the Swift client: `open` resolves bundles the way
-  `OpenTarget`/`ApplicationNames` do on this Mac (`Notes`, `Music`; **not**
-  `Apple Music`), `open "Music"` opens `~/Music` (folder lookup wins), opening
-  a URL uses the default browser (Brave Browser here), Background opens do not
-  bring the app forward so the screen still shows the front app, clicks target
-  the app under the point, keys go to the last opened/clicked app, app-only
-  system chords (Spotlight, screenshots, Dock, ...) are refused in Background
-  with the Executor's error text, and screenshot chords save a screenshot in
-  Drive. It renders simple readable screens so a live planner can see them; a
+- `headless_mac.py` — simulated Mac app client. Models the merged Background
+  and Drive semantics of the Swift client: `open` resolves bundles the way
+  `ApplicationNames`/`OpenTarget` do on this Mac (`Apple Music` and `Music`
+  open Music.app; an installed app wins over a same-named folder, while
+  `Music folder` and `~/Music` stay folders), opening a URL uses the default
+  browser (Brave Browser here), Background `open` stays non-activating
+  (`frontmost: "false"`) so the screen still shows the front app and keys go
+  to the last opened app, coordinate pointer actions on a Background-opened
+  hidden app refuse `background_app_hidden`, raw pointer input in Background
+  refuses `background_pointer` (nothing posted), app-only system chords
+  (Spotlight, screenshots, Dock, ...) are refused in Background with the
+  Executor's error text, and screenshot chords save a screenshot in Drive. It
+  reports the focused AX element through `ax_focus()` (like the Mac client's
+  `client.state`) so the safety gate knows what spaced typing or Return lands
+  on. It renders simple readable screens so a live planner can see them; a
   heartbeat (no change) sends the identical JPEG.
 - `voice_cases.py` — the cases: utterance, starting screen/app context, mode,
   scripted planner turns (empty for instant requests), expected outcome text
-  and a check returning `None` or a concrete failure reason.
+  and a check returning `None` or a concrete failure reason. Background
+  playback, pointer and screenshot cases assert the chosen product behaviour:
+  non-activating `open`, honest `background_app_hidden` / `background_pointer`
+  refusals with Drive guidance, planner-refused screenshot chords, and the
+  false-done guard ending `unverified`/stopped (never a false `done`); their
+  Drive-mode counterparts still assert success.
 - `voice_matrix.py` — runner + CLI + live-probe + read-only system probe +
-  installed-app `--self-test` wrapper.
+  installed-app `--self-test` wrapper. The simulated client sends
+  `client.state` with `ax_focus`, `frontmost_bundle` and `after_cmd` on its
+  0.5 s state cadence (matching the Mac client), so focused-field typing and
+  Return can be verified without confirmations.
 - `tests/e2e/test_voice_matrix.py` — pytest wrapper over the headless cases
-  (known base defects are `xfail` with the defect id from
-  `handoffs/voice-e2e/defects-wave-1.md`; a fixed defect turns into a failure
-  asking to remove the entry). Also checks required-utterance coverage,
-  live-budget cap and determinism of an instant case.
+  and the simulated client's open/refusal/AX-focus rules. All Wave-1 defects
+  (V1–V7) are fixed, so there are no `xfail` entries; a documented real-world
+  limitation would be the only reason to add one. Also checks
+  required-utterance coverage, live-budget cap and determinism of an instant
+  case.
 
 ## Running
 
@@ -80,13 +94,15 @@ turn cap is reported as `CAPPED`, not a product failure.
 
 ## Known harness limits (not product behaviour)
 
-- No AX element tables or `client.state.ax_focus` reports are sent, and there
-  is no 1.2 s focus-report lag. The real Mac client does report AX focus
-  (`ClientSession.swift:885`), so the safety gate's "the focused element is
-  unknown" floor asks confirmations for `type` text containing a space and for
-  `press return` in headless runs (auto-approved by the harness). Real-app
-  confirmation behaviour for those steps may differ; only the explicit close
-  (`cmd+w`) and send (`cmd+return`) confirmations are asserted.
+- No AX element tables are modelled for page content, so Background-mode
+  coordinate clicks on the front app refuse with `background_pointer` (the
+  real client can press an accessible control under the point when AX finds
+  one). Focused search/address fields and text areas are reported through
+  `ax_focus` with the client's 0.5 s state cadence and 1.2 s trust lag, which
+  clears the safety gate's "the focused element is unknown" floor for spaced
+  typing and Return in Drive runs. Real-app confirmation behaviour for steps
+  outside the modelled fields may differ; only the explicit close (`cmd+w`)
+  and send (`cmd+return`) confirmations are asserted.
 - The simulated Mac's page layouts are simple approximations; coordinates in
   scripted plans come from the shared layout constants in `headless_mac.py`.
 - The displayed dock labels were clipped at the frame edge in the first live

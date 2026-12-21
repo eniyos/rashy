@@ -33,8 +33,10 @@ def test_spoken_and_typed_starts_drop_the_wake_phrase_from_the_stored_title():
             pass
 
         def make():
-            return Session(Config(stt="openai:gpt-4o-mini-transcribe", provider="fake:demo", decider="local"),
-                           ws=SimpleNamespace(send=send))
+            return Session(
+                Config(stt="openai:gpt-4o-mini-transcribe", provider="fake:demo", decider="local"),
+                ws=SimpleNamespace(send=send),
+            )
 
         s = make()
         await s.create({"mode": "dry-run", "modes": ["dry-run"], "capabilities": ["speech.ondevice"]})
@@ -49,8 +51,9 @@ def test_spoken_and_typed_starts_drop_the_wake_phrase_from_the_stored_title():
         s2 = make()
         await s2.create({"mode": "dry-run", "modes": ["dry-run"], "capabilities": ["speech.ondevice"]})
         try:
-            await s2.receive(json.dumps({"type": "input.text.append",
-                                         "data": {"text": "Rashy, open Safari", "spoken": True}}))
+            await s2.receive(
+                json.dumps({"type": "input.text.append", "data": {"text": "Rashy, open Safari", "spoken": True}})
+            )
             stored = s2.tasks.list()[-1]
             assert stored.title == "open Safari"
         finally:
@@ -69,12 +72,13 @@ def test_a_wake_only_spoken_utterance_asks_for_a_command():
             if event["type"] == "error":
                 errors.append(event["data"])
 
-        s = Session(Config(stt="openai:gpt-4o-mini-transcribe", provider="fake:demo", decider="local"),
-                    ws=SimpleNamespace(send=send))
+        s = Session(
+            Config(stt="openai:gpt-4o-mini-transcribe", provider="fake:demo", decider="local"),
+            ws=SimpleNamespace(send=send),
+        )
         await s.create({"mode": "dry-run", "modes": ["dry-run"], "capabilities": ["speech.ondevice"]})
         try:
-            await s.receive(json.dumps({"type": "input.text.append",
-                                        "data": {"text": "Hey Rashy", "spoken": True}}))
+            await s.receive(json.dumps({"type": "input.text.append", "data": {"text": "Hey Rashy", "spoken": True}}))
             assert not s.tasks.list()
             assert errors == [{"code": "audio", "message": "No speech heard"}]
         finally:

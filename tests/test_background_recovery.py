@@ -91,7 +91,8 @@ def test_background_focus_refusal_reaches_the_planner_with_its_reason(monkeypatc
     # told why on its next turn and the task goes on.
     as_brain_host(monkeypatch, "windows")
     seen = []
-    planner(monkeypatch, [["click 10 10"], ['done "typed"']], seen)
+    handover = 'say "I could not focus the name field in Background mode; switch to Drive mode."'
+    planner(monkeypatch, [["click 10 10"], [handover]], seen)
     refusal = "background_focus: focusing would steal the foreground in Background mode; use coordinates or Drive mode"
 
     async def run():
@@ -102,7 +103,7 @@ def test_background_focus_refusal_reaches_the_planner_with_its_reason(monkeypatc
             assert first["line"] == "click 10 10"
             await refuse(ws, first, refusal)
             last = (await until(ws, "computer.commands"))["cmds"][0]
-            assert last["line"] == 'done "typed"'
+            assert last["line"] == handover
             await ack(ws, last)
             await until(ws, "task.updated", state="done")
             assert not s.stopped

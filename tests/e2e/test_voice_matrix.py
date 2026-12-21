@@ -1,10 +1,14 @@
 """Pytest wrapper around scripts/e2e/voice_matrix.py (headless, offline).
 
 Every case runs the real brain pieces on loopback with a scripted planner and
-the simulated Mac client (scripts/e2e/headless_mac.py). Known defects on the
-current base are marked xfail with the defect id from
-handoffs/voice-e2e/defects-wave-1.md; once a defect is fixed its case starts
-passing and this test fails until the entry is removed from KNOWN_DEFECTS.
+the simulated Mac client (scripts/e2e/headless_mac.py), which models the merged
+Wave-1 product behaviour: Background `open` stays non-activating, coordinate
+pointer actions on a hidden app refuse `background_app_hidden` (raw pointer
+input in Background refuses `background_pointer`), Background screenshot chords
+are refused by the planner with Drive guidance, and the false-done guard ends
+`unverified`/stopped with a clear reason after a refused action. Every
+Wave-1 defect is fixed, so KNOWN_DEFECTS is empty: any failing case fails the
+test unless a real-world limitation is documented as an explicit xfail.
 
 Wave 2 gate: `.venv/bin/python scripts/e2e/voice_matrix.py --strict`
 (fails on any case that does not meet its expected outcome).
@@ -32,28 +36,14 @@ def _macos_brain(monkeypatch):
     """The matrix always opens a macOS session; tell tests/conftest.py's OS pin."""
     as_brain_host(monkeypatch, "macos")
 
-# Defects found on base d4f00ac (see handoffs/voice-e2e/defects-wave-1.md).
-# id -> (defect, short reason). Remove an entry when its case passes.
-KNOWN_DEFECTS = {
-    "open-apple-music-instant": ("V2", "'Apple Music' does not resolve to Music.app; open_not_found"),
-    "open-music-instant": ("V3", "'Music' opens the ~/Music folder in Finder before Music.app"),
-    "open-youtube-play-tamil-background": (
-        "V1",
-        "Background mode opens YouTube behind Finder; clicks hit Finder; no search/play, false done",
-    ),
-    "apple-music-dock-tamil-background": (
-        "V1/V2/V3",
-        "Background mode: 'Apple Music' not found, 'Music' opens folder, hidden window, false done",
-    ),
-    "take-a-screenshot-background": (
-        "V4",
-        "Background mode refuses cmd+shift+3 with a vague 'press failed: the app could not complete the action'",
-    ),
-    "open-notes-using-spotlight": (
-        "V5",
-        "instant grammar sends open \"Notes using Spotlight\" instead of the planner",
-    ),
-}
+
+# Defects found on base d4f00ac (see handoffs/voice-e2e/defects-wave-1.md)
+# were fixed by the Wave-1 seams integrated on fix/voice-reliability:
+# V1 honest Background refusals + false-done guard, V2 Apple Music alias,
+# V3 app-before-folder, V4 Background screenshot refusal with Drive guidance,
+# V5 instant Spotlight phrasing, V6 wake-phrase strip, V7 ax_focus reports.
+# id -> (defect, short reason). Add an entry only for a documented defect.
+KNOWN_DEFECTS: dict[str, tuple[str, str]] = {}
 
 
 @pytest.fixture(scope="module")
@@ -69,8 +59,7 @@ def test_voice_case_meets_expected_outcome(case, default_browser):
         if case.id in KNOWN_DEFECTS:
             defect, reason = KNOWN_DEFECTS[case.id]
             pytest.fail(
-                f"{case.id} now passes; remove it from KNOWN_DEFECTS ({defect}: {reason}) "
-                "and update defects-wave-1.md"
+                f"{case.id} now passes; remove it from KNOWN_DEFECTS ({defect}: {reason}) and update defects-wave-1.md"
             )
         assert why == ""
         return
@@ -99,6 +88,84 @@ def test_cases_are_well_formed():
 
 def test_live_probe_caps_keep_calls_small():
     assert sum(c.max_turns for c in LIVE_CASES) <= 10
+
+
+def test_headless_mac_matches_merged_open_rules():
+    """The simulated client mirrors the merged ApplicationNames/OpenTarget:
+    Apple Music resolves to Music.app, apps win over same-named folders, and
+    explicit folder names stay folders."""
+    from headless_mac import HeadlessMac
+
+    for name in ("Apple Music", "Music", "Music.app", "com.apple.Music"):
+        mac = HeadlessMac(front="Finder", mode="background")
+        ok, err, observed = mac.run(f'open "{name}"')
+        assert ok and err is None, (name, err)
+        assert mac.opens == ["Music"], (name, mac.opens)
+        assert "Music" in mac.running and mac.front == "Finder"
+        assert mac.key_target == "Music"
+        assert observed.get("frontmost") == "false", (name, observed)
+    for name in ("Music folder", "~/Music"):
+        mac = HeadlessMac(front="Finder", mode="background")
+        ok, err, observed = mac.run(f'open "{name}"')
+        assert ok and err is None, (name, err)
+        assert mac.opens == ["folder:Music"], (name, mac.opens)
+        assert observed.get("via") == "workspace" and observed.get("open") == "folder"
+    mac = HeadlessMac(front="Finder", mode="drive")
+    ok, err, observed = mac.run('open "Apple Music"')
+    assert ok and mac.opens == ["Music"] and mac.front == "Music" and mac.running >= {"Music", "Finder"}
+    assert observed.get("frontmost") == "true" and observed.get("opened_app") == "Music"
+
+
+def test_headless_mac_refuses_background_pointer_actions_honestly():
+    """Merged Executor behaviour: a Background-opened hidden app refuses
+    coordinate pointer actions with background_app_hidden; raw pointer input in
+    Background refuses background_pointer; nothing is sent or recorded."""
+    from headless_mac import BACKGROUND_APP_HIDDEN, HeadlessMac
+
+    mac = HeadlessMac(front="Finder", mode="background")
+    assert mac.run('open "https://www.youtube.com"')[0]
+    assert mac.front == "Finder" and mac.key_target == "Brave Browser"
+    for line in ("click 580 138", "double 580 138", "scroll 580 138 0 200", "drag 10 10 10 20"):
+        ok, err, observed = mac.run(line)
+        assert not ok and err == BACKGROUND_APP_HIDDEN, (line, err)
+        assert observed["via"] == "none"
+    assert mac.clicks == [] and mac.scrolls == []
+    assert [code for _, code in mac.refused_cmds] == ["background_app_hidden"] * 4
+
+    front = HeadlessMac(front="Safari", mode="background", running=("Safari",), start_url="https://example.com/article")
+    for line in ("click 700 420", "scroll 700 420 0 360"):
+        ok, err, observed = mac.run(line)
+        assert not ok and err.startswith("background_pointer:") and "Drive mode" in err, (line, err)
+        assert observed["via"] == "none"
+    assert front.clicks == [] and front.scrolls == []
+    assert [code for _, code in front.refused_cmds] == ["background_pointer", "background_pointer"]
+
+
+def test_headless_mac_drive_pointer_actions_land_and_ax_focus_is_reported():
+    """Drive mode posts pointer events at the point; a focused search box is
+    reported through ax_focus (V7) so the safety gate knows what typing and
+    Return land on."""
+    from headless_mac import HeadlessMac
+
+    mac = HeadlessMac(
+        front="Brave Browser",
+        mode="drive",
+        running=("Brave Browser",),
+        start_url="https://www.youtube.com",
+    )
+    assert mac.ax_focus() is None
+    assert mac.run("click 580 138")[0]
+    assert mac.ax_focus() == {"role": "AXSearchField", "title": "Search"}
+    assert mac.run('type "Tamil songs"')[0]
+    assert mac.tabs["Brave Browser"][-1].search_buf == "Tamil songs"
+    assert mac.run("press return")[0]
+    assert ("youtube", "Tamil songs") in mac.searches
+
+    page = HeadlessMac(front="Safari", mode="drive", running=("Safari",), start_url="https://example.com/article")
+    assert page.run("click 700 420")[0]
+    assert page.run("scroll 700 420 0 360")[0]
+    assert page.clicks == [("Safari", 700, 420)]
+    assert page.tabs["Safari"][-1].scroll_y == 360
 
 
 def test_instant_case_is_deterministic(default_browser):

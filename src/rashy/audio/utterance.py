@@ -45,9 +45,7 @@ def clean_transcript(text: str) -> str:
     return " ".join(words.split())
 
 
-_WAKE_GREETING = re.compile(
-    r"^(?:hey|hi|hello|ok|okay)[\s,.:;!\-–—]+rashy(?!['’])\b[\s,.:;!\-–—]*", re.IGNORECASE
-)
+_WAKE_GREETING = re.compile(r"^(?:hey|hi|hello|ok|okay)[\s,.:;!\-–—]+rashy(?!['’])\b[\s,.:;!\-–—]*", re.IGNORECASE)
 _BARE_RASHY = re.compile(r"^rashy(?!['’])\b", re.IGNORECASE)
 _WAKE_SEPARATORS = " \t\n,.:;!-–—"
 _WAKE_PUNCTUATION = ",.:;!-–—"

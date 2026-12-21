@@ -798,6 +798,10 @@ class Brain:
             assessment.cancel()
         timing.dispatched_t = self.clock.now()
         timing.extra["verdict"] = "deny"
+        if not self.cfg.guide and cmd.verb in MUTATING:
+            # A refused action did not run: a later standalone `done` claiming
+            # it happened (e.g. a Background screenshot) must not pass.
+            self._no_change_pending = True
         if not self.cfg.guide:
             # Background: never a `done` from a turn whose plan could not run.
             if self._refused_turn:
@@ -1648,6 +1652,11 @@ class Brain:
                 self._last_mutating_cmd, self._changes_at_mutation = cmd, changes0
                 self._seq_at_mutation = seq0
                 self._last_posted_client_t = res.posted_client_t
+            else:
+                # A mutating line that did not run (client refusal or failure)
+                # is not progress: a later standalone `done` with nothing
+                # visible since must not pass as verified success.
+                self._no_change_pending = True
         status = "ok" if res.error is None else f"error: {res.error}"
         if self.cfg.dry_run and res.events:
             status = "ok, simulated"
@@ -2357,16 +2366,20 @@ class Brain:
                         f"No visible screen change after {cmd.as_written}. "
                         "Verify the target position or try a different control."
                     )
-                elif cmd.verb == "open" and not self.cfg.background:
-                    # Opening is an acknowledgement from the app, not a screen
-                    # effect to judge done by: a page may still be loading or
-                    # an app starting when the frame arrives. Tell the model
-                    # what to do instead of refusing done on its own.
-                    self.feedback.append(
-                        f"No visible screen change yet after {cmd.as_written}. The app or page may still be "
-                        "loading: wait briefly and look at the next screenshot before trying another way, and "
-                        "do not open the same link again."
-                    )
+                elif cmd.verb == "open":
+                    # An acknowledged open is progress even when the frame does
+                    # not change (Background never brings the app forward).
+                    self._no_change_pending = False
+                    if not self.cfg.background:
+                        # Opening is an acknowledgement from the app, not a screen
+                        # effect to judge done by: a page may still be loading or
+                        # an app starting when the frame arrives. Tell the model
+                        # what to do instead of refusing done on its own.
+                        self.feedback.append(
+                            f"No visible screen change yet after {cmd.as_written}. The app or page may still be "
+                            "loading: wait briefly and look at the next screenshot before trying another way, and "
+                            "do not open the same link again."
+                        )
                 if no_change:
                     self._no_change_pending = True
             self._last_mutating_cmd = None

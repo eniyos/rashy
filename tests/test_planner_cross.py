@@ -31,12 +31,8 @@ BACKGROUND_APP_HIDDEN = (
     "background_app_hidden: the app opened in Background is not visible at that point because another "
     "window is in front; nothing was sent. Use Drive mode or bring the app forward first"
 )
-TYPE_UNVERIFIED = (
-    "type_unverified: the focused field did not show the typed text; nothing was confirmed typed"
-)
-NO_POST_ACCESS = (
-    "no_post_access: macOS has not allowed Rashy to post events (Accessibility), so nothing was sent"
-)
+TYPE_UNVERIFIED = "type_unverified: the focused field did not show the typed text; nothing was confirmed typed"
+NO_POST_ACCESS = "no_post_access: macOS has not allowed Rashy to post events (Accessibility), so nothing was sent"
 GENERIC = "the app could not complete the action"
 
 
@@ -161,9 +157,7 @@ def test_background_hidden_app_click_is_feedback_and_the_planner_recovers(monkey
             return dict(ok=False, error=BACKGROUND_APP_HIDDEN)
         return None
 
-    lines, events, final = asyncio.run(
-        task_flow("background", "Open YouTube and play Tamil songs", reply)
-    )
+    lines, events, final = asyncio.run(task_flow("background", "Open YouTube and play Tamil songs", reply))
     # The refused click ends its reply before the scroll line runs.
     assert lines == [
         'open "https://www.youtube.com" in brave',
@@ -212,9 +206,9 @@ def test_risk_context_keeps_error_codes_but_drops_refusal_prose():
     brain = Brain.__new__(Brain)
     brain.task = "click the search box"
     brain.confirmed = [
-        'click 40 20 (error: background_pointer: no accessible control was found; nothing was sent. Use Drive mode)',
+        "click 40 20 (error: background_pointer: no accessible control was found; nothing was sent. Use Drive mode)",
         'type "hello (error: x)" (error: type_unverified: the focused field did not show the typed text)',
-        "open \"Music\" (ok)",
+        'open "Music" (ok)',
         "click 10 10 (error: stale_target)",
     ]
     recent = brain._risk_context()

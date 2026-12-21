@@ -47,7 +47,6 @@ import sys
 import tempfile
 import time
 from contextlib import contextmanager
-from dataclasses import asdict
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -62,14 +61,12 @@ import websockets  # noqa: E402,F401
 
 from headless_mac import (  # noqa: E402
     DISPLAY,
-    INSTALLED_APPS,
     HeadlessMac,
     snapshot,
 )
 from voice_cases import (  # noqa: E402
     CASES,
     LIVE_CASES,
-    REQUIRED_UTTERANCES,
     Case,
     Outcome,
 )
@@ -321,6 +318,7 @@ async def _run_case_async(
 
     errors: list[str] = []
     says: list[str] = []
+    last_cmd_id: str | None = None
     confirmations: list[str] = []
     confirm_reasons: list[str] = []
     safety: list[dict] = []
@@ -333,7 +331,6 @@ async def _run_case_async(
     timed_out = False
     timed_out_msg = ""
     exc_text = ""
-    planner_obj = None
     env = {}
 
     if live:
@@ -379,31 +376,56 @@ async def _run_case_async(
                         await asyncio.sleep(0.01)
                 s = next(iter(hub.sessions))
 
+                def state_fields() -> dict:
+                    """The client.state a real Mac session sends: the front app
+                    and its bundle id, plus the focused AX element (with the
+                    last command that had run when it was read, `after_cmd`)."""
+                    fields: dict = dict(held=[], frontmost_app=mac.front)
+                    bundle = mac.bundle_id(mac.front)
+                    if bundle:
+                        fields["frontmost_bundle"] = bundle
+                    focus = mac.ax_focus()
+                    if focus is not None:
+                        f = dict(focus)
+                        if last_cmd_id is not None:
+                            f["after_cmd"] = last_cmd_id
+                        fields["ax_focus"] = f
+                    return fields
+
                 async def show() -> None:
-                    nonlocal seq, state_by_title
+                    nonlocal seq
                     seq += 1
                     at = now()
                     await ws.send(HEADER.pack(1, at, seq) + mac.jpeg())
                     await _send(ws, "media.frame.meta", seq=seq, display=7, captured=at)
-                    await _send(ws, "client.state", held=[], frontmost_app=mac.front)
+                    await _send(ws, "client.state", **state_fields())
 
                 await show()
                 await s.ring.wait_first()
 
                 async def loop() -> None:
+                    nonlocal last_cmd_id
                     while s.job is None:
                         await asyncio.sleep(0.01)
                     quiet = 0.0
+                    # The real client republishes state every 0.5 s (its 0.5 s
+                    # timer); a focus report only counts once it is newer than
+                    # the brain's 1.2 s trust lag after a focus-moving line.
+                    next_state = time.monotonic() + 0.4
                     while True:
                         try:
                             raw = await asyncio.wait_for(ws.recv(), 0.05)
                         except TimeoutError:
+                            if time.monotonic() >= next_state:
+                                await _send(ws, "client.state", **state_fields())
+                                next_state = time.monotonic() + 0.5
                             if s.job.done():
                                 quiet += 0.05
                                 if quiet >= 0.5:
                                     return
                             continue
                         quiet = 0.0
+                        next_state = time.monotonic() + 0.5
                         if isinstance(raw, bytes):
                             continue
                         event = json.loads(raw)
@@ -443,6 +465,7 @@ async def _run_case_async(
                         elif et == "computer.commands":
                             for c in d["cmds"]:
                                 ok, error, observed = mac.run(c["line"])
+                                last_cmd_id = c["cmd_id"]
                                 result = dict(cmd_id=c["cmd_id"], at=now(), ok=ok, observed=observed)
                                 if error:
                                     result["error"] = error
@@ -527,7 +550,11 @@ def run_case(case: Case, *, live_ctx: dict | None = None, default_browser: str =
             ):
                 old = os.environ.get(k)
                 os.environ[k] = v
-                stack.callback(lambda key=k, prev=old: os.environ.pop(key, None) if prev is None else os.environ.__setitem__(key, prev))
+                stack.callback(
+                    lambda key=k, prev=old: (
+                        os.environ.pop(key, None) if prev is None else os.environ.__setitem__(key, prev)
+                    )
+                )
 
             def factory(spec, config=None):
                 nonlocal planner
@@ -542,9 +569,7 @@ def run_case(case: Case, *, live_ctx: dict | None = None, default_browser: str =
         else:
             stack.enter_context(patched_get_provider(lambda spec, config=None: planner))
             blocked_net = stack.enter_context(no_external_network())
-        raw = asyncio.run(
-            _run_case_async(case, live_ctx=live_ctx, default_browser=default_browser, data_dir=data_dir)
-        )
+        raw = asyncio.run(_run_case_async(case, live_ctx=live_ctx, default_browser=default_browser, data_dir=data_dir))
     if blocked_net:
         raw["errors"].append(f"network blocked during headless case: {blocked_net[:3]}")
 
@@ -571,9 +596,14 @@ def run_case(case: Case, *, live_ctx: dict | None = None, default_browser: str =
         duration_ms=raw["duration_ms"],
         events=tuple(raw["events"]),
         call_meta=tuple(
-            dict(turn=c.get("turn"), task=c.get("task"), images=c.get("images"),
-                 duration_s=c.get("duration_s"), input_tokens=c.get("input_tokens"),
-                 output_tokens=c.get("output_tokens"))
+            dict(
+                turn=c.get("turn"),
+                task=c.get("task"),
+                images=c.get("images"),
+                duration_s=c.get("duration_s"),
+                input_tokens=c.get("input_tokens"),
+                output_tokens=c.get("output_tokens"),
+            )
             for c in actual_calls
         ),
     )
@@ -581,9 +611,7 @@ def run_case(case: Case, *, live_ctx: dict | None = None, default_browser: str =
         failure = case.check(mac, outcome)
     except Exception as exc:  # a broken check is a harness bug, surface it
         failure = f"check raised {type(exc).__name__}: {exc}"
-    capped = bool(
-        live and any("Stopped after" in e and "turns without finishing" in e for e in outcome.errors)
-    )
+    capped = bool(live and any("Stopped after" in e and "turns without finishing" in e for e in outcome.errors))
     if failure is None:
         status = "PASS"
     elif budget_exhausted:
@@ -643,7 +671,9 @@ def _key_from_zshrc(name: str) -> str | None:
 def _key_from_running_brain() -> tuple[str | None, str | None]:
     """The key/base URL the installed app handed its running brain (read-only; never logged)."""
     try:
-        pids = subprocess.run(["pgrep", "-f", "rashy.cli serve"], capture_output=True, text=True, timeout=5).stdout.split()
+        pids = subprocess.run(
+            ["pgrep", "-f", "rashy.cli serve"], capture_output=True, text=True, timeout=5
+        ).stdout.split()
     except Exception:
         return None, None
     key = base = None
@@ -841,7 +871,18 @@ def system_probe() -> dict:
         installed_browsers=browsers,
         app_resolution={
             name: resolve_app_on_system(name)
-            for name in ("Notes", "Music", "Apple Music", "Safari", "Brave", "Brave Browser", "Chrome", "Google Chrome", "Mail", "TextEdit")
+            for name in (
+                "Notes",
+                "Music",
+                "Apple Music",
+                "Safari",
+                "Brave",
+                "Brave Browser",
+                "Chrome",
+                "Google Chrome",
+                "Mail",
+                "TextEdit",
+            )
         },
         automation_permissions=dict(
             ax_is_process_trusted=preflight("ApplicationServices", "AXIsProcessTrusted"),
@@ -865,8 +906,12 @@ def app_selftest(out_dir: Path) -> dict:
     binary = INSTALLED_APP / "Contents" / "MacOS" / "Rashy"
     if not binary.exists():
         return dict(ok=False, error=f"no installed app binary at {binary}")
-    env = {"HOME": str(Path.home()), "USER": os.environ.get("USER", ""), "LOGNAME": os.environ.get("LOGNAME", ""),
-           "PATH": "/bin:/sbin"}
+    env = {
+        "HOME": str(Path.home()),
+        "USER": os.environ.get("USER", ""),
+        "LOGNAME": os.environ.get("LOGNAME", ""),
+        "PATH": "/bin:/sbin",
+    }
     start = time.monotonic()
     try:
         proc = subprocess.run(
@@ -878,7 +923,13 @@ def app_selftest(out_dir: Path) -> dict:
         )
         rc, stdout, stderr = proc.returncode, proc.stdout[-2000:], proc.stderr[-2000:]
     except subprocess.TimeoutExpired as exc:
-        rc, stdout, stderr = None, (exc.stdout or b"").decode(errors="replace")[-1000:] if isinstance(exc.stdout, bytes) else (exc.stdout or "")[-1000:], "timeout after 120s"
+        rc, stdout, stderr = (
+            None,
+            (exc.stdout or b"").decode(errors="replace")[-1000:]
+            if isinstance(exc.stdout, bytes)
+            else (exc.stdout or "")[-1000:],
+            "timeout after 120s",
+        )
     result = {}
     try:
         result = json.loads((out_dir / "result.json").read_text(encoding="utf-8"))
@@ -948,7 +999,9 @@ def git_commit() -> str:
     try:
         return subprocess.run(
             ["git", "-C", str(REPO_ROOT), "rev-parse", "--short", "HEAD"],
-            capture_output=True, text=True, timeout=5,
+            capture_output=True,
+            text=True,
+            timeout=5,
         ).stdout.strip()
     except Exception:
         return "unknown"
@@ -1004,8 +1057,10 @@ def main(argv: list[str] | None = None) -> int:
         print_table(results)
         all_results += results
         meta["live"] = live_meta
-        print(f"live budget used {live_meta['budget_used']}/{live_meta['budget_total']} on {live_meta['model']} "
-              f"(key from {live_meta['key_source']}; base URL withheld)")
+        print(
+            f"live budget used {live_meta['budget_used']}/{live_meta['budget_total']} on {live_meta['model']} "
+            f"(key from {live_meta['key_source']}; base URL withheld)"
+        )
 
     write_outputs(all_results, meta, args.json, args.md)
     if args.strict and any(r["status"] in ("FAIL", "TIMEOUT", "ERROR") for r in all_results):

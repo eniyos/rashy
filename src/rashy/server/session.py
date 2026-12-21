@@ -1334,6 +1334,8 @@ class Session:
         "stale_target": "the screen changed; try again",
         "mode_unavailable": "that mode is not available",
         "guide_mode": "Guide mode never acts; switch to Background or Drive to run it",
+        "background_pointer": "Background mode can't click, drag or scroll at a point; switch to Drive mode and try again",
+        "background_app_hidden": "the app opened in Background is behind another window; switch to Drive mode first",
     }
     # An instant scroll the app accepted, but the screen did not show it.
     SCROLL_NOT_SEEN = {

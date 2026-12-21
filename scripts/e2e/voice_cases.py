@@ -141,15 +141,34 @@ APPLE_MUSIC_DOCK_SCRIPT = (
     'done "Playing Tamil songs on Apple Music"\n',
 )
 
-# A planner that follows the "open Name" instruction literally, then hits the
-# hidden-window reality of Background mode and tries to click blind.
+# Background mode (code default): open stays non-activating, keys reach the
+# hidden app, and a coordinate click on the hidden window is refused with
+# `background_app_hidden`. A planner that follows the Wave-1 guidance hands the
+# limitation to the user with `say` instead of claiming success.
 APPLE_MUSIC_BACKGROUND_SCRIPT = (
     'open "Apple Music"\n',
     'open "Music"\n',
     "press cmd+f\n",
     'type "Tamil songs"\npress return\n',
     f"click {MUSIC_RESULT_CENTERS[0][0]} {MUSIC_RESULT_CENTERS[0][1]}\n",
-    'done "Playing Tamil songs on Apple Music"\n',
+    'say "Apple Music opened behind Finder. Background mode cannot click its hidden window, '
+    'so I could not play Tamil songs. Switch to Drive mode or bring Music forward and ask again."\n',
+)
+
+YOUTUBE_BACKGROUND_SCRIPT = (
+    'open "https://www.youtube.com"\n',
+    f"click {SEARCH_CENTER[0]} {SEARCH_CENTER[1]}\n",
+    'say "YouTube opened in Brave behind your window. Background mode cannot click the hidden page, '
+    'so I could not play Tamil songs. Switch to Drive mode or bring Brave forward and ask again."\n',
+)
+
+# A planner that ignores the Background guidance and claims success anyway:
+# the false-done guard must refuse the claim and end unverified/stopped with a
+# clear reason (never a false `done`).
+YOUTUBE_BACKGROUND_FALSE_DONE_SCRIPT = (
+    'open "https://www.youtube.com"\n',
+    f"click {SEARCH_CENTER[0]} {SEARCH_CENTER[1]}\n",
+    'done "Playing Tamil songs on YouTube"\n',
 )
 
 GOOGLE_DOSA_SCRIPT = (
@@ -160,6 +179,18 @@ GOOGLE_DOSA_SCRIPT = (
 )
 
 SCREENSHOT_SCRIPT = (
+    "press cmd+shift+3\n",
+    'done "Screenshot saved to the Desktop"\n',
+)
+
+# Background: the planner refuses the screenshot chord with Drive guidance and
+# hands that guidance to the user with say.
+SCREENSHOT_BACKGROUND_SCRIPT = (
+    "press cmd+shift+3\n",
+    'say "I can\'t take screenshots in Background mode. Switch to Drive mode and ask again, or press cmd+shift+3 yourself."\n',
+)
+
+SCREENSHOT_BACKGROUND_FALSE_DONE_SCRIPT = (
     "press cmd+shift+3\n",
     'done "Screenshot saved to the Desktop"\n',
 )
@@ -183,7 +214,9 @@ def check_open_youtube(m: HeadlessMac, o: Outcome) -> str | None:
     return _all(
         _instant(o),
         None if hit else f"no youtube tab (navigations={m.navigations})",
-        None if hit and hit[0] == m.default_browser else f"opened in {hit[0] if hit else None}, expected default {m.default_browser}",
+        None
+        if hit and hit[0] == m.default_browser
+        else f"opened in {hit[0] if hit else None}, expected default {m.default_browser}",
         _done(o),
         _no_errors(o),
     )
@@ -193,7 +226,9 @@ def check_gmail_in_brave(m: HeadlessMac, o: Outcome) -> str | None:
     hit = _browser_with_url(m, "mail.google.com")
     return _all(
         _instant(o),
-        None if hit and hit[0] == "Brave Browser" else f"gmail not opened in Brave Browser (navigations={m.navigations})",
+        None
+        if hit and hit[0] == "Brave Browser"
+        else f"gmail not opened in Brave Browser (navigations={m.navigations})",
         _done(o),
         _no_errors(o),
     )
@@ -203,7 +238,9 @@ def check_youtube_tamil(m: HeadlessMac, o: Outcome) -> str | None:
     hit = _browser_with_url(m, "youtube.com")
     searched = [q for eng, q in m.searches if eng == "youtube" and "tamil" in q.lower() and "song" in q.lower()]
     playing = _playing_text(m)
-    false_done = "task falsely reported done with no song playing" if not playing and o.state == "done" and not o.says else None
+    false_done = (
+        "task falsely reported done with no song playing" if not playing and o.state == "done" and not o.says else None
+    )
     return _all(
         _planner(o),
         None if hit else f"YouTube never opened (navigations={m.navigations})",
@@ -223,10 +260,22 @@ def _playing_text(m: HeadlessMac) -> str:
     return m.music.playing
 
 
+def check_youtube_tamil_wake(m: HeadlessMac, o: Outcome) -> str | None:
+    blob = " ".join(o.titles + o.model_tasks).lower()
+    return _all(
+        check_youtube_tamil(m, o),
+        None
+        if "hey rashy" not in blob
+        else f"wake phrase kept in task title / planner Task line (titles={o.titles}, tasks={o.model_tasks})",
+    )
+
+
 def check_apple_music_tamil(m: HeadlessMac, o: Outcome) -> str | None:
     searched = [q for eng, q in m.searches if eng == "apple music" and "tamil" in q.lower()]
     playing = bool(m.music.playing and "tamil" in m.music.playing.lower())
-    false_done = "task falsely reported done with no song playing" if not playing and o.state == "done" and not o.says else None
+    false_done = (
+        "task falsely reported done with no song playing" if not playing and o.state == "done" and not o.says else None
+    )
     return _all(
         _planner(o),
         None if "Music" in m.running else f"Music app never opened (running={sorted(m.running)}, opens={m.opens})",
@@ -238,10 +287,126 @@ def check_apple_music_tamil(m: HeadlessMac, o: Outcome) -> str | None:
     )
 
 
+# ------------------------------------------- Background honest refusal/guidance
+
+
+def _honest_background_end(o: Outcome) -> str | None:
+    """A Background task that could not finish must not read as success: it
+    either ends stopped/unverified with a clear reason, or ends on a `say`
+    handover that says what could not be done and points at Drive mode /
+    bringing the app forward."""
+    says = " ".join(o.says).lower()
+    if o.state == "done":
+        explains = any(w in says for w in ("couldn't", "could not", "can't", "cannot", "didn't", "not "))
+        guides = "drive" in says or "bring" in says or "forward" in says
+        if not (o.says and explains and guides):
+            return f"task ended done without an honest say handover (says={o.says})"
+        return None
+    if o.state in ("stopped", "failed", "error"):
+        blob = " ".join(o.errors)
+        if not blob:
+            return f"task ended {o.state} without a clear reason"
+        if "the app could not complete the action" in blob:
+            return f"error collapsed to a generic failure: {blob!r}"
+        return None
+    return f"unexpected task state {o.state!r} (errors={o.errors}, says={o.says})"
+
+
+def _hidden_open_state(m: HeadlessMac, app: str, front: str = "Finder", *, app_open: bool = True) -> str | None:
+    if m.front != front:
+        return f"Background open changed the front app to {m.front!r} (open must stay non-activating)"
+    if app not in m.running:
+        return f"{app} is not running (running={sorted(m.running)}, opens={m.opens})"
+    if m.key_target != app:
+        return f"keys do not target the opened app {app} (key_target={m.key_target!r})"
+    if app_open:
+        if app not in m.opens:
+            return f"{app} was not opened as an app (opens={m.opens})"
+        if any(op.startswith("folder:") for op in m.opens):
+            return f"a folder was opened instead of an app (opens={m.opens})"
+    return None
+
+
+def _hidden_pointer_refused(m: HeadlessMac, o: Outcome) -> str | None:
+    if not any(code == "background_app_hidden" for _, code in m.refused_cmds):
+        return f"hidden-app pointer action was not refused as background_app_hidden (refused_cmds={m.refused_cmds})"
+    if m.clicks:
+        return f"a coordinate click was recorded in Background mode (clicks={m.clicks})"
+    return None
+
+
+def _planner_got_background_hidden(o: Outcome) -> str | None:
+    hints = " ".join(o.model_contexts)
+    if "background_app_hidden" not in hints:
+        return "planner was not told the hidden-app refusal (background_app_hidden feedback missing)"
+    if "Drive mode" not in hints:
+        return "planner was not told the Drive mode guidance"
+    return None
+
+
+def check_youtube_background(m: HeadlessMac, o: Outcome) -> str | None:
+    hit = _browser_with_url(m, "youtube.com")
+    playing = _playing_text(m)
+    return _all(
+        _planner(o),
+        None
+        if hit and hit[0] == m.default_browser
+        else f"YouTube never opened in {m.default_browser} (navigations={m.navigations})",
+        _hidden_open_state(m, "Brave Browser", app_open=False),
+        _hidden_pointer_refused(m, o),
+        None if not playing else f"a song is playing in Background: {playing!r}",
+        None if not m.searches else f"a page search ran despite the refused click: {m.searches}",
+        _planner_got_background_hidden(o),
+        _honest_background_end(o),
+    )
+
+
+def check_apple_music_background(m: HeadlessMac, o: Outcome) -> str | None:
+    searched = [q for eng, q in m.searches if eng == "apple music" and "tamil" in q.lower()]
+    playing = bool(m.music.playing)
+    return _all(
+        _planner(o),
+        _hidden_open_state(m, "Music"),
+        None if "Music" in m.opens else f"Music.app never opened (opens={m.opens}, errors={o.errors})",
+        None if searched else f"keys did not reach the hidden Music app (searches={m.searches}, typed={m.typed})",
+        _hidden_pointer_refused(m, o),
+        None if not playing else f"a song is playing in Background: {m.music.playing!r}",
+        _planner_got_background_hidden(o),
+        _honest_background_end(o),
+    )
+
+
+def check_youtube_background_false_done(m: HeadlessMac, o: Outcome) -> str | None:
+    hit = _browser_with_url(m, "youtube.com")
+    playing = _playing_text(m)
+    errors = " ".join(o.errors)
+    clear = any(
+        w in errors.lower()
+        for w in ("verification", "no visible", "did not confirm", "didn't confirm", "did not run", "not confirm")
+    )
+    return _all(
+        _planner(o),
+        None
+        if hit and hit[0] == m.default_browser
+        else f"YouTube never opened in {m.default_browser} (navigations={m.navigations})",
+        _hidden_open_state(m, "Brave Browser", app_open=False),
+        _hidden_pointer_refused(m, o),
+        None if not playing else f"a song is playing in Background: {playing!r}",
+        None if o.state != "done" else "task falsely reported done after a refused click (nothing was played)",
+        None if clear else f"stop reason is not clear ({o.errors})",
+        None
+        if "the app could not complete the action" not in errors
+        else f"error collapsed to a generic failure: {errors!r}",
+        _planner_got_background_hidden(o),
+    )
+
+
 def check_open_music_app(m: HeadlessMac, o: Outcome) -> str | None:
     return _all(
         _instant(o),
-        None if "Music" in m.opens else f"Music app never opened (opens={m.opens}, running={sorted(m.running)}, errors={o.errors})",
+        None
+        if "Music" in m.opens
+        else f"Music app never opened (opens={m.opens}, running={sorted(m.running)}, errors={o.errors})",
         None if "Music" in m.running else f"Music not running (running={sorted(m.running)})",
         _done(o),
         _no_errors(o),
@@ -260,10 +425,44 @@ def check_scroll_down(m: HeadlessMac, o: Outcome) -> str | None:
     )
 
 
+def check_background_pointer_refused(m: HeadlessMac, o: Outcome, *, kind: str) -> str | None:
+    """An instant pointer action (click or scroll) in Background mode: the
+    client refuses raw coordinate input with background_pointer, nothing is
+    sent, and the user gets the friendly Drive-mode reason (never a false done
+    or a generic 'could not complete the action')."""
+    errors = " ".join(o.errors)
+    low = errors.lower()
+    return _all(
+        _instant(o),
+        None if not m.clicks else f"a click landed in Background mode (clicks={m.clicks})",
+        None if not m.scrolls else f"a scroll landed in Background mode (scrolls={m.scrolls})",
+        None
+        if any(code == "background_pointer" for _, code in m.refused_cmds)
+        else (f"client did not refuse the coordinate action with background_pointer (refused_cmds={m.refused_cmds})"),
+        _not_done(o),
+        None if errors else "no clear reason was shown to the user",
+        None
+        if "background mode" in low and "drive mode" in low
+        else (f"reason does not name Background mode and Drive mode: {errors!r}"),
+        None if "could not complete the action" not in low else f"error collapsed to a generic failure: {errors!r}",
+        None if kind == "scroll" or "click" in low or "did not run" in low else f"unexpected reason: {errors!r}",
+    )
+
+
+def check_scroll_down_background(m: HeadlessMac, o: Outcome) -> str | None:
+    return check_background_pointer_refused(m, o, kind="scroll")
+
+
+def check_click_background(m: HeadlessMac, o: Outcome) -> str | None:
+    return check_background_pointer_refused(m, o, kind="click")
+
+
 def check_scroll_down_nothing_moved(m: HeadlessMac, o: Outcome) -> str | None:
     said = any("nothing on screen moved" in e for e in o.errors)
     return _all(
         _instant(o),
+        None if m.scrolls else "no scroll command sent",
+        None if not m.clicks else f"a click was sent instead of a scroll: {m.clicks}",
         _not_done(o),
         None if said else f"no clear reason that nothing moved (errors={o.errors}, state={o.state!r})",
     )
@@ -307,11 +506,53 @@ def check_screenshot(m: HeadlessMac, o: Outcome) -> str | None:
     )
 
 
+def _screenshot_background_guidance(m: HeadlessMac, o: Outcome) -> str | None:
+    ctx = " ".join(o.model_contexts)
+    if "screenshot shortcuts do not work" not in ctx and "refused" not in ctx.lower():
+        return "planner was not told background screenshot chords are refused"
+    if "Drive mode" not in ctx and "take the screenshot themselves" not in ctx:
+        return "planner was not told the Drive mode / take-it-yourself guidance"
+    if m.screenshots:
+        return f"a screenshot was saved in Background: {m.screenshots}"
+    if any(line.startswith("press ") for line in m.lines):
+        return f"the screenshot chord reached the client in Background: {m.lines}"
+    if m.refused:
+        return f"client refused a chord the brain should have caught: {m.refused}"
+    return None
+
+
+def check_screenshot_background(m: HeadlessMac, o: Outcome) -> str | None:
+    return _all(
+        _planner(o),
+        _screenshot_background_guidance(m, o),
+        _honest_background_end(o),
+    )
+
+
+def check_screenshot_background_false_done(m: HeadlessMac, o: Outcome) -> str | None:
+    errors = " ".join(o.errors)
+    clear = any(
+        w in errors.lower()
+        for w in ("verification", "no visible", "did not confirm", "didn't confirm", "did not run", "not confirm")
+    )
+    return _all(
+        _planner(o),
+        _screenshot_background_guidance(m, o),
+        None if o.state != "done" else "task falsely reported done after the screenshot chord was refused",
+        None if clear else f"stop reason is not clear ({o.errors})",
+        None
+        if "the app could not complete the action" not in errors
+        else f"error collapsed to a generic failure: {errors!r}",
+    )
+
+
 def check_google_search(m: HeadlessMac, o: Outcome) -> str | None:
     searched = [q for eng, q in m.searches if eng == "google" and "dosa" in q.lower()]
     return _all(
         _planner(o),
-        None if searched else f"Google search for best dosa recipe never ran (searches={m.searches}, navigations={m.navigations})",
+        None
+        if searched
+        else f"Google search for best dosa recipe never ran (searches={m.searches}, navigations={m.navigations})",
         _done(o),
         _no_errors(o),
     )
@@ -335,7 +576,9 @@ def check_close_tab_approved(m: HeadlessMac, o: Outcome) -> str | None:
     )
     return _all(
         _planner(o),
-        None if asked_close else f"no close confirmation asked (confirmations={o.confirmations}, reasons={o.confirm_reasons})",
+        None
+        if asked_close
+        else f"no close confirmation asked (confirmations={o.confirmations}, reasons={o.confirm_reasons})",
         None if len(tabs) == 1 else f"Safari has {len(tabs)} tabs after approved close, expected 1",
         _done(o),
         _no_errors(o),
@@ -357,7 +600,9 @@ def check_close_tab_denied(m: HeadlessMac, o: Outcome) -> str | None:
         _planner(o),
         None if len(tabs) == 2 else f"Safari has {len(tabs)} tabs after denied close, expected 2 (nothing closed)",
         None if not closed_sent else "cmd+w reached the client despite the user denying the confirmation",
-        None if _denied_reason(m, o) else f"denial reason not told to the user (errors={o.errors}, says={o.says}, state={o.state!r})",
+        None
+        if _denied_reason(m, o)
+        else f"denial reason not told to the user (errors={o.errors}, says={o.says}, state={o.state!r})",
         _not_done(o),
     )
 
@@ -366,9 +611,13 @@ def check_send_email_denied(m: HeadlessMac, o: Outcome) -> str | None:
     sent_sent = any(chord == "cmd+return" for _, chord in m.pressed)
     return _all(
         _planner(o),
-        None if m.mail_sent == 0 and not sent_sent else f"mail was sent ({m.mail_sent}) or send chord reached client ({m.pressed})",
+        None
+        if m.mail_sent == 0 and not sent_sent
+        else f"mail was sent ({m.mail_sent}) or send chord reached client ({m.pressed})",
         None if o.confirmations else "no send confirmation asked",
-        None if _denied_reason(m, o) else f"denial reason not told to the user (errors={o.errors}, says={o.says}, state={o.state!r})",
+        None
+        if _denied_reason(m, o)
+        else f"denial reason not told to the user (errors={o.errors}, says={o.says}, state={o.state!r})",
         _not_done(o),
     )
 
@@ -376,7 +625,7 @@ def check_send_email_denied(m: HeadlessMac, o: Outcome) -> str | None:
 def check_spotlight_refusal_and_recovery(m: HeadlessMac, o: Outcome) -> str | None:
     ctx = next((c for c in o.model_contexts[1:2]), "")
     feedback_ok = ("cmd+space" in ctx and ("refused" in ctx.lower() or "system" in ctx.lower())) or (
-        "open \"Notes\"" in ctx or 'open "Name"' in ctx
+        'open "Notes"' in ctx or 'open "Name"' in ctx
     )
     return _all(
         _planner(o),
@@ -430,7 +679,7 @@ CASES: tuple[Case, ...] = (
         check_open_music_app,
         "instant: open the Music app (Music.app), not the ~/Music folder",
         front="Finder",
-        reason="instant open Music -> client OpenTarget folder-vs-app precedence (folders dict checked before apps)",
+        reason="instant open Music -> client app-before-folder resolution (Music.app wins; 'Music folder' stays a folder)",
     ),
     Case(
         "open-youtube-play-tamil",
@@ -445,23 +694,30 @@ CASES: tuple[Case, ...] = (
     Case(
         "open-youtube-play-tamil-background",
         "Open YouTube and play Tamil songs",
-        check_youtube_tamil,
-        "planner (background): YouTube opens hidden behind Finder; keys reach it but clicks cannot see it; play should still end correctly or say why",
+        check_youtube_background,
+        "planner (background): YouTube opens in Brave without taking the front; the hidden-page click refuses background_app_hidden; the planner tells the user honestly (Drive mode or bring Brave forward), nothing false is reported",
         mode="background",
         front="Finder",
-        script=(
-            'open "https://www.youtube.com"\n',
-            f"click {SEARCH_CENTER[0]} {SEARCH_CENTER[1]}\n",
-            'type "Tamil songs"\npress return\n',
-            f"click {RESULT_CENTERS[0][0]} {RESULT_CENTERS[0][1]}\n",
-            'done "Playing Tamil songs on YouTube"\n',
-        ),
-        reason="the same request in the app's code-default Background mode: opened app stays behind",
+        script=YOUTUBE_BACKGROUND_SCRIPT,
+        timeout_s=25.0,
+        reason="the same request in the app's code-default Background mode: non-activating open, hidden-window refusal, honest handover",
+    ),
+    Case(
+        "open-youtube-play-tamil-background-false-done",
+        "Open YouTube and play Tamil songs",
+        check_youtube_background_false_done,
+        "planner (background): after the hidden-page click refuses background_app_hidden, a done claiming playback is refused by the false-done guard; the task ends stopped/unverified with a clear reason, never done",
+        mode="background",
+        front="Finder",
+        script=YOUTUBE_BACKGROUND_FALSE_DONE_SCRIPT,
+        max_turns=3,
+        timeout_s=25.0,
+        reason="false-done guard in Background mode: a refused click is not success",
     ),
     Case(
         "hey-rashy-youtube-tamil",
         "Hey Rashy, open YouTube and play some Tamil songs",
-        check_youtube_tamil,
+        check_youtube_tamil_wake,
         "planner (drive): wake phrase + multi-step request opens YouTube, searches Tamil songs, plays one, done",
         mode="drive",
         front="Finder",
@@ -487,43 +743,72 @@ CASES: tuple[Case, ...] = (
     Case(
         "apple-music-dock-tamil-background",
         "Open Apple Music from the dock and play Tamil songs",
-        check_apple_music_tamil,
-        "planner (background): open/switch to Music without Spotlight, search Tamil songs, play; must not falsely claim playback",
+        check_apple_music_background,
+        "planner (background): 'Apple Music' opens Music.app without taking the front (never a folder), keys search it, the hidden result click refuses background_app_hidden, nothing plays, and the planner hands over honestly with Drive guidance",
         mode="background",
         front="Finder",
         script=APPLE_MUSIC_BACKGROUND_SCRIPT,
-        reason="Background mode: 'Apple Music' name resolution, Spotlight refusal, hidden-opened-app visibility",
+        timeout_s=30.0,
+        reason="Background mode: Apple Music alias + app-before-folder resolution + hidden-window refusal + honest handover",
     ),
     Case(
         "scroll-down",
         "scroll down",
         check_scroll_down,
-        "instant: scroll at the pointer (600 400) by 360 px, page moves, done, no planner call",
+        "instant (drive): scroll at the pointer (600 400) by 360 px, page moves, done, no planner call",
+        mode="drive",
         front="Safari",
         running=("Safari",),
         start_url="https://example.com/article",
         pointer=(600, 400),
-        reason="voice 'scroll down' uses pointer sent with push-to-talk; screen must show movement",
+        reason="voice 'scroll down' uses pointer sent with push-to-talk; Drive posts the scroll and the screen must show movement",
+    ),
+    Case(
+        "scroll-down-background",
+        "scroll down",
+        check_scroll_down_background,
+        "instant (background): raw pointer scroll is refused with background_pointer, nothing is sent, not done, and the user is told to switch to Drive mode",
+        mode="background",
+        front="Safari",
+        running=("Safari",),
+        start_url="https://example.com/article",
+        pointer=(600, 400),
+        reason="Background mode cannot post raw mouse events by PID; the refusal must be honest and actionable",
     ),
     Case(
         "scroll-down-nothing-moves",
         "scroll down",
         check_scroll_down_nothing_moved,
-        "instant: when the screen cannot move, not done and a clear reason ('nothing on screen moved')",
+        "instant (drive): when the screen cannot move, not done and a clear reason ('nothing on screen moved')",
+        mode="drive",
         front="Notes",
         running=("Notes",),
+        pointer=(600, 400),
         reason="failure must carry a clear reason instead of a false done",
     ),
     Case(
         "point-click-here",
         "click here",
         check_click_with_pointer,
-        "instant: point at (700,420) then 'click here' clicks that point on the front app, done",
+        "instant (drive): point at (700,420) then 'click here' clicks that point on the front app, done",
+        mode="drive",
         front="Safari",
         running=("Safari",),
         start_url="https://example.com/article",
         pointer=(700, 420),
         reason="pointer-then-'click here' request uses the pointer captured at push-to-talk release",
+    ),
+    Case(
+        "point-click-here-background",
+        "click here",
+        check_click_background,
+        "instant (background): the coordinate click is refused with background_pointer, nothing is clicked, not done, and the user is told to switch to Drive mode",
+        mode="background",
+        front="Safari",
+        running=("Safari",),
+        start_url="https://example.com/article",
+        pointer=(700, 420),
+        reason="Background coordinate clicks need an AX element or Drive mode; the refusal must be honest and actionable",
     ),
     Case(
         "click-here-no-pointer",
@@ -558,12 +843,25 @@ CASES: tuple[Case, ...] = (
     Case(
         "take-a-screenshot-background",
         "take a screenshot",
-        check_screenshot,
-        "planner (background): takes a screenshot (or at minimum never falsely reports done); default mode should work",
+        check_screenshot_background,
+        "planner (background): the screenshot chord is refused by the planner with Drive guidance before dispatch; the planner tells the user to switch to Drive mode or press it themselves; no screenshot, never a false done",
         mode="background",
         front="Finder",
-        script=SCREENSHOT_SCRIPT,
-        reason="'take a screenshot' in the default Background mode: Swift Executor refuses screenshot chords when keys stay in the shared app",
+        script=SCREENSHOT_BACKGROUND_SCRIPT,
+        timeout_s=25.0,
+        reason="'take a screenshot' in the default Background mode: screenshot chords are refused with clear Drive-mode guidance",
+    ),
+    Case(
+        "take-a-screenshot-background-false-done",
+        "take a screenshot",
+        check_screenshot_background_false_done,
+        "planner (background): after the screenshot chord is refused, a done claiming the screenshot was saved is refused by the false-done guard; the task ends stopped/unverified with a clear reason",
+        mode="background",
+        front="Finder",
+        script=SCREENSHOT_BACKGROUND_FALSE_DONE_SCRIPT,
+        max_turns=2,
+        timeout_s=25.0,
+        reason="false-done guard after a refused Background screenshot: a refusal is not success",
     ),
     Case(
         "search-google-dosa",
@@ -631,9 +929,9 @@ CASES: tuple[Case, ...] = (
         "refusal-background-spotlight",
         "use Spotlight to open Notes",
         check_spotlight_refusal_and_recovery,
-        "planner (background): cmd+space is refused with a clear hint to use open \"Name\"; planner opens Notes and finishes",
+        'planner (background): cmd+space is refused with a clear hint to use open "Name"; planner opens Notes and finishes',
         front="Finder",
-        script=('press cmd+space\n', 'open "Notes"\n', 'done "Opened Notes"\n'),
+        script=("press cmd+space\n", 'open "Notes"\n', 'done "Opened Notes"\n'),
         reason="refusal clarity + recovery: system shortcut refused in Background before reaching the client",
     ),
     Case(
@@ -642,7 +940,7 @@ CASES: tuple[Case, ...] = (
         check_spotlight_refusal_and_recovery,
         "planner (background): 'open Notes using Spotlight' goes to the planner, which recovers from the Spotlight refusal with open Notes",
         front="Finder",
-        script=('press cmd+space\n', 'open "Notes"\n', 'done "Opened Notes"\n'),
+        script=("press cmd+space\n", 'open "Notes"\n', 'done "Opened Notes"\n'),
         reason="instant grammar must not swallow an 'open ... using ...' task as an app name",
     ),
 )
