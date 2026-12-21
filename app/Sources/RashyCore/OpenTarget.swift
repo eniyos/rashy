@@ -48,17 +48,35 @@ public enum OpenTarget: Equatable, Sendable {
         case invalid = "open_invalid_url"
     }
 
+    /// Schemes an `open` link may carry: web links, mailto drafts, and the
+    /// messaging deep links from the playbook (`tg://resolve?domain=...`,
+    /// `sms:<phone>`, `imessage://<phone|email>`). Mirrors
+    /// `rashy/open_links.py` ALLOWED_SCHEMES; file/javascript/data/tel and
+    /// every other scheme stay refused.
+    public static let allowedSchemes: Set<String> = ["http", "https", "mailto", "tg", "sms", "imessage"]
+
     /// A refused scheme never falls through to an application lookup.
     public static func linkURL(_ name: String) throws -> URL? {
         let text = name.trimmingCharacters(in: .whitespaces)
         guard text.range(of: #"^[a-zA-Z][a-zA-Z0-9+.-]*:"#, options: .regularExpression) != nil else { return nil }
         let scheme = text.prefix { $0 != ":" }.lowercased()
-        guard ["http", "https", "mailto"].contains(scheme) else { throw LinkError.scheme }
+        guard allowedSchemes.contains(scheme) else { throw LinkError.scheme }
         guard text.count <= 200, !text.contains("\\"),
               let decoded = text.removingPercentEncoding,
               decoded.rangeOfCharacter(from: .controlCharacters) == nil,
-              let url = URL(string: text, encodingInvalidCharacters: false),
-              let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              let url = URL(string: text, encodingInvalidCharacters: false) else { throw LinkError.invalid }
+        if scheme == "tg" || scheme == "sms" || scheme == "imessage" {
+            let pattern: String
+            switch scheme {
+            case "tg": pattern = #"^tg://resolve\?domain=[A-Za-z][A-Za-z0-9_]{4,31}$"#
+            case "sms": pattern = #"^sms:\+?[0-9]{6,15}$"#
+            default: pattern = #"^imessage://(?:\+?[0-9]{6,15}|[^@/:,;?&%]+@[\w.-]+)$"#
+            }
+            guard !text.contains(where: { $0.isWhitespace }),
+                  text.range(of: pattern, options: .regularExpression) != nil else { throw LinkError.invalid }
+            return url
+        }
+        guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
               parts.user == nil, parts.password == nil else { throw LinkError.invalid }
         if scheme == "mailto" {
             guard parts.host == nil, parts.fragment == nil,

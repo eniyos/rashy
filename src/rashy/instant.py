@@ -4,6 +4,25 @@
     open <site> in|with|using|on <browser> -> open "<URL>" in <browser>
     go to|navigate to|take me to <site or address> [in <browser>]
                                -> open "<URL>" [in <browser>]
+    search google|the web for X | google X | search <site> for X [in <browser>]
+                               -> open "<search URL>" [in <browser>]
+                                  (sites: google, youtube, amazon, reddit, github, wikipedia)
+    play <query> on youtube [in <browser>]
+                               -> open "https://www.youtube.com/results?search_query=..." [in <browser>]
+    open <user>'s tweet <id>   -> open "https://x.com/<user>/status/<id>"
+    open <user>'s <site> profile | open <site> profile <user>
+                               -> open "https://<site>/<user>" (x, github, instagram, reddit, linkedin, youtube)
+    open youtube video <id> [at <time>] | open <youtube watch link> at <time>
+                               -> open "https://www.youtube.com/watch?v=<id>[&t=<seconds>s]"
+    whatsapp|message <number> on whatsapp [saying <text>] | whatsapp <number>: <text> [macOS/any]
+                               -> open "https://wa.me/<digits>[?text=<encoded>]" (draft composer, never sends)
+    email|mail <addr> [subject <s>] [body <b>] | compose an email to <addr> ...
+                               -> open "mailto:<addr>[?subject=...&body=...]" (draft only, never sends)
+    telegram <username> (macOS) -> open "tg://resolve?domain=<username>"
+    imessage <phone|email> (macOS) -> open "imessage://<address>"
+    sms <number> (macOS)       -> open "sms:+<digits>"
+    media play|pause|playpause|next|previous (macOS)
+                               -> media <action> (system media keys)
     scroll up|down [N]         -> scroll X Y 0 DY   (N notches of 3 lines, default 3)
     scroll down a [full] page | page down | scroll up 2 pages | half a page
                                -> scroll X Y 0 DY   (a page is 85% of the frame height)
@@ -11,11 +30,14 @@
                                -> press cmd+up | cmd+down (ctrl+home/end off macOS)
     next tab | previous tab    -> press control+tab | press control+shift+tab
     zoom in | zoom out         -> press cmd+= | press cmd+-   (ctrl on Windows and Linux)
-    find | open the find bar | go back | go forward | reload | new tab | undo
-    (and Spanish: buscar en esta página, atrás, adelante, recargar, nueva pestaña, deshacer)
-                               -> press cmd+f | cmd+[ | cmd+] | cmd+r | cmd+t | cmd+z
-                                  (ctrl+f, alt+left, alt+right, ctrl+r, ctrl+t, ctrl+z off macOS)
-                                  all but undo only in a known browser (is_browser)
+    find | open the find bar | go back | go forward | reload [the|this] page | new tab
+    close tab | reopen closed tab | undo
+    (and Spanish: buscar en esta página, atrás, adelante, recargar, nueva pestaña,
+     cerrar pestaña, reabrir pestaña, deshacer)
+                               -> press cmd+f | cmd+[ | cmd+] | cmd+r | cmd+t | cmd+w | cmd+shift+t | cmd+z
+                                  (ctrl+f, alt+left, alt+right, ctrl+r, ctrl+t, ctrl+w, ctrl+shift+t, ctrl+z off macOS)
+                                  all but undo only in a known browser (is_browser); cmd+w still asks
+                                  the safety gate's close confirmation
     press <key chord>          -> press <chord>
     take a screenshot | screenshot | screenshot this
     take a screenshot of the screen (whole-screen variants only)
@@ -66,6 +88,7 @@ import math
 import re
 import unicodedata
 from dataclasses import dataclass
+from urllib.parse import quote as _urlquote, quote_plus
 
 from .act.keys import parse_combo
 from .platforms import resolve_platform
@@ -90,6 +113,7 @@ MAX_NOTCHES = 30
 MAX_OPEN_CHARS = 60
 PAGE_FRACTION = 0.85  # a page: this much of the frame height, so a little context stays
 MAX_PAGES = 10
+MEDIA_ACTIONS = ("play", "pause", "playpause", "next", "previous")
 
 # Words that make a phrase a task for the model rather than an instant command.
 _TASKY = re.compile(
@@ -251,10 +275,15 @@ _SHORTCUT_PHRASES = {
     "back": r"(?:go\s+)?back|go\s+back\s+a\s+page|(?:ir\s+)?atr[aá]s|vuelve\s+atr[aá]s|volver(?:\s+atr[aá]s)?|regresar",
     "forward": r"go\s+forward|(?:ir\s+)?adelante|avanzar",  # a bare "forward" could mean an email
     "reload": (
-        r"(?:reload|refresh)(?:\s+(?:the|this)\s+page)?"
+        r"(?:reload|refresh)(?:\s+(?:(?:the|this)\s+)?page)?"
         r"|(?:recarga|recargar|actualiza|actualizar)(?:\s+(?:la|esta)\s+p[aá]gina)?"
     ),
     "new_tab": r"(?:open\s+)?(?:a\s+)?new\s+tab|(?:abr[ea]\s+)?(?:una\s+)?nueva\s+pesta[nñ]a",
+    "reopen_tab": (
+        r"reopen(?:\s+(?:the|a|that))?(?:\s+last)?\s+(?:closed\s+)?tab"
+        r"|restore(?:\s+(?:the|that))?(?:\s+last)?\s+(?:closed\s+)?tab"
+        r"|reabr(?:e|ir)(?:\s+(?:la\s+)?)?pesta[nñ]a(?:\s+cerrada)?"
+    ),
     "page_top": (
         r"(?:scroll|jump|go)\s+(?:back\s+)?(?:all\s+the\s+way\s+)?(?:up\s+)?to\s+(?:the\s+)?top"
         r"(?:\s+of\s+(?:the\s+|this\s+)?(?:page|screen))?"
@@ -282,7 +311,10 @@ _SHORTCUT_PHRASES = {
         r"|(?:decrease|lower|reduce|drop)\s+(?:the\s+)?volume|quieter"
     ),
     "mute": (r"(?:un)?mute(?:\s+(?:the\s+)?(?:sound|audio|volume|music))?"),
-    "close_tab": (r"close\s+(?:(?:this|the|current|active)\s+){0,2}tab|cierra\s+(?:esta|la)\s+pesta[nñ]a"),
+    "close_tab": (
+        r"close\s+(?:(?:this|the|that|current|active)\s+){0,2}tab"
+        r"|cierr[ae]\s+(?:(?:esta|la)\s+)?pesta[nñ]a|cerrar\s+(?:(?:la|esta)\s+)?pesta[nñ]a"
+    ),
 }
 _SHORTCUT = re.compile("^(?:" + "|".join(f"(?P<{name}>{rx})" for name, rx in _SHORTCUT_PHRASES.items()) + ")$", re.I)
 # Whole-screen screenshot requests: the same macOS chord the planner writes
@@ -307,7 +339,9 @@ SCREENSHOT_KEYS = ("cmd", "shift", "3")
 # document in most other apps. They run locally only when the app input goes
 # to is a known browser; anywhere else (or when the brain does not know the
 # app) the phrase goes to the model. Undo, copy/paste and volume are global.
-BROWSER_ONLY = frozenset({"find", "back", "forward", "reload", "new_tab", "page_top", "page_bottom", "close_tab"})
+BROWSER_ONLY = frozenset(
+    {"find", "back", "forward", "reload", "new_tab", "close_tab", "reopen_tab", "page_top", "page_bottom"}
+)
 # Browser app names as the clients report them (macOS localizedName, the
 # Windows and Linux target's name), lowercased, without ".exe".
 _BROWSER_NAMES = frozenset(
@@ -374,6 +408,10 @@ def _shortcut_keys(name: str, platform: str | None) -> tuple[str, ...]:
     mod = "cmd" if mac else "control"
     if name == "redo":
         return (mod, "shift", "z")
+    if name == "reopen_tab":
+        return ("cmd", "shift", "t") if mac else ("control", "shift", "t")
+    if name == "close_tab":
+        return ("cmd", "w") if mac else ("control", "w")
     key = {
         "find": "f",
         "reload": "r",
@@ -383,7 +421,6 @@ def _shortcut_keys(name: str, platform: str | None) -> tuple[str, ...]:
         "paste": "v",
         "cut": "x",
         "select_all": "a",
-        "close_tab": "w",
     }[name]
     return (mod, key)
 
@@ -444,7 +481,9 @@ _OPEN_AND = re.compile(
     re.I,
 )
 _SEARCH_FOR = re.compile(r"^search\s+(?:the\s+(?:web|internet)\s+|online\s+|web\s+|internet\s+)?for\s+(.+)$", re.I)
-_SEARCH_SITE_FOR = re.compile(r"^search\s+(.+?)\s+for\s+(.+)$", re.I)
+_SEARCH_SITE_FOR = re.compile(r"^search\s+(?:on\s+|in\s+)?(.+?)\s+for\s+(.+)$", re.I)
+_SITE_SEARCH_FOR = re.compile(r"^(.+?)\s+search\s+for\s+(.+)$", re.I)
+_GOOGLE_FOR = re.compile(r"^google\s+(?:search\s+)?for\s+(.+)$", re.I)
 _GOOGLE = re.compile(r"^google\s+(.+)$", re.I)
 _LOOK_UP = re.compile(r"^look\s+up\s+(.+)$", re.I)
 _BROWSER_PHRASE = re.compile(r"^(?:the|a|my)?\s*browser$", re.I)
@@ -493,19 +532,18 @@ def _clean_query(text: str, *, targeted: bool = False) -> str | None:
 
 
 def _split_browser(text: str) -> tuple[str, str | None]:
-    """Split a trailing " in <browser>" off `text`; any other suffix stays in it."""
-    low = text.lower()
-    idx = low.rfind(" in ")
-    if idx <= 0:
-        return text.strip(), None
-    head, tail = text[:idx].strip(), text[idx + 4 :].strip()
-    if not head:
-        return text.strip(), None
-    if _BROWSER_PHRASE.match(tail):
-        return head, None
-    browser = browser_name(tail)
-    if browser:
-        return head, browser
+    """Split a trailing " in|with|using|on <browser>" off `text`; any other suffix stays in it."""
+    for m in reversed(list(_OPEN_IN.finditer(text))):
+        head = text[: m.start()].strip()
+        tail = text[m.end() :].strip()
+        if not head:
+            continue
+        clean = tail.rstrip(" .!?,")
+        if _BROWSER_PHRASE.match(clean):
+            return head, None
+        browser = browser_name(_quoted(clean) or clean)
+        if browser:
+            return head, browser
     return text.strip(), None
 
 
@@ -576,17 +614,31 @@ def _web_recipe(s: str, platform: str | None = None) -> Intent | None:
             short = query if len(query) <= 60 else query[:57].rstrip() + "..."
             say = f"Opened {engine} search results for {short}. Pick one to play."
         return Intent("open", text=url, browser=browser, say=say)
-    # search <site> for <query>
+    # search [on|in] <site> for <query> [in <browser>]
     if m := _SEARCH_SITE_FOR.match(s):
         site = search_site(m.group(1))
         if site is not None:
-            query = _clean_query(m.group(2))
+            qpart, browser = _split_browser(m.group(2))
+            query = _clean_query(qpart)
             if query is None:
                 return None
             url = search_url(site, query)
-            return Intent("open", text=url) if url else None
+            return Intent("open", text=url, browser=browser) if url else None
+    # <site> search for <query> [in <browser>] ("youtube search for Tamil songs")
+    if m := _SITE_SEARCH_FOR.match(s):
+        site = search_site(m.group(1))
+        if site is not None:
+            qpart, browser = _split_browser(m.group(2))
+            query = _clean_query(qpart)
+            if query is None:
+                return None
+            url = search_url(site, query)
+            return Intent("open", text=url, browser=browser) if url else None
     # search [the web|online] for <query> [in <browser>] [on <site>]
     if m := _SEARCH_FOR.match(s):
+        return _search_open(m.group(1))
+    # google [search] for <query> [in <browser>]
+    if m := _GOOGLE_FOR.match(s):
         return _search_open(m.group(1))
     # google <query>; "google maps" / "google photos" open the service itself.
     if m := _GOOGLE.match(s):
@@ -629,6 +681,232 @@ _REPEAT = re.compile(
 )
 
 
+# ------------------------------------------------- deterministic rungs (1-4)
+_EMAIL = r"[A-Za-z0-9._+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+"
+_EMAIL_FULL = re.compile(rf"^{_EMAIL}$")
+_PHONE = r"\+?[0-9(][0-9 ().-]{3,22}[0-9]"
+_TG_USER = r"[A-Za-z][A-Za-z0-9_]{4,31}"
+# Spoken app names that should never become an app called "<head> <rest>"
+# when a deep-link phrase did not parse ("open telegram bob").
+_COMPOSE_HEAD = re.compile(r"^(?:telegram|imessage|i\s+message|sms|whatsapp|whats\s+app|email|mail|e\s+mail)\s+", re.I)
+_MEDIA = re.compile(
+    r"^(?:"
+    r"(?P<pause>pause(?:\s+(?:the|my))?\s+(?:music|song|track|audio|playback))"
+    r"|(?P<play>(?:resume|continue)(?:\s+(?:the|my))?\s+(?:music|song|track|audio|playback)"
+    r"|play\s+(?:the|my)\s+(?:music|song|track))"
+    r"|(?P<playpause>(?:toggle\s+)?(?:play\s*/\s*pause|play\s+pause|play\s+or\s+pause)"
+    r"(?:\s+(?:the|my))?(?:\s+(?:music|song|track|audio|video))?)"
+    r"|(?P<next>(?:next|skip(?:\s+(?:this|the|to\s+the\s+next))?)\s+(?:song|track|music))"
+    r"|(?P<previous>(?:previous|prev)\s+(?:song|track|music)|(?:go\s+)?back\s+(?:a|one)\s+(?:song|track))"
+    r")$",
+    re.I,
+)
+_SOCIAL_PROFILES = {
+    "x": (re.compile(r"[A-Za-z0-9_]{1,15}"), "https://x.com/{}"),
+    "twitter": (re.compile(r"[A-Za-z0-9_]{1,15}"), "https://x.com/{}"),
+    "github": (re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})"), "https://github.com/{}"),
+    "instagram": (re.compile(r"[A-Za-z0-9._]{1,30}"), "https://www.instagram.com/{}"),
+    "reddit": (re.compile(r"[A-Za-z0-9_-]{3,20}"), "https://www.reddit.com/user/{}"),
+    "linkedin": (re.compile(r"[A-Za-z0-9_-]{3,100}"), "https://www.linkedin.com/in/{}"),
+    "youtube": (re.compile(r"[A-Za-z0-9._-]{3,100}"), "https://www.youtube.com/@{}"),
+}
+_YT_VIDEO = re.compile(
+    r"^open\s+(?:the\s+)?(?:youtube\s+video\s+|(?:www\.|m\.)?youtube\.com/watch\?v=|youtu\.be/)([A-Za-z0-9_-]{11})"
+    r"(?:\s+at\s+(.+))?$",
+    re.I,
+)
+_TWEET = re.compile(
+    r"^open\s+(?:the\s+)?@?([A-Za-z0-9_]{1,15})(?:'s|’s)\s+(?:(?:x|twitter)\s+)?(?:tweet|post)"
+    r"(?:\s+(?:on\s+(?:x|twitter)|number|no\.?))?\s+#?(\d{1,25})$",
+    re.I,
+)
+_PROFILE_A = re.compile(
+    r"^open\s+(?:the\s+)?@?([A-Za-z0-9._-]{1,100})(?:'s|’s)\s+"
+    r"(x|twitter|github|instagram|reddit|linkedin|youtube)\s+(?:profile|account|page|channel)$",
+    re.I,
+)
+_PROFILE_B = re.compile(
+    r"^open\s+(x|twitter|github|instagram|reddit|linkedin|youtube)\s+(?:profile|account|page|channel)\s+"
+    r"(?:for\s+|of\s+)?@?([A-Za-z0-9._-]{1,100})$",
+    re.I,
+)
+
+
+def _seconds(text: str) -> int | None:
+    """Spoken time -> seconds: 1:30, 90s, 1 minute 30 seconds, 1 min 30 sec."""
+    t = " ".join(text.strip().lower().replace(",", " ").split())
+    if m := re.fullmatch(r"(?:(\d{1,2}):)?(\d{1,2}):(\d{2})", t):
+        return int(m.group(1) or 0) * 3600 + int(m.group(2)) * 60 + int(m.group(3))
+    if m := re.fullmatch(r"(\d{1,4})\s*(?:s|sec|secs|second|seconds)", t):
+        return int(m.group(1))
+    if m := re.fullmatch(
+        r"(\d{1,3})\s*(?:m|min|mins|minute|minutes)(?:\s*(\d{1,2})\s*(?:s|sec|secs|second|seconds))?", t
+    ):
+        return int(m.group(1)) * 60 + int(m.group(2) or 0)
+    if m := re.fullmatch(
+        r"(\d{1,2})\s*(?:h|hr|hrs|hour|hours)(?:\s+(\d{1,3})\s*(?:m|min|mins|minute|minutes))?"
+        r"(?:\s+(\d{1,2})\s*(?:s|sec|secs|second|seconds))?",
+        t,
+    ):
+        return int(m.group(1)) * 3600 + int(m.group(2) or 0) * 60 + int(m.group(3) or 0)
+    return None
+
+
+def _social_intent(request: str) -> Intent | None:
+    """X posts, profile URLs and timestamped YouTube links."""
+    body = request.strip().rstrip(" .!?,;…").strip()
+    if not body:
+        return None
+    if m := _TWEET.fullmatch(body):
+        user, tweet_id = m.group(1), m.group(2)
+        if int(tweet_id) == 0:
+            return None
+        return Intent("open", text=f"https://x.com/{user}/status/{tweet_id}")
+    m = _PROFILE_A.fullmatch(body)
+    if m:
+        user, site = m.group(1), m.group(2).lower()
+    else:
+        m = _PROFILE_B.fullmatch(body)
+        if m:
+            site, user = m.group(1).lower(), m.group(2)
+    if m:
+        pattern, template = _SOCIAL_PROFILES[site]
+        user = user.lstrip("@")
+        return Intent("open", text=template.format(user)) if pattern.fullmatch(user) else None
+    if m := _YT_VIDEO.fullmatch(body):
+        video = m.group(1)
+        url = f"https://www.youtube.com/watch?v={video}"
+        if m.group(2) is not None:
+            seconds = _seconds(m.group(2))
+            if seconds is None:
+                return None
+            url += f"&t={seconds}s"
+        return Intent("open", text=url)
+    return None
+
+
+_CLAIMED_SOCIAL = re.compile(
+    r"^open\s+(?:@?[^\s]+(?:'s|’s)\s+(?:tweet|post|x|twitter|github|instagram|reddit|linkedin|youtube)\b"
+    r"|(?:x|twitter|github|instagram|reddit|linkedin|youtube)\s+(?:profile|account|page|channel)\b"
+    r"|youtube\s+video\b)",
+    re.I,
+)
+
+
+def _claimed_social(name: str) -> bool:
+    """An `open` name that reads like a post/profile/video link phrase the
+    social matcher refused (a bad handle, id or time): the planner decides."""
+    return bool(_CLAIMED_SOCIAL.match("open " + name))
+
+
+def _phone_digits(text: str) -> str | None:
+    number = text.strip()
+    if not re.fullmatch(_PHONE, number) or number.count("+") > 1 or ("+" in number and not number.startswith("+")):
+        return None
+    digits = re.sub(r"\D", "", number)
+    return digits if 6 <= len(digits) <= 15 else None
+
+
+def _content_text(text: str) -> str | None:
+    if not text or not text.isprintable() or "\n" in text or "\r" in text:
+        return None
+    cleaned = " ".join(text.split())
+    return cleaned if cleaned and len(cleaned) <= 160 else None
+
+
+def _wa_intent(number: str, text: str | None) -> Intent | None:
+    digits = _phone_digits(number)
+    if digits is None:
+        return None
+    url = f"https://wa.me/{digits}"
+    if text is not None:
+        clean = _content_text(text)
+        if clean is None:
+            return None
+        url += "?text=" + quote_plus(clean, safe="")
+    if len(url) > MAX_LINK_CHARS:
+        return None
+    return Intent("open", text=url)
+
+
+def _mail_intent(address: str, tail: str) -> Intent | None:
+    rest = tail.strip()
+    subject = body = None
+    if rest:
+        if m := re.fullmatch(r"subject\s+(.+?)\s+(?:body|saying)\s+(.+)", rest, re.I | re.S):
+            subject, body = m.group(1), m.group(2)
+        elif m := re.fullmatch(r"subject\s+(.+)", rest, re.I | re.S):
+            subject = m.group(1)
+        elif m := re.fullmatch(r"(?:body|saying)\s+(.+)", rest, re.I | re.S):
+            body = m.group(1)
+        else:
+            return None
+    parts: list[str] = []
+    if subject is not None:
+        clean = _content_text(subject)
+        if clean is None:
+            return None
+        parts.append("subject=" + _urlquote(clean, safe=""))
+    if body is not None:
+        clean = _content_text(body)
+        if clean is None:
+            return None
+        parts.append("body=" + _urlquote(clean, safe=""))
+    url = f"mailto:{address}" + ("?" + "&".join(parts) if parts else "")
+    if len(url) > MAX_LINK_CHARS or link_error(url) is not None:
+        return None
+    return Intent("open", text=url)
+
+
+def _compose_once(raw: str, *, mac: bool) -> Intent | None:
+    if m := re.fullmatch(
+        rf"(?:send\s+(?:a\s+)?)?(?:whatsapp\s+)?message\s+(?:to\s+)?({_PHONE})\s+on\s+whatsapp"
+        r"(?:\s+(?:saying|that\s+says|with(?:\s+the\s+message)?)\s+(.+))?",
+        raw,
+        re.I | re.S,
+    ):
+        return _wa_intent(m.group(1), m.group(2))
+    if m := re.fullmatch(
+        rf"whatsapp\s+({_PHONE})(?:\s*(?::|,)\s*(.+)|\s+(?:saying|with(?:\s+the\s+message)?)\s+(.+))?",
+        raw,
+        re.I | re.S,
+    ):
+        return _wa_intent(m.group(1), m.group(2) if m.group(2) is not None else m.group(3))
+    if m := re.fullmatch(rf"(?:email|mail)\s+({_EMAIL})(.*)", raw, re.I | re.S):
+        return _mail_intent(m.group(1), m.group(2))
+    if m := re.fullmatch(
+        rf"(?:compose|write|draft)\s+(?:an?\s+)?(?:email|mail)\s+to\s+({_EMAIL})(.*)", raw, re.I | re.S
+    ):
+        return _mail_intent(m.group(1), m.group(2))
+    if not mac:
+        return None
+    if m := re.fullmatch(rf"(?:open\s+)?telegram\s+(?:chat\s+with\s+|user\s+)?@?({_TG_USER})", raw, re.I):
+        return Intent("open", text=f"tg://resolve?domain={m.group(1)}")
+    if m := re.fullmatch(r"(?:open\s+)?(?:imessage|i\s+message)\s+(?:to\s+)?(.+)", raw, re.I):
+        address = m.group(1).strip()
+        if digits := _phone_digits(address):
+            return Intent("open", text=f"imessage://+{digits}")
+        return Intent("open", text=f"imessage://{address}") if _EMAIL_FULL.fullmatch(address) else None
+    if m := re.fullmatch(rf"(?:sms|text\s+message)\s+(?:to\s+)?({_PHONE})", raw, re.I):
+        if digits := _phone_digits(m.group(1)):
+            return Intent("open", text=f"sms:+{digits}")
+        return None
+    return None
+
+
+def _compose_intent(request: str, *, mac: bool) -> Intent | None:
+    """WhatsApp/Telegram/Messages/email drafts. Never sends: the app opens a
+    composer or draft; sending stays a separate, confirmed step."""
+    raw = request.strip()
+    if not raw:
+        return None
+    trimmed = raw.rstrip(" .!?,;…").strip()
+    for candidate in (raw, trimmed) if trimmed and trimmed != raw else (raw,):
+        if intent := _compose_once(candidate, mac=mac):
+            return intent
+    return None
+
+
 class InstantError(ValueError):
     """A matched command that cannot run here; the message is for the user."""
 
@@ -647,6 +925,7 @@ class Intent:
     browser: str | None = None  # open: canonical browser name, if specified
     ms: int = 0  # wait: milliseconds
     say: str = ""  # open: one short spoken line to follow the command (play-on-site results)
+    media: str = ""  # media: play | pause | playpause | next | previous
 
 
 def _quoted(s: str) -> str | None:
@@ -741,6 +1020,13 @@ def match(
         request = request[: please.start()].rstrip().removesuffix(",")
         if not request:
             return None
+    # Deterministic rungs: messaging/email deep links and social URLs. Each
+    # produces one ordinary `open` line (or none: the model decides); site
+    # searches run through the web recipes below.
+    if intent := _compose_intent(request, mac=resolve_platform(platform) == "macos"):
+        return intent
+    if intent := _social_intent(request):
+        return intent
     if match_open := re.fullmatch(r"open\s+(.+)", request, re.I):
         rest = match_open[1].strip()
         if target := _OPEN_IN.search(rest):
@@ -797,6 +1083,8 @@ def match(
         plain = " ".join(unicodedata.normalize("NFC", low).split())
         if _SCREENSHOT.match(plain):
             return Intent("press", keys=SCREENSHOT_KEYS)
+        if m := _MEDIA.match(plain):
+            return Intent("media", media=m.lastgroup)
 
     if verb == "type" and rest:
         q = _quoted(rest)
@@ -851,7 +1139,7 @@ def match(
                 return Intent("open", text=link)
             if alias := _app_alias(name, platform, explicit_app=explicit_app):
                 return Intent("open", text=alias)
-            if _names_content(name):
+            if _names_content(name) or _COMPOSE_HEAD.match(name) or _claimed_social(name):
                 return None
             return Intent("open", text=name)
         # Keep the explicit folder marker on the wire: clients resolve
@@ -995,6 +1283,10 @@ def plan(intent: Intent, width: int, height: int, pointer: tuple[int, int] | Non
         return [f"wait {intent.ms}"]
     if k == "type":
         return ["type " + quote(intent.text)]
+    if k == "media":
+        if intent.media not in MEDIA_ACTIONS:
+            raise InstantError(f"unknown media action {intent.media!r}")
+        return ["media " + intent.media]
     if k == "open":
         error = browser_link_error(intent.text) if intent.browser else link_error(intent.text)
         if error:

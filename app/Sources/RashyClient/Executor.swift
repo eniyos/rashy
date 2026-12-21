@@ -319,6 +319,7 @@ public final class Executor {
             return ExecOutcome(ok: false, error: "bad_command: element commands need an element table", via: "none")
         }
         if case .open(let name, let browser) = cmd { return open(name, in: browser) }
+        if case .media(let action) = cmd { return media(action) }
         // The picture travels with the wire command; the session calls copyPicture.
         if case .copyRegion = cmd { return copyPicture(nil) }
         var planHeld = held
@@ -952,13 +953,21 @@ public final class Executor {
         return nil
     }
 
+    /// The NSWorkspace configuration for an `open`: `activates` only when
+    /// asked (Drive), and never a second instance of an app already running.
+    public static func openConfiguration(activates: Bool) -> NSWorkspace.OpenConfiguration {
+        let cfg = NSWorkspace.OpenConfiguration()
+        cfg.activates = activates
+        cfg.createsNewApplicationInstance = false
+        return cfg
+    }
+
     /// Opens the app (NSWorkspace) or the folder (in Finder). `activate`:
     /// bring it forward (drive); background opens without taking focus.
     /// Returns an error string or nil. Replaceable in tests.
     public var performOpen: (OpenTarget, Bool) -> String? = { target, activate in
         let ws = NSWorkspace.shared
-        let cfg = NSWorkspace.OpenConfiguration()
-        cfg.activates = activate
+        let cfg = Executor.openConfiguration(activates: activate)
         let done = DispatchSemaphore(value: 0)
         var failed = false
         switch target {
@@ -998,6 +1007,84 @@ public final class Executor {
     var webHandlers: (URL) -> [URL] = { NSWorkspace.shared.urlsForApplications(toOpen: $0) }
     var bundleIDAtURL: (URL) -> String? = { Bundle(url: $0)?.bundleIdentifier }
 
+    /// Brings an already-running app forward instead of launching another
+    /// instance (Drive `open`). Replaceable in tests.
+    public var activateApp: (pid_t) -> Bool = { pid in
+        guard let app = NSRunningApplication(processIdentifier: pid) else { return false }
+        let ok = app.activate(options: [.activateAllWindows])
+        if app.isHidden { app.unhide() }
+        return ok
+    }
+
+    /// True when `pid` owns at least one normal (layer 0) window. Minimized
+    /// windows count: activation brings them back; only an app with none is
+    /// reopened. Replaceable in tests.
+    public var hasWindows: (pid_t) -> Bool = { pid in
+        // A pid that is not a live application has no windows to count and must
+        // never be sent a reopen event or Cmd+N.
+        guard NSRunningApplication(processIdentifier: pid) != nil,
+              let info = CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]] else {
+            return true  // unknown: never press or reopen blind
+        }
+        return info.contains { w in
+            guard (w[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid,
+                  let b = w[kCGWindowBounds as String] as? [String: CGFloat] else { return false }
+            let layer = (w[kCGWindowLayer as String] as? NSNumber)?.intValue ?? 0
+            return layer == 0 && (b["Width"] ?? 0) >= 1 && (b["Height"] ?? 0) >= 1
+        }
+    }
+
+    /// Sends the reopen Apple event (what clicking the Dock icon does) to a
+    /// windowless app. Replaceable in tests.
+    public var reopenApp: (pid_t) -> Bool = { pid in Executor.sendReopen(pid) }
+
+    /// Posts Cmd+N to the app's process: the Accessibility fallback when the
+    /// reopen event left the app without a window. Replaceable in tests.
+    public var pressNewWindow: (pid_t) -> Bool = { pid in Executor.postNewWindow(pid) }
+
+    /// How long a Drive open waits for a window after reopen / Cmd+N.
+    public var windowWait: Double = 0.4
+    /// Sleep between window checks; separate from the activation wait so tests
+    /// counting activation sleeps do not see window polling.
+    public var windowSleep: (useconds_t) -> Void = { usleep($0) }
+
+    /// kCoreEventClass ('aevt') and kAEReopenApplication ('rapp'), without a
+    /// Carbon import.
+    public static func sendReopen(_ pid: pid_t) -> Bool {
+        let target = NSAppleEventDescriptor(processIdentifier: pid)
+        let event = NSAppleEventDescriptor(eventClass: AEEventClass(0x6165_7674), eventID: AEEventID(0x7261_7070),
+                                           targetDescriptor: target, returnID: AEReturnID(kAutoGenerateReturnID),
+                                           transactionID: AETransactionID(kAnyTransactionID))
+        do {
+            try event.sendEvent(options: [.noReply], timeout: 1.0)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    /// Cmd+N posted to one process (key code 45 = N with the Command flag).
+    public static func postNewWindow(_ pid: pid_t) -> Bool {
+        guard CGPreflightPostEventAccess() else { return false }
+        let source = CGEventSource(stateID: .privateState)
+        source?.userData = Rashy.eventTag
+        guard let down = CGEvent(keyboardEventSource: source, virtualKey: 45, keyDown: true),
+              let up = CGEvent(keyboardEventSource: source, virtualKey: 45, keyDown: false) else { return false }
+        down.flags = .maskCommand
+        up.flags = .maskCommand
+        down.setIntegerValueField(.eventSourceUserData, value: Rashy.eventTag)
+        up.setIntegerValueField(.eventSourceUserData, value: Rashy.eventTag)
+        down.postToPid(pid)
+        up.postToPid(pid)
+        return true
+    }
+
+    /// Polls `hasWindows` for up to `windowWait` (50 ms steps).
+    func waitForWindows(_ pid: pid_t) {
+        let deadline = Date().addingTimeInterval(windowWait)
+        while !hasWindows(pid) && Date() < deadline { windowSleep(50_000) }
+    }
+
     func installedBrowser(_ browser: WebBrowser, for url: URL) -> URL? {
         let id = browser.bundleIdentifier
         return browserByBundleID(id) ?? webHandlers(url).first { bundleIDAtURL($0) == id }
@@ -1031,7 +1118,8 @@ public final class Executor {
         do {
             if let url = try OpenTarget.linkURL(name) {
                 var browser: URL?
-                let isWeb = url.scheme?.lowercased() != "mailto"
+                let scheme = url.scheme?.lowercased() ?? ""
+                let isWeb = scheme == "http" || scheme == "https"
                 if let requestedBrowser {
                     guard isWeb else { return fail("open_browser_requires_web_link") }
                     guard let app = installedBrowser(requestedBrowser, for: url) else {
@@ -1072,7 +1160,15 @@ public final class Executor {
             return ExecOutcome(ok: true, via: "dry-run", postedAt: clock.now(), observed: ["open": kind])
         }
         let t = clock.now()
-        if let err = performOpen(target, mode == .drive) { return fail(err) }
+        let activate = mode == .drive
+        // An app that is already running is brought forward, never launched a
+        // second time (`openConfiguration` keeps createsNewApplicationInstance false).
+        let runningBefore: pid_t? = {
+            if case .app(let path) = target { return runningPID(path) }
+            return nil
+        }()
+        if let err = performOpen(target, activate) { return fail(err) }
+        if activate, let pid = runningBefore { _ = activateApp(pid) }
         // Background opens without bringing the app forward, so nothing says
         // where the next keys go: a `press cmd+l` straight after `open
         // "Safari"` came back as no_target_app, or went to the app used before.
@@ -1124,9 +1220,78 @@ public final class Executor {
                 // Activation completes a moment after open; wait so a key line
                 // straight after lands in the app that was opened.
                 observed["frontmost"] = String(waitActivation(pid))
+                if case .app = target {
+                    if runningBefore != nil { observed["already_running"] = "true" }
+                    // A windowless app gets its reopen event (Dock click), then
+                    // Cmd+N as the Accessibility fallback; the next key line
+                    // still needs a window to land in.
+                    if !hasWindows(pid) {
+                        if reopenApp(pid) {
+                            waitForWindows(pid)
+                            observed["reopened"] = String(hasWindows(pid))
+                        }
+                        if !hasWindows(pid), pressNewWindow(pid) {
+                            waitForWindows(pid)
+                            observed["new_window"] = String(hasWindows(pid))
+                        }
+                    }
+                }
             }
         }
         return ExecOutcome(ok: true, via: "workspace", postedAt: t, observed: observed)
+    }
+
+    // MARK: - media keys
+
+    /// NX_KEYTYPE_* codes carried by a system-defined media key event.
+    /// play, pause and playpause are one toggle key (NX_KEYTYPE_PLAY = 16).
+    public static let mediaKeyTypes: [String: Int32] = [
+        "play": 16, "pause": 16, "playpause": 16, "next": 17, "previous": 18,
+    ]
+
+    /// The NX_SYSDEFINED event for one media-key transition (subtype 8,
+    /// data1 = key type << 16 | NX_KEYDOWN/NX_KEYUP << 8).
+    public static func mediaKeyEvent(_ keyType: Int32, down: Bool) -> NSEvent? {
+        let flags = down ? 0xA00 : 0xB00
+        let data1 = (Int(keyType) << 16) | flags
+        return NSEvent.otherEvent(with: .systemDefined, location: .zero, modifierFlags: [],
+                                  timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: 0, context: nil,
+                                  subtype: 8, data1: data1, data2: -1)
+    }
+
+    /// Posts a media key on the HID stream (it is global transport, not text
+    /// typed into an app). Returns nil on success or an error message.
+    /// Replaceable in tests.
+    public var postMediaKey: (String) -> String? = { action in
+        guard let keyType = Executor.mediaKeyTypes[action] else { return "bad_command: unknown media key" }
+        guard CGPreflightPostEventAccess() else {
+            return "no_post_access: macOS has not allowed Rashy to post events (Accessibility), so nothing was sent"
+        }
+        guard let down = Executor.mediaKeyEvent(keyType, down: true)?.cgEvent,
+              let up = Executor.mediaKeyEvent(keyType, down: false)?.cgEvent else {
+            return "could not create media key event"
+        }
+        down.setIntegerValueField(.eventSourceUserData, value: Rashy.eventTag)
+        up.setIntegerValueField(.eventSourceUserData, value: Rashy.eventTag)
+        down.post(tap: .cghidEventTap)
+        up.post(tap: .cghidEventTap)
+        return nil
+    }
+
+    /// `media play|pause|playpause|next|previous`: one system media key.
+    /// Guide refuses (not guide-safe); dry-run reports only. Background posts
+    /// it too: a transport key is global and never types into the shared app.
+    public func media(_ action: String) -> ExecOutcome {
+        func fail(_ why: String) -> ExecOutcome { ExecOutcome(ok: false, error: why, via: "none") }
+        if mode == .guide { return fail(Self.guideRefusal) }
+        guard Self.mediaKeyTypes[action] != nil else { return fail("bad_command: unknown media key") }
+        if mode == .dryRun {
+            return ExecOutcome(ok: true, via: "dry-run", postedAt: clock.now(), observed: ["media": action])
+        }
+        let t = clock.now()
+        if let err = postMediaKey(action) { return fail(err) }
+        postedCount += 1
+        return ExecOutcome(ok: true, via: "media", postedAt: t, observed: ["media": action])
     }
 
     // MARK: - copy X Y W H

@@ -14,6 +14,13 @@ REFUSED = "open_scheme_refused: use an HTTP or HTTPS link or a mailto draft"
 INVALID = "open_invalid_url: check the address and encode spaces as %20"
 WEB_ONLY = "open_browser_requires_web_link: specify an HTTP or HTTPS link or a known site"
 BROWSER_OPEN_CAPABILITY = "open.browser"
+# Schemes a link line may carry. Web links and mailto drafts as before, plus the
+# three messaging links the playbook uses (deterministic-rung deep links):
+# tg://resolve?domain=<username>, imessage://<phone|email> and sms:<phone>.
+ALLOWED_SCHEMES = frozenset({"http", "https", "mailto", "tg", "sms", "imessage"})
+_TG_LINK = re.compile(r"^tg://resolve\?domain=[A-Za-z][A-Za-z0-9_]{4,31}$", re.ASCII)
+_SMS_LINK = re.compile(r"^sms:\+?[0-9]{6,15}$", re.ASCII)
+_IMESSAGE_LINK = re.compile(r"^imessage://(?:\+?[0-9]{6,15}|[^@/:,;?&%]+@[\w.-]+)$")
 BROWSERS = ("brave", "chrome", "safari", "firefox", "edge", "arc", "opera", "vivaldi", "chromium")
 _BROWSER_ALIASES = {
     "google chrome": "chrome",
@@ -77,8 +84,15 @@ SEARCH_URLS = {
     "flipkart": "https://www.flipkart.com/search?q={q}",
     "x": "https://x.com/search?q={q}",
     "linkedin": "https://www.linkedin.com/search/results/all/?keywords={q}",
+    "wikipedia": "https://en.wikipedia.org/w/index.php?search={q}",
 }
-_SEARCH_ALIASES = {"twitter": "x"}
+_SEARCH_ALIASES = {
+    "twitter": "x",
+    "web": "google",
+    "the web": "google",
+    "internet": "google",
+    "the internet": "google",
+}
 MAX_SEARCH_QUERY = 120
 # The `open "URL"` command line accepts at most commands.MAX_OPEN_CHARS.
 _MAX_SEARCH_URL = 190
@@ -175,10 +189,17 @@ def link_error(name: str) -> str | None:
     name = name.strip()
     if not SCHEME.match(name):
         return None
-    if name.partition(":")[0].lower() not in {"http", "https", "mailto"}:
+    scheme = name.partition(":")[0].lower()
+    if scheme not in ALLOWED_SCHEMES:
         return REFUSED
     if re.search(r'[\s\\"<>]|%(?![0-9a-fA-F]{2})', name) or not unquote(name).isprintable():
         return INVALID
+    if scheme == "tg":
+        return None if _TG_LINK.fullmatch(name) else INVALID
+    if scheme == "sms":
+        return None if _SMS_LINK.fullmatch(name) else INVALID
+    if scheme == "imessage":
+        return None if _IMESSAGE_LINK.fullmatch(name) else INVALID
     try:
         url = urlsplit(name)
         if url.scheme == "mailto":

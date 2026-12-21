@@ -614,10 +614,14 @@ def test_click_pointer_phrases(text, expected):
         "put on Spotify",
         "play on YouTube",
         "pause",
-        "pause the music",
-        "resume playback",
-        "next song",
-        "skip this track",
+        "play some Tamil songs",
+        "play Tamil music",
+        "put on some Tamil songs",
+        "put on Spotify",
+        "play on YouTube",
+        "pause",
+        "pause the video",
+        "play the video",
         "play Tamil songs on Spotify",
         "play Tamil songs on YouTube from",
         "play the first song on YouTube",
@@ -626,11 +630,14 @@ def test_click_pointer_phrases(text, expected):
         "open music and play some Tamil songs",
         "open Spotify and play Tamil songs",
         "open YouTube, search for Tamil songs and play the top result",
+        "search google for dosa and open the first result",
     ],
 )
 def test_ambiguous_playback_or_multi_step_search_requests_stay_with_the_planner(text):
-    # Ambiguous playback (which app/song?), a dangling phrase, or a request
-    # with more steps than a search URL can do: never claimed by instant.
+    # Ambiguous playback (which app/song?), a dangling phrase, a targeted
+    # pick ("play the first song"), or a request with more steps than a
+    # search URL can do: never claimed by instant. Media transport keys and
+    # single-intent site searches are instant now (tests/test_playbook_rungs.py).
     assert mac(text) is None
 
 
@@ -675,6 +682,7 @@ def test_unambiguous_search_and_play_on_youtube_are_instant(text, url):
         ("mute", ("mute",)),
         ("unmute", ("mute",)),
         ("mute the sound", ("mute",)),
+        ("mute music", ("mute",)),
     ],
 )
 def test_volume_and_mute_keys_are_instant(text, keys):

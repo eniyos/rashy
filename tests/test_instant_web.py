@@ -178,7 +178,8 @@ def test_play_on_youtube_opens_results_and_says_to_pick_one(text, url, browser, 
         "play top result on YouTube",
         "play Tamil songs on YouTube in the app",
         "pause",
-        "next song",
+        # "next song" moved to the deterministic media transport verb (RASH-56:
+        # `media next`, tests/test_playbook_rungs.py).
     ],
 )
 def test_ambiguous_playback_stays_with_the_planner(text):
