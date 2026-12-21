@@ -114,7 +114,9 @@ def test_everything_else_goes_to_the_model(text):
 @pytest.mark.parametrize("gap", [" \t\u00a0", " " * 600], ids=["mixed", "padded"])
 def test_strip_only_the_separators_of_trailing_words(gap):
     assert instant.match(f"open my Rain  Notes{gap}APP,{gap}Please.!") == instant.Intent("open", text="Rain  Notes")
-    assert instant.match(f"open the Downloads{gap}folder{gap}application") == instant.Intent("open", text="Downloads folder")
+    assert instant.match(f"open the Downloads{gap}folder{gap}application") == instant.Intent(
+        "open", text="Downloads folder"
+    )
     assert instant.match(f"press the ctrl+t{gap}keys{gap}please") == instant.Intent("press", keys=("control", "t"))
     assert instant.match(f'type "hello  there"{gap}please') == instant.Intent("type", text="hello  there")
     assert instant.match(f"scroll down,,{gap}please!") is None

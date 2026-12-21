@@ -422,7 +422,9 @@ def check_open_music_folder(m: HeadlessMac, o: Outcome) -> str | None:
         None
         if "Music" not in m.running
         else f"Music.app was launched instead of the folder (running={sorted(m.running)})",
-        None if m.finder_window == "Music" else f"Finder did not show the Music folder (finder_window={m.finder_window!r})",
+        None
+        if m.finder_window == "Music"
+        else f"Finder did not show the Music folder (finder_window={m.finder_window!r})",
         _done(o),
         _no_errors(o),
     )
