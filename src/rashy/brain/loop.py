@@ -61,7 +61,16 @@ from ..tasks import TaskStore
 from ..telemetry import Telemetry
 from ..types import Frame
 from ..platforms import resolve_platform
-from .prompt import build_context, strip_wake, system_prompt
+from .prompt import (
+    build_context,
+    named_site_url,
+    named_target,
+    named_target_matches,
+    plain_note,
+    strip_wake,
+    system_prompt,
+    target_display,
+)
 from .stream_guard import StreamGuard
 
 DEICTIC = re.compile(r"\b(this|that|these|those|here|there|it)\b", re.I)
@@ -402,6 +411,58 @@ def moves_focus(cmd: Command) -> bool:
     return v == "press" and not set(a["keys"]) <= MODIFIER_KEYS
 
 
+# Client refusals that post no input. The line reached the client (so its
+# command id is known to it) but nothing was clicked, typed or pressed: focus
+# did not move, and an earlier focus report still names the field.
+FOCUS_STAYS_PUT = frozenset(
+    {
+        "stale_target",
+        "target_changed",
+        "no_frame_mapping",
+        "mode_unavailable",
+        "no_target_app",
+        "off_target_app",
+        "off_target_window",
+        "off_target_element",
+        "element_disabled",
+        "background_focus",
+        "background_pointer",
+        "background_app_hidden",
+        "no_post_access",
+        "ax_focus_failed",
+        "bad_command",
+        "denied",
+        "draw_paused",
+        "draw_secure_field",
+        "draw_limit",
+    }
+)
+
+
+# Actions that act on whatever app is in front: refused in Drive when the
+# user named another app or browser and that one is not in front yet.
+TARGET_GUARDED_VERBS = (MUTATING - {"open", "copy"}) | {"release"}
+
+
+def may_move_focus(cmd: Command, error: str | None, posted: bool) -> bool:
+    """True when a focus-moving line may have moved keyboard focus.
+
+    `posted` is False when the line never reached the client (refused here,
+    dropped as stale on the brain side, stopped before posting, or cancelled):
+    the client can only name command ids it received in a focus report, so
+    such a line must not invalidate its last report. A client refusal that
+    posts no input (`stale_target`, `background_pointer`, ...) did not move
+    focus either. An unknown failure or timeout still counts as moved: the
+    input may have reached the OS."""
+    if not moves_focus(cmd) or not posted:
+        return False
+    if error is None:
+        return True
+    if error == TARGET_NOT_IN_FRONT:
+        return False
+    return error.split(":", 1)[0].strip() not in FOCUS_STAYS_PUT
+
+
 def keeps_app(
     cmd: Command, hit: dict | None, focus: dict | None, held: frozenset[str], clicks_keep_app: bool = False
 ) -> bool:
@@ -652,6 +713,11 @@ class Brain:
     # at the previous app. The server's brain stops or recovers on each line
     # in its own _dispatch.
     stops_on_refused_line = True
+    _named_target: tuple[str, str] | None = None
+    _target_opened = False
+    _target_opened_t = 0.0
+    _target_opened_turn = 0
+    _target_opened_serial = 0
 
     def __init__(
         self,
@@ -798,6 +864,14 @@ class Brain:
         self._stroke_points = 0
         self._stroke_capped = False
         self._opened: str | None = None  # name of the last `open "..."` that ran
+        # The browser or app the user named in this task, and whether a line
+        # in this task has opened it. Actions in another app in front are
+        # refused until it is opened (or already is the reported front app).
+        self._named_target: tuple[str, str] | None = None
+        self._target_opened = False
+        self._target_opened_t = 0.0
+        self._target_opened_turn = 0
+        self._target_opened_serial = 0
         self.said: list[str] = []  # say lines, in order (guide answers, follow-up context)
         # Verbs this turn ran (refused and denied lines included): a turn of
         # only say (and note/task) lines is a question to the user.
@@ -979,6 +1053,16 @@ class Brain:
         if cmd.verb != "type" or limit is None:
             return None
         return type_refusal(len(cmd.args.get("text", "")), limit)
+
+    def _posted_to_client(self, timing: ActionTiming) -> bool:
+        """True when the line was posted to the app client (it has a command
+        id and `computer.commands` went out). A brain-side refusal, stale
+        rejection or stop never reaches it; local backends have no client."""
+        s = getattr(self.executor, "s", None)
+        cmd_id = timing.extra.get("cmd_id")
+        if s is None or cmd_id is None:
+            return True
+        return getattr(s, "sent_cmd_id", None) == cmd_id
 
     def _not_run(self, cmd: Command) -> None:
         """A line that did not run (refused, skipped, denied or failed) was
@@ -1190,6 +1274,16 @@ class Brain:
         """Wait (bounded) for the client's next focus report after a line that
         moved focus, so the next turn plans and gates with current focus."""
         return None
+
+    async def _fresh_front(self, turn: int) -> None:
+        """Wait (bounded) for the client's next state report after a line
+        that opened the app or browser the user named, so the next turn's
+        context and target check see whether it came to the front."""
+        return None
+
+    def _front_reported_after(self, t: float) -> bool:
+        """True when the client sent a client.state after time `t` (monotonic)."""
+        return False
 
     def _frame_predates_last_action(self, frame: Frame) -> bool:
         """True when no frame has arrived since before the last successful
@@ -1837,7 +1931,7 @@ class Brain:
                     self._skip_stopped(cmd, timing, held)
                     return
         timing.dispatched_t = res.posted_t if res.posted_t is not None else self.clock.now()
-        if moves_focus(cmd):
+        if may_move_focus(cmd, res.error, self._posted_to_client(timing)):
             self._note_focus_moved()
             self._focus_moved_turn = timing.turn
         if res.error is None:
@@ -1880,11 +1974,23 @@ class Brain:
         if cmd.verb == "open" and res.error is None:
             # A URL names a resource, not the browser or mail app that handles it.
             key = link_key(cmd.args["text"])
+            browser = cmd.args.get("browser")
             if key is not None:
                 self._opened = None
                 self._opened_links[key] = timing.turn
+                if browser:
+                    # Drive opens the link in the named browser and brings it
+                    # front: done must wait until that browser is in front.
+                    self._opened = res.opened_app or browser
             else:
                 self._opened = res.opened_app or cmd.args["text"]
+            if self._named_target is not None and self._open_reaches_target(cmd):
+                self._target_opened = True
+                self._target_opened_t = time.monotonic()
+                self._target_opened_turn = timing.turn
+                cmd_id = timing.extra.get("cmd_id")
+                if isinstance(cmd_id, str) and cmd_id.startswith("c_") and cmd_id[2:].isdigit():
+                    self._target_opened_serial = int(cmd_id[2:])
             if self.cfg.background and res.opened_kind == "app":
                 # Background never brings an app forward, so the next
                 # screenshot still shows the old app in front. Without this a
@@ -2107,6 +2213,7 @@ class Brain:
     async def _turn(self, turn: int) -> tuple[int, bool]:
         """Run one planner turn. Returns (#commands, stopped_early)."""
         await self._fresh_focus(turn)
+        await self._fresh_front(turn)
         if self._stopping():
             return 0, True
         frames = self.ring.latest(self.cfg.frames_per_turn)
@@ -2143,12 +2250,15 @@ class Brain:
             )
         cursor_px = self._cursor_px(frame)
         a = self.tasks.get(self.note_task_id) if self.note_task_id is not None else self.tasks.active()
+        if (note := self._target_open_note()) is not None and note not in self.feedback:
+            self.feedback.append(note)
         feedback = list(self.feedback)
         if self._frame_predates_last_action(frame):
             feedback.append(STALE_FRAME_NOTE)
         parts = dict(
             task=self.task,
             frame=frame,
+            front_app=self.frontmost_app(),
             turn=turn,
             max_turns=self.cfg.max_turns,
             held=self.executor.held.describe(),
@@ -2680,6 +2790,98 @@ class Brain:
         """The frontmost app's name, when the client reports it (None: unknown)."""
         return None
 
+    def _open_reaches_target(self, cmd: Command) -> bool:
+        """True when a successful `open` line opens or switches to the app or
+        browser the user named for this task."""
+        target = self._named_target
+        if target is None:
+            return False
+        kind, name = target
+        if kind == "browser":
+            return cmd.args.get("browser") == name
+        text = cmd.args.get("text") or ""
+        if cmd.args.get("browser"):
+            return False
+        return named_target_matches(target, text)
+
+    def _target_open_example(self, target: tuple[str, str]) -> str:
+        kind, name = target
+        if kind == "browser":
+            url = named_site_url(self.task)
+            return f'open "{url}" in {name}' if url else f'open "<the site URL>" in {name}'
+        return f'open "{name}"'
+
+    def _off_target(self, cmd: Command) -> str | None:
+        """Why this action must not run: the user named an app or browser and
+        a different app is in front (Drive and Private Drive act on the front
+        app). None when no target was named, the target is in front, the
+        client does not report the front app, or no line has opened the target
+        yet in a way the client could have reported back."""
+        target = self._named_target
+        if target is None or cmd.verb not in TARGET_GUARDED_VERBS:
+            return None
+        if self.cfg.dry_run or self.cfg.background or self.cfg.guide or self.cfg.private_drive:
+            return None
+        front = self.frontmost_app()
+        if not front or named_target_matches(target, front):
+            return None
+        if self._target_opened and not self._front_reported_after(self._target_opened_t):
+            # The open just succeeded; the client may not have reported its
+            # new front app yet (and test clients may never report one).
+            return None
+        display = target_display(target)
+        state = (
+            f'the frontmost app is still "{plain_note(front)}" after opening it'
+            if self._target_opened
+            else f'the frontmost app is "{plain_note(front)}"'
+        )
+        how = self._target_open_example(target)
+        return (
+            f"{cmd.as_written} did not run: the user asked for {display}, but {state}. "
+            f"First write {how}, end the turn, and check the next screenshot that {display} is in front "
+            "before clicking or typing in it. Never click or type in another app's window just because it is in front."
+        )
+
+    def _refuse_off_target(self, cmd: Command, timing: ActionTiming, assessment: asyncio.Task | None, why: str) -> None:
+        self._not_run(cmd)
+        if assessment is not None:
+            assessment.cancel()
+        if cmd.verb == "hold":
+            self._hold_points.pop(id(cmd), None)
+            self._planned_held.discard(cmd.args.get("key"))
+        timing.dispatched_t = self.clock.now()
+        timing.extra["verdict"] = "deny"
+        timing.extra["skipped"] = "off_target"
+        if cmd.verb in MUTATING:
+            self._no_change_pending = True
+            self._failed_mark = (getattr(self.ring, "changes", None), getattr(self.ring, "seq", None))
+        self._refused_turn = True
+        self.confirmed.append(f"{cmd.as_written} (refused: not the app the user named)")
+        self.feedback.append(why)
+        self.print(f"  REFUSED {cmd.raw}: not the app the user named")
+        self._log("target_refused", line=cmd.raw)
+        self._finish_timing(timing)
+
+    def _target_open_note(self) -> str | None:
+        """After the named target was opened, a fresh report naming another
+        app in front: tell the planner not to act in that app."""
+        target = self._named_target
+        if target is None or not self._target_opened:
+            return None
+        if self.cfg.dry_run or self.cfg.background or self.cfg.guide or self.cfg.private_drive:
+            return None
+        if not self._front_reported_after(self._target_opened_t):
+            return None
+        front = self.frontmost_app()
+        if not front or named_target_matches(target, front):
+            return None
+        display = target_display(target)
+        return (
+            f'You opened {display}, but the frontmost app is "{plain_note(front)}", not {display}. '
+            f"Do not click or type in that window; bring {display} to the front (write "
+            f"{self._target_open_example(target)}) and check the next screenshot, or say what failed."
+        )
+
     def clicks_keep_app(self) -> bool:
         """A click cannot move where keys go (`keeps_app`). Never here: the
         CLI's clicks are system-wide and its keys go to the app in front, so a
@@ -2798,6 +3000,11 @@ class Brain:
     async def _run(self, task: str) -> RunResult:
         task = strip_wake(task)
         self.task = task
+        self._named_target = named_target(task)
+        self._target_opened = False
+        self._target_opened_t = 0.0
+        self._target_opened_turn = 0
+        self._target_opened_serial = 0
         start = self.clock.now()
         if self.tasks.active() is None:
             if self.note_task_id is None:

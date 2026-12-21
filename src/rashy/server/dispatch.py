@@ -13,6 +13,7 @@ from .. import draw
 from ..act.quartz import DryRunBackend
 from ..act.executor import Executor, ExecResult
 from ..brain.loop import STOPPED_BEFORE_SEND, Brain
+from ..brain.prompt import named_target_matches
 from ..clock import ActionTiming
 from ..commands import COORD_VERBS, ELEMENT_REF_VERBS, GUIDE_VERBS, MUTATING, Command, describe_command, parse_line
 from ..open_links import BROWSER_OPEN_CAPABILITY
@@ -410,6 +411,10 @@ FOCUS_REPORT_LAG_S = 1.2  # how long a report without `after_cmd` waits after a 
 # How long a planner turn waits for the client's next focus report after a
 # focus-moving line: one state timer tick (0.5 s) plus the lag above.
 FOCUS_REPORT_WAIT_S = 2.0
+# How long a planner turn waits for the client's next state report after a
+# line that opened the app or browser the user named: one state timer tick
+# plus slack to see whether it actually came to the front.
+FRONT_REPORT_WAIT_S = 1.0
 # Lines that cannot move keys to another app (typing text, and lines that send
 # no keys): a focus report older than one of these still names the same app.
 KEYS_STAY_PUT = frozenset({"type", "wait", "say", "note", "point", "inspect"})
@@ -611,6 +616,48 @@ class SessionBrain(Brain):
             elif s.state_t >= self._focus_moved_t + FOCUS_REPORT_LAG_S:
                 return  # a fresh report with no focusable element
 
+    def _front_reported_after(self, t: float) -> bool:
+        """True when the client reported state after the target-open line:
+        either its state arrived after `t`, or its focus report names a
+        command at or past the open's command id."""
+        s = self.executor.s
+        if getattr(s, "state_t", 0.0) > t:
+            return True
+        focus = s.state.get("ax_focus")
+        if not isinstance(focus, dict):
+            return False
+        return _cmd_serial(focus.get("after_cmd")) >= getattr(self, "_target_opened_serial", 0) > 0
+
+    async def _fresh_front(self, turn: int):
+        """After a line that opened the app or browser the user named, give
+        the client a bounded moment to report its new front app, so the next
+        turn checks it came to the front before acting in it. Skips when the
+        latest report already names the target, when the client sends no
+        state, and in modes where `open` does not bring the app front."""
+        target = self._named_target
+        if (
+            target is None
+            or not self._target_opened
+            or self._target_opened_turn != turn - 1
+            or self.cfg.dry_run
+            or self.cfg.background
+            or self.cfg.guide
+            or self.cfg.private_drive
+            or self._stopping()
+        ):
+            return
+        s = self.executor.s
+        if getattr(s, "state_t", 0.0) <= 0.0 or self._front_reported_after(self._target_opened_t):
+            return
+        if named_target_matches(target, self.frontmost_app()):
+            return
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + FRONT_REPORT_WAIT_S
+        while loop.time() < deadline and not self._stopping():
+            await asyncio.sleep(0.05)
+            if self._front_reported_after(self._target_opened_t):
+                return
+
     async def _dispatch(self, cmd, timing, frame, assessment=None, plan=None):
         if cmd.verb == "point" or self.refuses(cmd):
             # Not sent to the client: the pointer lane returns lines, and each
@@ -629,10 +676,14 @@ class SessionBrain(Brain):
             return  # past this turn's mouse-drawing limit: no command id, the run goes on next turn
         if self.refuses_long_type(cmd, timing, assessment):
             return  # too long for Windows Drive: no command id, the model splits it next turn
+        if (why := self._off_target(cmd)) is not None:
+            self._refuse_off_target(cmd, timing, assessment, why)
+            return  # not the app the user named: no command id, feedback tells the planner
         if not s.local:
             self.executor.held.keys = list(s.state.get("held", []))
         s.serial += 1
         s.cmd_id = f"c_{s.serial:012d}"
+        timing.extra["cmd_id"] = s.cmd_id
         # Where the line will act, so the overlay can fly there while the gate
         # decides (feedback only: nothing is posted before the gate allows it,
         # and a denied or stopped line never reaches the client).
@@ -653,7 +704,6 @@ class SessionBrain(Brain):
                 # takes the overlay back instead of leaving it on that target.
                 with suppress(Exception):
                     await s.emit("computer.safety.finished", cmd_id=cmd_id, withdrawn=True)
-        timing.extra["cmd_id"] = s.cmd_id
         await self.report(timing)
         if timing.extra.get("repeat_skipped") or timing.extra.get("skipped"):
             # The repeat guard skipped it, or a stop landed while it was gated
@@ -789,6 +839,9 @@ class SessionBrain(Brain):
         if any(not isinstance(c, Command) or "\n" in line or "\r" in line for c, line in zip(commands, lines)):
             raise ValueError("invalid command batch")
         self.task = "Direct commands"
+        self._named_target = None
+        self._target_opened = False
+        self._target_opened_serial = 0
         # Keys an earlier act holds down turn these lines into chords, as in a turn.
         self._planned_held = set(self.gate.held)
         with self.acting():
