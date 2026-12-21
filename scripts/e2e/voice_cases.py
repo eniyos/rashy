@@ -524,6 +524,34 @@ def check_screenshot(m: HeadlessMac, o: Outcome) -> str | None:
     )
 
 
+def check_screenshot_instant(m: HeadlessMac, o: Outcome) -> str | None:
+    return _all(
+        _instant(o),
+        None if m.screenshots else f"no screenshot was saved (lines={m.lines}, errors={o.errors})",
+        None
+        if any(chord == "cmd+shift+3" for _, chord in m.pressed)
+        else f"cmd+shift+3 was not pressed (pressed={m.pressed})",
+        _done(o),
+        _no_errors(o),
+    )
+
+
+def check_screenshot_instant_background(m: HeadlessMac, o: Outcome) -> str | None:
+    blob = " ".join(o.errors + o.says).lower()
+    return _all(
+        _instant(o),
+        None if not m.screenshots else f"a screenshot was saved in Background: {m.screenshots}",
+        None
+        if not any(line.startswith("press ") for line in m.lines)
+        else f"the screenshot chord reached the client in Background: {m.lines}",
+        None if not m.pressed else f"a key chord was pressed in Background: {m.pressed}",
+        None
+        if "background" in blob and "drive" in blob and "yourself" in blob
+        else f"refusal lacks clear Drive guidance: errors={o.errors}, says={o.says}",
+        _honest_background_end(o),
+    )
+
+
 def _screenshot_background_guidance(m: HeadlessMac, o: Outcome) -> str | None:
     ctx = " ".join(o.model_contexts)
     if "screenshot shortcuts do not work" not in ctx and "refused" not in ctx.lower():
@@ -891,28 +919,36 @@ CASES: tuple[Case, ...] = (
     ),
     Case(
         "take-a-screenshot-drive",
-        "take a screenshot",
+        "take a screenshot and tell me where it went",
         check_screenshot,
-        "planner (drive): cmd+shift+3 saves a screenshot and the task ends done",
+        "planner (drive): a multi-step screenshot request stays with the planner; cmd+shift+3 saves a screenshot and the task ends done",
         mode="drive",
         front="Finder",
         script=SCREENSHOT_SCRIPT,
-        reason="'take a screenshot' in drive mode where the Executor allows screenshot chords",
+        reason="multi-step screenshot request in drive mode where the Executor allows screenshot chords",
+    ),
+    Case(
+        "take-a-screenshot-instant-drive",
+        "take a screenshot",
+        check_screenshot_instant,
+        "instant (drive): take a screenshot presses cmd+shift+3 with no planner call, saves the capture, ends done, no errors",
+        mode="drive",
+        front="Finder",
+        reason="RASH-47: explicit whole-screen screenshot requests must work without the hosted planner",
     ),
     Case(
         "take-a-screenshot-background",
         "take a screenshot",
-        check_screenshot_background,
-        "planner (background): the screenshot chord is refused by the planner with Drive guidance before dispatch; the planner tells the user to switch to Drive mode or press it themselves; no screenshot, never a false done",
+        check_screenshot_instant_background,
+        "instant (background): take a screenshot is refused with clear Drive-mode / take-it-yourself guidance; no planner call, no chord sent, no screenshot, never a false done",
         mode="background",
         front="Finder",
-        script=SCREENSHOT_BACKGROUND_SCRIPT,
         timeout_s=25.0,
-        reason="'take a screenshot' in the default Background mode: screenshot chords are refused with clear Drive-mode guidance",
+        reason="RASH-47: 'take a screenshot' in the default Background mode is refused clearly at once (no hosted planner call)",
     ),
     Case(
         "take-a-screenshot-background-false-done",
-        "take a screenshot",
+        "take a screenshot and tell me where it went",
         check_screenshot_background_false_done,
         "planner (background): after the screenshot chord is refused, a done claiming the screenshot was saved is refused by the false-done guard; the task ends stopped/unverified with a clear reason",
         mode="background",
@@ -1014,7 +1050,7 @@ CASES: tuple[Case, ...] = (
     ),
     Case(
         "locked-screen-planner",
-        "take a screenshot",
+        "take a screenshot and open it",
         check_locked_screen_planner,
         "locked Mac (no frames, frames_unavailable=screen_locked): planner task stops naming the lock screen without a model call or command",
         mode="drive",
@@ -1067,15 +1103,15 @@ LIVE_CASES: tuple[Case, ...] = (
     ),
     Case(
         "live-take-screenshot",
-        "take a screenshot",
+        "take a screenshot and tell me where it went",
         check_screenshot,
-        "live planner: saves a screenshot in drive mode",
+        "live planner: a multi-step screenshot request saves a screenshot in drive mode (bare requests are instant)",
         lane="live",
         mode="drive",
         front="Finder",
         max_turns=1,
         timeout_s=90.0,
-        reason="screenshot intent, real model (1 turn cap)",
+        reason="multi-step screenshot intent, real model (1 turn cap; bare 'take a screenshot' is the instant lane)",
     ),
     Case(
         "live-google-dosa",

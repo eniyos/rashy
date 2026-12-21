@@ -149,7 +149,9 @@ def test_actionless_screenshot_done_in_drive_flow_never_ends_completed(monkeypat
             monkeypatch,
             script,
             mode="drive",
-            task="take a screenshot",
+            # A multi-step screenshot request stays with the planner; the bare
+            # "take a screenshot" is handled by the instant chord (test_screenshot_planner.py).
+            task="take a screenshot and open it",
             max_turns=2,
             initial_frame=True,
         )
@@ -175,7 +177,7 @@ def test_actionless_screenshot_done_in_drive_flow_recovers_with_the_chord(monkey
             monkeypatch,
             script,
             mode="drive",
-            task="take a screenshot",
+            task="take a screenshot and open it",
             max_turns=2,
             initial_frame=True,
         )
