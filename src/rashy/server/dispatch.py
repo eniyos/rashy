@@ -14,7 +14,16 @@ from ..act.quartz import DryRunBackend
 from ..act.executor import Executor, ExecResult
 from ..brain.loop import STOPPED_BEFORE_SEND, Brain
 from ..clock import ActionTiming
-from ..commands import COORD_VERBS, ELEMENT_REF_VERBS, GUIDE_VERBS, MUTATING, Command, describe_command, parse_line
+from ..commands import (
+    COORD_VERBS,
+    ELEMENT_REF_VERBS,
+    GUIDE_VERBS,
+    MUTATING,
+    Command,
+    describe_command,
+    element_name,
+    parse_line,
+)
 from ..open_links import BROWSER_OPEN_CAPABILITY
 from ..elements import _clean_text
 from ..platforms import resolve_platform
@@ -108,6 +117,59 @@ def stale(cmd, frame, latest, now):
             return im.crop(box).tobytes()
 
     return pixels(frame) != pixels(latest)
+
+
+# How many stale_target refusals (nothing was posted for any of them) are
+# recovered before the task stops honestly: a second refusal on the same
+# target, or three in a row across targets with no action succeeding in
+# between. Without this a planner retries the same click with small jitter on
+# an animating screen until max_turns.
+STALE_TARGET_SAME_LIMIT = 2
+STALE_TARGET_STREAK_LIMIT = 3
+STALE_TARGET_RADIUS = 48  # frame pixels: points this close are the same target
+STALE_TARGET_HINT = (
+    "the screen changed around that target since your screenshot. Do not repeat the same line: "
+    "plan from the new screenshot and try a different approach — an element line (press #N, "
+    "click #N, type #N), the keyboard, or the fresh coordinates when the screen moved — or say "
+    "what is blocking you."
+)
+STALE_TARGET_NOTES = {
+    "click": "the screen kept changing where I needed to click",
+    "double": "the screen kept changing where I needed to click",
+    "el_press": "the screen kept changing where I needed to click",
+    "drag": "the screen kept changing where I needed to drag",
+    "scroll": "the screen kept changing where I needed to scroll",
+    "type": "the screen kept changing where I needed to type",
+    "el_type": "the screen kept changing where I needed to type",
+    "el_focus": "the screen kept changing where I needed to type",
+    "move": "the screen kept changing where I needed to point",
+}
+STALE_TARGET_NOTE = "the screen kept changing around the target"
+
+
+def stale_target_key(cmd, frame):
+    """What a stale_target refusal aimed at, for grouping repeated attempts:
+    ("el", #N, role, name) for an element line, ("pt", x, y) for a
+    coordinate line, None otherwise."""
+    if cmd.verb in ELEMENT_REF_VERBS:
+        el = cmd.args.get("element")
+        if isinstance(el, dict):
+            return ("el", cmd.args.get("el"), str(el.get("role") or ""), element_name(el))
+        return None
+    p = target(cmd, frame)
+    if p and isinstance(p.get("x"), (int, float)) and isinstance(p.get("y"), (int, float)):
+        return ("pt", p["x"], p["y"])
+    return None
+
+
+def same_stale_target(a, b, radius=STALE_TARGET_RADIUS):
+    """True when two stale_target keys name the same target (coordinate
+    jitter within `radius` frame pixels counts as the same point)."""
+    if a is None or b is None or a[0] != b[0]:
+        return False
+    if a[0] == "el":
+        return a == b
+    return math.hypot(a[1] - b[1], a[2] - b[2]) <= radius
 
 
 def _reported_name(name: str) -> str:
@@ -468,10 +530,16 @@ def client_to_session(at, frame):
 class SessionBrain(Brain):
     recording: Recording | None = None
     _recoveries = 0
+    _stale_streak = 0
+    _stale_same = 0
+    _stale_target = None
     stops_on_refused_line = False  # _dispatch below stops or recovers on each line
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self._stale_streak = 0  # stale_target refusals since the last action that succeeded
+        self._stale_same = 0  # of those, how many aimed at the same target as the last one
+        self._stale_target = None  # stale_target_key of the last refusal
         if isinstance(self.executor, WireSink):
             self.executor.stopping = self._stopping
             self.executor.releasing = lambda: self._releasing
@@ -677,10 +745,16 @@ class SessionBrain(Brain):
                 if not await s.ring.wait_for(lambda f: f.seq > frame.seq, 5):
                     self.killswitch.trigger("no fresh frame")
                 else:
-                    self.feedback.append(
-                        f"{cmd.raw} did not run (stale_target): the screen changed since your screenshot. "
-                        "Plan again from the new screenshot."
-                    )
+                    key = stale_target_key(cmd, frame)
+                    same = same_stale_target(self._stale_target, key)
+                    self._stale_same = self._stale_same + 1 if same else 1
+                    self._stale_target = key
+                    self._stale_streak += 1
+                    if self._stale_same >= STALE_TARGET_SAME_LIMIT or self._stale_streak >= STALE_TARGET_STREAK_LIMIT:
+                        self._log("stale_target_stop", line=cmd.raw, streak=self._stale_streak, same=self._stale_same)
+                        self.killswitch.trigger(STALE_TARGET_NOTES.get(cmd.verb, STALE_TARGET_NOTE))
+                    else:
+                        self.feedback.append(f"{cmd.raw} did not run (stale_target): {STALE_TARGET_HINT}")
             elif (hint := recoverable(error, s.mode)) and self._recoveries < MAX_RECOVERIES:
                 # The client refused the line and posted nothing: tell the
                 # planner why and let it try another way on the next turn.
@@ -693,6 +767,9 @@ class SessionBrain(Brain):
             await s.publish_tasks()
         elif cmd.verb in MUTATING:
             self._recoveries = 0
+            self._stale_streak = 0
+            self._stale_same = 0
+            self._stale_target = None
             if self.recording is not None and timing.extra.get("verdict") in ("allow", "confirm"):
                 hit = None
                 if cmd.verb in COORD_VERBS:
