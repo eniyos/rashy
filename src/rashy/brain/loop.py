@@ -800,8 +800,12 @@ class Brain:
         timing.extra["verdict"] = "deny"
         if not self.cfg.guide and cmd.verb in MUTATING:
             # A refused action did not run: a later standalone `done` claiming
-            # it happened (e.g. a Background screenshot) must not pass.
+            # it happened (e.g. a Background screenshot) must not pass unless
+            # the screen changed since the refusal.
             self._no_change_pending = True
+            self._changes_at_mutation = getattr(self.ring, "changes", None)
+            self._seq_at_mutation = getattr(self.ring, "seq", None)
+            self._last_posted_client_t = None
         if not self.cfg.guide:
             # Background: never a `done` from a turn whose plan could not run.
             if self._refused_turn:
@@ -1655,8 +1659,12 @@ class Brain:
             else:
                 # A mutating line that did not run (client refusal or failure)
                 # is not progress: a later standalone `done` with nothing
-                # visible since must not pass as verified success.
+                # visible since must not pass as verified success. A screen
+                # change after it (e.g. a stale_target replan) clears it.
                 self._no_change_pending = True
+                self._changes_at_mutation = changes0
+                self._seq_at_mutation = seq0
+                self._last_posted_client_t = res.posted_client_t
         status = "ok" if res.error is None else f"error: {res.error}"
         if self.cfg.dry_run and res.events:
             status = "ok, simulated"

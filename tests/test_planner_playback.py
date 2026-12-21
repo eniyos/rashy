@@ -497,7 +497,14 @@ def test_standalone_done_after_refused_background_screenshot_is_not_success(monk
     stopped/unverified, never done."""
     script = ["press cmd+shift+3\n", 'done "Screenshot saved to the Desktop"\n']
     flow, final, planner = asyncio.run(
-        session_flow(monkeypatch, script, mode="background", task="take a screenshot", max_turns=2)
+        session_flow(
+            monkeypatch,
+            script,
+            mode="background",
+            task="take a screenshot",
+            max_turns=2,
+            frame_changes=False,
+        )
     )
     assert not any(line.startswith("press ") for line in flow.lines)
     assert len(planner.calls) == 2
