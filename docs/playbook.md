@@ -22,20 +22,22 @@ prompt stays under the 10,000-character hard cap (`PROMPT_HARD_CAP`).
 Measured with `len(system_prompt(platform="macos", app_client=True))` — the
 configuration RASH-51 measured at 10,056 characters:
 
-| Prompt | Before | After |
+| Prompt | Before (RASH-55) | Wave 13 |
 |---|---|---|
-| macOS app client (measured default) | 10,056 | 9,959 |
-| macOS terminal runner | 8,327 | 9,575 |
-| Windows | 8,416 | 9,941 |
-| Linux | 8,295 | 9,820 |
-| macOS app client + browser + elements + pointer + draw.visible | 11,273 | 10,939 |
+| macOS app client (measured default) | 10,056 | 9,990 |
+| macOS terminal runner | 8,327 | 9,594 |
+| Windows | 8,416 | 9,893 |
+| Linux | 8,295 | 9,780 |
+| macOS app client + browser + elements + pointer + draw.visible | 11,273 | 11,545 |
 | Guide mode (macOS) | 2,655 | 2,655 (unchanged) |
 
-The doctrine block itself is 7,101 characters. The hard cap is met (10,000);
-the aspirational ~9,000 target is not yet reached — RASH-50 owns further
-trimming. The fully loaded optional variant is 10,939 characters, so optional
-notes (`ELEMENT_PROMPT`, `POINT_PROMPT`, `DRAW_VISIBLE_NOTE`, `OPEN_BROWSER_LINE`)
-are the first place to trim next.
+The doctrine block itself is 7,382 characters (under the 7,500 test limit).
+Every default platform prompt is under the 10,000-character hard cap; the
+fully loaded optional variant is 11,545 characters, under the 12,000 ceiling
+for optional capability notes (`ELEMENT_PROMPT`, `POINT_PROMPT`,
+`DRAW_VISIBLE_NOTE`, `OPEN_BROWSER_LINE`). The aspirational ~9,000 target for
+the default prompt is still not reached; the remaining trim candidates are the
+same optional notes.
 
 ## Command vocabulary mapping
 
@@ -294,22 +296,27 @@ Existing task-specific guards (verbatim typing, staged search completion,
 D2 screenshot honesty/Background refusal, element-table precedence, draw
 signature/stroke limits) keep their exact asserted wording.
 
-## Gaps owned by other seams
+## Wave 13 integration status
 
-- **RASH-56 (deterministic rungs):** `open -a`/bundle-id launch, hosting the
-  deep-link scheme allow-list (`wa.me` is https, but `whatsapp://`,
-  `imessage://`, `sms:`, `tg://` are refused on base), search/watch/post URL
-  fast paths, app reuse/frontmost verification, system media keys, menu
-  shortcuts. Prompt already names the canonical URL forms and frames absent
-  scripting as `n/a`.
-- **RASH-57 (loop/gate mechanics):** enforcing retry ladder / loop guard /
-  8-action & 2-retry caps in code, settle + wrong-click feedback, persistent
-  failure capture and known-good playbook store (today only `note`), structured
-  final-report fields in the task record, explicit-send gate path. The prompt
-  tells the model to record failure fields and the report in `done`/`note`.
-- **RASH-50 (speed/prompt shrink):** prompt is 9,959 chars on the measured
-  macOS app-client config (10,000 hard cap; ~9,000 aim not yet met). Trim
-  candidates: shared screenshot/typing wording, site hint, and dedup between
-  doctrine bullets and command help.
-- **RASH-53/54 (stale target / targeting):** stale-frame detection and click
-  targeting mechanics; doctrine states the fresh-screenshot/re-observe rule.
+The seams that originally documented gaps here are now merged and tested:
+
+- **RASH-56 (deterministic rungs):** URL/site/media/message fast paths in
+  `src/rashy/instant.py`, deep-link scheme handling and search/watch/post URL
+  recipes in `src/rashy/open_links.py`, app reuse/frontmost verification,
+  system media keys and menu shortcuts in the Swift client.
+- **RASH-57 (loop/gate mechanics):** retry ladder, loop guard, 8-action and
+  2-retry caps, settle/wrong-click feedback, persistent failure capture,
+  known-good playbook store, structured final-report fields in
+  `src/rashy/tasks`, and the explicit-send gate path. `rashy serve` persists
+  app-session task memory to `~/.rashy/tasks.sqlite`; direct/tests sessions
+  stay in memory unless `cfg.persist_tasks` is set.
+- **RASH-50 (speed/prompt shrink):** compressed prompt structure capped under
+  10,000 characters; stage timings and planner-turn cuts measured by
+  `scripts/e2e/latency_bench.py`.
+- **RASH-53/54 (stale target / targeting):** stale-frame detection, luma
+  patch and bounded recovery, named app/browser targeting, frontmost context
+  freshness, and the `notes_app` fix that reads the frontmost app once per
+  turn.
+
+The long-form manual stays a contributor reference; the compact doctrine in
+`src/rashy/brain/doctrine.py` is what the model receives every turn.
