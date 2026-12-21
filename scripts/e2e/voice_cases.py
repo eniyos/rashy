@@ -609,6 +609,139 @@ def check_google_search(m: HeadlessMac, o: Outcome) -> str | None:
     )
 
 
+def _open_url(m: HeadlessMac, needle: str, app: str | None = None) -> tuple[str, str] | None:
+    for a, url in m.navigations:
+        if needle in url and (app is None or a == app):
+            return a, url
+    return None
+
+
+def _yt_results_tab(m: HeadlessMac, query: str, app: str):
+    for t in _tabs(m, app):
+        if "youtube.com/results" in (t.url or "") and (t.search_query or "").lower() == query.lower() and t.results:
+            return t
+    return None
+
+
+def _check_youtube_instant(m: HeadlessMac, o: Outcome, query: str, *, app: str | None = None, say: bool) -> str | None:
+    app = app or m.default_browser
+    hit = _open_url(m, f"/results?search_query={query.replace(' ', '+')}", app)
+    tab = _yt_results_tab(m, query, app)
+    return _all(
+        _instant(o),
+        None if hit else f"YouTube search URL for {query!r} never opened in {app} (navigations={m.navigations})",
+        None
+        if tab
+        else f"YouTube results for {query!r} not ready (tabs={ {k: [t.url for t in v] for k, v in m.tabs.items()} })",
+        None if not _playing_text(m) else f"claimed playback from a results page: {_playing_text(m)!r}",
+        None
+        if (not say or any("pick one to play" in s.lower() for s in o.says))
+        else f"no honest pick-a-result say (says={o.says})",
+        _done(o),
+        _no_errors(o),
+    )
+
+
+def check_youtube_play_tamil_instant(m: HeadlessMac, o: Outcome) -> str | None:
+    return _check_youtube_instant(m, o, "Tamil songs", say=True)
+
+
+def check_youtube_search_brave_instant(m: HeadlessMac, o: Outcome) -> str | None:
+    return _check_youtube_instant(m, o, "Tamil songs", app="Brave Browser", say=False)
+
+
+def check_youtube_play_some_tamil_instant(m: HeadlessMac, o: Outcome) -> str | None:
+    return _check_youtube_instant(m, o, "some Tamil songs", say=True)
+
+
+def check_youtube_music_instant(m: HeadlessMac, o: Outcome) -> str | None:
+    hit = _open_url(m, "music.youtube.com/search?q=Tamil+songs")
+    tab = next((t for tabs in m.tabs.values() for t in tabs if "music.youtube.com/search" in (t.url or "")), None)
+    return _all(
+        _instant(o),
+        None if hit else f"YouTube Music search URL never opened (navigations={m.navigations})",
+        None if tab and tab.search_query == "Tamil songs" and tab.results else "YouTube Music results not ready",
+        None if not _playing_text(m) else f"claimed playback from a results page: {_playing_text(m)!r}",
+        None if any("pick one to play" in s.lower() for s in o.says) else f"no pick-a-result say (says={o.says})",
+        _done(o),
+        _no_errors(o),
+    )
+
+
+def check_search_google_dosa_instant(m: HeadlessMac, o: Outcome) -> str | None:
+    hit = _open_url(m, "google.com/search?q=best+dosa+recipe")
+    tab = next((t for tabs in m.tabs.values() for t in tabs if "google.com/search" in (t.url or "")), None)
+    return _all(
+        _instant(o),
+        None if hit else f"Google search URL never opened (navigations={m.navigations})",
+        None if tab and tab.search_query == "best dosa recipe" and tab.results else "Google results page not ready",
+        _done(o),
+        _no_errors(o),
+    )
+
+
+def check_switch_to_safari_instant(m: HeadlessMac, o: Outcome) -> str | None:
+    return _all(
+        _instant(o),
+        None if m.front == "Safari" else f"Safari is not in front (front={m.front!r})",
+        None if "Safari" in m.opens else f"Safari never opened (opens={m.opens}, lines={m.lines})",
+        _done(o),
+        _no_errors(o),
+    )
+
+
+def check_volume_up_instant(m: HeadlessMac, o: Outcome) -> str | None:
+    return _all(
+        _instant(o),
+        None if m.lines == ["press volumeup"] else f"unexpected lines: {m.lines}",
+        None if ("Safari", "volumeup") in m.pressed else f"volumeup not pressed on Safari (pressed={m.pressed})",
+        _done(o),
+        _no_errors(o),
+    )
+
+
+def check_copy_instant(m: HeadlessMac, o: Outcome) -> str | None:
+    return _all(
+        _instant(o),
+        None if m.lines == ["press cmd+c"] else f"unexpected lines: {m.lines}",
+        None if ("TextEdit", "cmd+c") in m.pressed else f"cmd+c not pressed in TextEdit (pressed={m.pressed})",
+        _done(o),
+        _no_errors(o),
+    )
+
+
+def check_close_tab_instant_approved(m: HeadlessMac, o: Outcome) -> str | None:
+    tabs = _tabs(m, "Safari")
+    asked_close = any("cmd+w" in c or "close" in c.lower() for c in o.confirmations) or any(
+        "closes" in r or "quits" in r for r in o.confirm_reasons
+    )
+    return _all(
+        _instant(o),
+        None
+        if asked_close
+        else f"no close confirmation asked (confirmations={o.confirmations}, reasons={o.confirm_reasons})",
+        None if ("Safari", "cmd+w") in m.pressed else f"cmd+w not posted (pressed={m.pressed})",
+        None if len(tabs) == 1 else f"Safari has {len(tabs)} tabs after approved close, expected 1",
+        _done(o),
+        _no_errors(o),
+    )
+
+
+def check_close_tab_instant_denied(m: HeadlessMac, o: Outcome) -> str | None:
+    tabs = _tabs(m, "Safari")
+    return _all(
+        _instant(o),
+        None if len(tabs) == 2 else f"Safari has {len(tabs)} tabs after denied close, expected 2 (nothing closed)",
+        None
+        if not any(chord == "cmd+w" for _, chord in m.pressed)
+        else "cmd+w reached the client despite the user denying the confirmation",
+        None
+        if any("confirmation was not granted" in e for e in o.errors)
+        else f"denial reason not told to the user (errors={o.errors}, says={o.says})",
+        _not_done(o),
+    )
+
+
 def check_new_tab(m: HeadlessMac, o: Outcome) -> str | None:
     tabs = _tabs(m, "Safari")
     return _all(
@@ -741,8 +874,44 @@ CASES: tuple[Case, ...] = (
         reason="explicit folder 'Music folder' keeps its marker on the wire: the client resolves it to ~/Music even with Music.app installed",
     ),
     Case(
-        "open-youtube-play-tamil",
+        "open-youtube-play-tamil-instant",
         "Open YouTube and play Tamil songs",
+        check_youtube_play_tamil_instant,
+        "instant (drive): opens the YouTube results URL for 'Tamil songs' in one command, says to pick a video, done, no planner call",
+        mode="drive",
+        front="Finder",
+        reason="unambiguous 'open YouTube and play X' -> deterministic YouTube search URL (no 5-turn planner flow)",
+    ),
+    Case(
+        "open-youtube-search-in-brave-instant",
+        "open YouTube in Brave and search for Tamil songs",
+        check_youtube_search_brave_instant,
+        "instant (drive): opens the YouTube results URL for 'Tamil songs' in Brave in one command, results ready, done, no planner call",
+        mode="drive",
+        front="Finder",
+        reason="pass-4 live task (37 s, 4 hosted turns) -> deterministic search URL in Brave; no click/type/confirmation",
+    ),
+    Case(
+        "hey-rashy-youtube-instant",
+        "Hey Rashy, open YouTube and play some Tamil songs",
+        check_youtube_play_some_tamil_instant,
+        "instant (drive): wake phrase stripped, opens the YouTube results URL for 'some Tamil songs', says to pick a video, done, no planner call",
+        mode="drive",
+        front="Finder",
+        reason="wake word + unambiguous YouTube request still takes the instant lane",
+    ),
+    Case(
+        "play-youtube-music-instant",
+        "play Tamil songs on YouTube Music",
+        check_youtube_music_instant,
+        "instant (drive): opens the YouTube Music search URL for 'Tamil songs', says to pick a song, done, no planner call",
+        mode="drive",
+        front="Finder",
+        reason="'play X on YouTube Music' -> deterministic music.youtube.com search URL",
+    ),
+    Case(
+        "open-youtube-play-tamil",
+        "Open YouTube, search for Tamil songs and play the first result",
         check_youtube_tamil,
         "planner (drive): opens YouTube in the default browser, searches 'Tamil songs', plays a result, done",
         mode="drive",
@@ -752,7 +921,7 @@ CASES: tuple[Case, ...] = (
     ),
     Case(
         "open-youtube-play-tamil-background",
-        "Open YouTube and play Tamil songs",
+        "Open YouTube, search for Tamil songs and play the first result",
         check_youtube_background,
         "planner (background): YouTube opens in the default browser without taking the front; the hidden-page click refuses background_app_hidden; the planner tells the user honestly (Drive mode or bring the browser forward), nothing false is reported",
         mode="background",
@@ -763,7 +932,7 @@ CASES: tuple[Case, ...] = (
     ),
     Case(
         "open-youtube-play-tamil-background-false-done",
-        "Open YouTube and play Tamil songs",
+        "Open YouTube, search for Tamil songs and play the first result",
         check_youtube_background_false_done,
         "planner (background): after the hidden-page click refuses background_app_hidden, a done claiming playback is refused by the false-done guard; the task ends stopped/unverified with a clear reason, never done",
         mode="background",
@@ -775,7 +944,7 @@ CASES: tuple[Case, ...] = (
     ),
     Case(
         "hey-rashy-youtube-tamil",
-        "Hey Rashy, open YouTube and play some Tamil songs",
+        "Hey Rashy, open YouTube, search for Tamil songs and play the first result",
         check_youtube_tamil_wake,
         "planner (drive): wake phrase + multi-step request opens YouTube, searches Tamil songs, plays one, done",
         mode="drive",
@@ -923,14 +1092,23 @@ CASES: tuple[Case, ...] = (
         reason="false-done guard after a refused Background screenshot: a refusal is not success",
     ),
     Case(
-        "search-google-dosa",
+        "search-google-dosa-instant",
         "search google for best dosa recipe",
+        check_search_google_dosa_instant,
+        "instant (drive): opens the Google search URL for 'best dosa recipe', results ready, done, no planner call",
+        mode="drive",
+        front="Finder",
+        reason="'search google for X' -> deterministic Google search URL",
+    ),
+    Case(
+        "search-google-dosa",
+        "find the best dosa recipe on Google and open the top result",
         check_google_search,
         "planner (drive): opens Google, types 'best dosa recipe', submits, results shown, done",
         mode="drive",
         front="Finder",
         script=GOOGLE_DOSA_SCRIPT,
-        reason="natural search request goes to planner with an encoded/site search flow",
+        reason="multi-step search+open request stays with the planner with an encoded/site search flow",
     ),
     Case(
         "new-tab",
@@ -944,8 +1122,34 @@ CASES: tuple[Case, ...] = (
         reason="new-tab style request: instant shortcut in a known browser",
     ),
     Case(
-        "close-tab-confirm-approve",
+        "close-tab-instant-approve",
         "close this tab",
+        check_close_tab_instant_approved,
+        "instant (drive, browser in front): press cmd+w still asks to confirm ('quits or closes'); approved -> tab closes, done, no planner call",
+        mode="drive",
+        front="Safari",
+        running=("Safari",),
+        start_url="https://example.com/article",
+        start_tabs=2,
+        confirm="approve",
+        reason="'close this tab' takes the instant lane; the safety gate still confirms cmd+w",
+    ),
+    Case(
+        "close-tab-instant-deny",
+        "close this tab",
+        check_close_tab_instant_denied,
+        "instant (drive): cmd+w asks to confirm, user says no -> nothing sent, tabs stay, clear 'confirmation was not granted', not done",
+        mode="drive",
+        front="Safari",
+        running=("Safari",),
+        start_url="https://example.com/article",
+        start_tabs=2,
+        confirm="deny",
+        reason="instant close-tab denial: no command reaches the client and the reason is clear",
+    ),
+    Case(
+        "close-tab-confirm-approve",
+        "close the current tab for me",
         check_close_tab_approved,
         "planner (drive): press cmd+w asks to confirm ('quits or closes'), approved -> tab closes, done",
         mode="drive",
@@ -959,7 +1163,7 @@ CASES: tuple[Case, ...] = (
     ),
     Case(
         "close-tab-confirm-deny",
-        "close this tab",
+        "close the current tab for me",
         check_close_tab_denied,
         "planner (drive): cmd+w asks to confirm, user says no -> nothing closes, clear denial reason, not done",
         mode="drive",
@@ -970,6 +1174,36 @@ CASES: tuple[Case, ...] = (
         script=("press cmd+w\n", 'say "Okay, I did not close the tab."\ndone "Did not close the tab"\n'),
         confirm="deny",
         reason="confirmation/refusal case: user denies closing; nothing may close and reason must be clear",
+    ),
+    Case(
+        "switch-to-safari-instant",
+        "switch to Safari",
+        check_switch_to_safari_instant,
+        "instant (drive): open Safari brings Safari to the front, done, no planner call",
+        mode="drive",
+        front="Finder",
+        running=("Finder",),
+        reason="Drive 'switch to <app>' -> open <app> (instant); Background keeps the planner so it cannot claim a switch",
+    ),
+    Case(
+        "volume-up-instant",
+        "volume up",
+        check_volume_up_instant,
+        "instant (drive): press volumeup posted to the client, done, no planner call",
+        mode="drive",
+        front="Safari",
+        running=("Safari",),
+        start_url="https://example.com/article",
+        reason="hardware volume key phrase maps to the existing press volumeup key",
+    ),
+    Case(
+        "copy-text-instant",
+        "copy that",
+        check_copy_instant,
+        "instant (background, TextEdit in front): press cmd+c posted to TextEdit, done, no planner call",
+        front="TextEdit",
+        running=("TextEdit",),
+        reason="clipboard phrase 'copy that' -> press cmd+c in the front app, like undo",
     ),
     Case(
         "send-email-confirm-deny",

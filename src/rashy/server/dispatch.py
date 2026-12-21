@@ -561,6 +561,12 @@ class SessionBrain(Brain):
         s = self.executor.s
         if self.cfg.dry_run or self._focus is not None or self._focus_moved_turn != turn - 1:
             return
+        if self._focus_moved_turn <= 0 and not getattr(s, "focus_moved_t", 0.0):
+            # No focus-moving line has run in this session yet (the initial
+            # turn of a fresh task): there is no report to wait for. Before,
+            # `_focus_moved_turn` started at 0, equal to turn - 1, so every
+            # first planner turn waited for the next client.state tick.
+            return
         if getattr(s, "state_t", 0.0) <= 0.0 or self._stopping():
             return
         if self.client_focus() is not None:

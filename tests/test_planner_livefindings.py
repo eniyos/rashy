@@ -403,7 +403,7 @@ def test_search_task_continues_after_the_nudged_say_and_completes(monkeypatch):
             monkeypatch,
             script,
             mode="drive",
-            task="open YouTube in Brave and search for Tamil songs",
+            task="open YouTube in Brave, search for Tamil songs and play the first result",
             max_turns=5,
             lag=0.01,
             initial_frame=True,

@@ -398,7 +398,7 @@ def test_planner_gets_the_table_and_acts_by_id(monkeypatch):
         async with client(decider="fake") as (ws, s):
             await send(ws, "ax.elements", **payload(FIELD, SEARCH, RESULT))
             await asyncio.sleep(0.05)
-            await send(ws, "input.text.append", text="search for Jev")
+            await send(ws, "input.text.append", text="find Jev on the page")
             lines = []
             for _ in range(3):
                 c = (await until(ws, "computer.commands"))["cmds"][0]

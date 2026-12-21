@@ -1144,7 +1144,12 @@ class Session:
             front = self.state.get("frontmost_app")
             app = self.target_app or (front if isinstance(front, str) else None)
             intent = instant.match(
-                text, last_scroll=self.last_scroll, now=self.clock.now(), platform=self.platform, app=app
+                text,
+                last_scroll=self.last_scroll,
+                now=self.clock.now(),
+                platform=self.platform,
+                app=app,
+                mode=mode or self.mode,
             )
             if intent is not None:
                 return self.start_instant(text, intent, mode, decider, user=user)
@@ -1467,7 +1472,9 @@ class Session:
                     failed[0].extra.get("error")
                     if failed and failed[0].extra.get("error")
                     else (
-                        "guide_mode"
+                        "confirmation was not granted"
+                        if failed and failed[0].extra.get("not_confirmed")
+                        else "guide_mode"
                         if failed and b.cfg.guide
                         else "blocked by the safety gate"
                         if failed

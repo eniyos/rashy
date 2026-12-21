@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from urllib.parse import unquote, urlsplit
+from urllib.parse import quote_plus, unquote, urlsplit
 
 from .tlds import TLDS
 
@@ -60,6 +60,28 @@ SITES = {
     "chatgpt": "https://chatgpt.com",
     "gemini": "https://gemini.google.com",
 }
+# Sites whose own search page takes the query in the URL: a spoken "search
+# YouTube for X" or "play X on YouTube" opens the results page directly with
+# no UI round trips. {q} is percent-encoded (quote_plus).
+SEARCH_URLS = {
+    "google": "https://www.google.com/search?q={q}",
+    "youtube": "https://www.youtube.com/results?search_query={q}",
+    "youtube music": "https://music.youtube.com/search?q={q}",
+    "amazon": "https://www.amazon.com/s?k={q}",
+    "github": "https://github.com/search?q={q}",
+    "reddit": "https://www.reddit.com/search/?q={q}",
+    "netflix": "https://www.netflix.com/search?q={q}",
+    "google maps": "https://www.google.com/maps/search/?api=1&query={q}",
+    "google drive": "https://drive.google.com/drive/search?q={q}",
+    "google photos": "https://photos.google.com/search/{q}",
+    "flipkart": "https://www.flipkart.com/search?q={q}",
+    "x": "https://x.com/search?q={q}",
+    "linkedin": "https://www.linkedin.com/search/results/all/?keywords={q}",
+}
+_SEARCH_ALIASES = {"twitter": "x"}
+MAX_SEARCH_QUERY = 120
+# The `open "URL"` command line accepts at most commands.MAX_OPEN_CHARS.
+_MAX_SEARCH_URL = 190
 # Dictation spells some site names as two words ("you tube", "git hub").
 _SPOKEN_SITES = {
     "you tube": "youtube",
@@ -83,6 +105,26 @@ def site_url(name: str) -> str | None:
     """The curated URL for a site name (including spoken spellings), or None."""
     key = " ".join(name.lower().split())
     return SITES.get(_SPOKEN_SITES.get(key, key))
+
+
+def search_site(name: str) -> str | None:
+    """The canonical searchable site for a spoken name ("you tube" -> "youtube"), or None."""
+    key = " ".join(str(name).lower().split())
+    key = _SPOKEN_SITES.get(key, key)
+    key = _SEARCH_ALIASES.get(key, key)
+    return key if key in SEARCH_URLS else None
+
+
+def search_url(site: str, query: str) -> str | None:
+    """The site search URL for `query`, or None when the site/query is unsafe or too long."""
+    key = search_site(site)
+    q = " ".join(str(query).split())
+    if key is None or not q or len(q) > MAX_SEARCH_QUERY or not q.isprintable():
+        return None
+    url = SEARCH_URLS[key].format(q=quote_plus(q))
+    if len(url) > _MAX_SEARCH_URL:
+        return None
+    return url
 
 
 def browser_name(name: str) -> str | None:

@@ -157,7 +157,9 @@ def test_background_hidden_app_click_is_feedback_and_the_planner_recovers(monkey
             return dict(ok=False, error=BACKGROUND_APP_HIDDEN)
         return None
 
-    lines, events, final = asyncio.run(task_flow("background", "Open YouTube and play Tamil songs", reply))
+    lines, events, final = asyncio.run(
+        task_flow("background", "Open YouTube, search for Tamil songs and play the first result", reply)
+    )
     # The refused click ends its reply before the scroll line runs.
     assert lines == [
         'open "https://www.youtube.com" in brave',
@@ -226,7 +228,7 @@ def test_type_unverified_is_feedback_in_background(monkeypatch):
     def reply(line):
         return dict(ok=False, error=TYPE_UNVERIFIED) if line.startswith("type") else None
 
-    lines, events, final = asyncio.run(task_flow("background", "search for Tamil songs", reply))
+    lines, events, final = asyncio.run(task_flow("background", "find Tamil songs on the page", reply))
     assert lines[0] == 'type "Tamil"'
     assert len(seen) == 2
     feedback = seen[1][1]
