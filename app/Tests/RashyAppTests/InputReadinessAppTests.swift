@@ -1,5 +1,5 @@
 import Foundation
-@testable import RashyClient
+import RashyClient
 import RashyCore
 import Testing
 @testable import RashyApp
@@ -19,8 +19,8 @@ private final class CountingMic: MicrophoneStreaming {
 @MainActor
 private func readinessState(_ p: InputReadiness.Permissions, mic: CountingMic = CountingMic())
     -> (AppState, () -> [InputReadiness.Status]) {
-    KeychainStore.service = "\(Identity.bundleID).input-readiness-tests"
-    let suite = "\(Identity.bundleID).input-readiness-tests"
+    KeychainStore.service = "ai.rashy.input-readiness-tests"
+    let suite = "ai.rashy.app.input-readiness-tests"
     let store = UserDefaults(suiteName: suite)!
     store.removePersistentDomain(forName: suite)
     let s = AppState(store: store, mic: mic)
@@ -106,96 +106,4 @@ private func readinessState(_ p: InputReadiness.Permissions, mic: CountingMic = 
     s.quietSessions = true
     #expect(s.checkReadiness(for: .typed) == nil)
     #expect(recorded().count == 1)
-}
-
-@MainActor @Test func lockedScreenBlocksRequestsAndReadinessRecoversWithFrames() {
-    let (s, recorded) = readinessState(.init(screenRecording: true, accessibility: true, microphone: .allowed))
-    let session = s.session!
-    // Capture started and is delivering nothing because the Mac is locked.
-    session.captureStartedAt = Date().addingTimeInterval(-10)
-    session.screenState = { InputReadiness.ScreenState(isLocked: true) }
-    s.refreshReadiness()
-    let locked = recorded().last
-    #expect(locked?.screenRecording == true)
-    #expect(locked?.screenFramesSeen == false)
-    #expect(locked?.captureIssue == .screenLocked)
-    #expect(locked?.problems == ["screen-locked", "model-key"])
-    #expect(locked?.screenRecording == true, "the Screen Recording grant is still granted")
-
-    // A typed request while locked is not sent; the answer names the lock screen.
-    s.draft = "scroll down"
-    s.ask("scroll down")
-    #expect(s.pendingText.isEmpty)
-    #expect(s.answerIsProblem)
-    #expect(s.answer?.contains("your Mac's screen is locked") == true)
-    #expect(s.answer?.contains("Screen Recording is off") != true)
-
-    // Unlock and deliver a frame: the problem clears and capture is live again.
-    session.screenState = { InputReadiness.ScreenState() }
-    session.noteScreenFrame()
-    s.refreshReadiness()
-    let flowing = recorded().last
-    #expect(flowing?.captureIssue == nil)
-    #expect(flowing?.screenFramesSeen == true)
-    #expect(flowing?.problems == ["model-key"])
-
-    // Frames stop again with the screen awake: no-screen-frames guidance.
-    session.noteScreenFrame(at: Date().addingTimeInterval(-60))
-    s.refreshReadiness()
-    let stalled = recorded().last
-    #expect(stalled?.captureIssue == .framesMissing)
-    #expect(stalled?.screenFramesSeen == false)
-    #expect(stalled?.problems == ["no-screen-frames", "model-key"])
-}
-
-@MainActor @Test func readinessRefreshWritesOnlyOnChangeOrEveryThirtySeconds() {
-    let (s, recorded) = readinessState(.init(screenRecording: true, accessibility: true, microphone: .allowed))
-    let t0 = Date()
-    s.refreshReadiness(now: t0)
-    #expect(recorded().count == 1)
-    s.refreshReadiness(now: t0.addingTimeInterval(5))
-    #expect(recorded().count == 1)  // identical facts: no write
-    s.refreshReadiness(now: t0.addingTimeInterval(31))
-    #expect(recorded().count == 2)  // heartbeat keeps checked_at fresh
-    #expect(recorded().last?.checkedAt == ISO8601DateFormatter().string(from: t0.addingTimeInterval(31)))
-}
-
-@MainActor @Test func aCaptureStartFailureIsReportedInsteadOfAllClear() {
-    let (s, recorded) = readinessState(.init(screenRecording: true, accessibility: true, microphone: .allowed))
-    let session = s.session!
-    session.captureStartedAt = Date().addingTimeInterval(-10)
-    session.screenState = { InputReadiness.ScreenState() }
-    session.captureStartFailure = true
-    s.refreshReadiness()
-    let failed = recorded().last
-    #expect(failed?.screenRecording == true)
-    #expect(failed?.screenFramesSeen == false)
-    #expect(failed?.captureIssue == .captureStartFailed)
-    #expect(failed?.problems == ["capture-start-failed", "model-key"])
-
-    // The failure clears when a real frame finally arrives.
-    session.noteScreenFrame()
-    s.refreshReadiness()
-    let flowing = recorded().last
-    #expect(flowing?.captureIssue == nil)
-    #expect(flowing?.screenFramesSeen == true)
-    #expect(flowing?.problems == ["model-key"])
-}
-
-@MainActor @Test func captureHealthChangesRefreshReadinessThroughTheSessionEvents() {
-    let (s, recorded) = readinessState(.init(screenRecording: true, accessibility: true, microphone: .allowed))
-    let session = s.session!
-    s.readinessWatchActive = true
-    s.wire(session)
-    session.captureStartedAt = Date().addingTimeInterval(-10)
-    session.screenState = { InputReadiness.ScreenState(isLocked: true) }
-    session.publishState(force: true)
-    #expect(recorded().last?.captureIssue == .screenLocked)
-    #expect(recorded().last?.problems == ["screen-locked", "model-key"])
-
-    session.screenState = { InputReadiness.ScreenState() }
-    session.noteScreenFrame()
-    session.publishState(force: true)
-    #expect(recorded().last?.captureIssue == nil)
-    #expect(recorded().last?.screenFramesSeen == true)
 }

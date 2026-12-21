@@ -1,6 +1,5 @@
 import CoreGraphics
 import Foundation
-import RashyCore
 
 /// Cheap change detection for screen frames: a dense 256 x 160 luma sample
 /// grid per frame (one point every ~5 px of a 1280 px frame); a frame counts
@@ -15,11 +14,6 @@ public struct FrameGate {
     public static let cols = 256, rows = 160
     public var threshold: Int
     public private(set) var last: [UInt8]?
-    /// Luma fingerprint of the most recently fed frame, with its frame size
-    /// and grid geometry: the client's stale-target check compares the patch
-    /// around a target between two fingerprints instead of trusting the
-    /// screen-wide changed-rect bounding box. Cleared with `reset()`.
-    public private(set) var lastLuma: FrameLuma?
 
     public init(threshold: Int = 6) { self.threshold = threshold }
 
@@ -42,7 +36,6 @@ public struct FrameGate {
     /// Feed a grid; returns nil when unchanged, else the changed rect
     /// `[x, y, w, h]` in a `width` x `height` frame.
     public mutating func feed(_ grid: [UInt8], width: Int, height: Int) -> [Int]? {
-        lastLuma = FrameLuma(width: width, height: height, cols: Self.cols, rows: Self.rows, values: grid)
         guard let prev = last, prev.count == grid.count else {
             last = grid
             return [0, 0, width, height]
@@ -61,8 +54,5 @@ public struct FrameGate {
         return [x, y, Int(Double(maxC + 1) * cw) - x, Int(Double(maxR + 1) * rh) - y]
     }
 
-    public mutating func reset() {
-        last = nil
-        lastLuma = nil
-    }
+    public mutating func reset() { last = nil }
 }

@@ -26,8 +26,8 @@ private final class FakeMic: MicrophoneStreaming {
 
 @MainActor
 private func watchState(_ mic: FakeMic) -> AppState {
-    KeychainStore.service = "\(Identity.bundleID).listening-watch-tests"
-    let suite = "\(Identity.bundleID).listening-watch-tests"
+    KeychainStore.service = "ai.rashy.listening-watch-tests"
+    let suite = "ai.rashy.app.listening-watch-tests"
     let store = UserDefaults(suiteName: suite)!
     store.removePersistentDomain(forName: suite)
     let s = AppState(store: store, mic: mic)
@@ -41,9 +41,6 @@ private func watchState(_ mic: FakeMic) -> AppState {
     s.voiceOn = true
     s.consent = Disclosure.Consent(accepted: Set(s.recipients(includeLive: true)))
     s.startAudioWatch = { _ in { } }  // no timer in tests: tests call the check directly
-    s.talkKeyState = { shortcut in  // push to talk means its keys are held
-        .init(keyDown: true, modifiers: TalkKeyWatch(shortcut: shortcut).requiredFlags)
-    }
     s.readPermissions = { .init(screenRecording: true, accessibility: true, microphone: .allowed) }
     s.recordReadiness = { _ in }
     s.session = ClientSession(config: SessionConfig())

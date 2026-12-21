@@ -1,6 +1,5 @@
 import AppKit
 import ApplicationServices
-import RashyCore
 
 /// Thin, fail-soft wrapper over the Accessibility API. Every call returns nil
 /// or false instead of throwing, so the executor can fall back to events.
@@ -186,99 +185,6 @@ public struct AXNode: CustomStringConvertible {
     }
 }
 
-/// Resolves a web page's focused control when the app reports only its page
-/// (`AXWebArea`), as Chromium browsers and Electron apps do. Without this the
-/// safety gate sees the page (not a text input) or nothing, and typing with
-/// spaces into a search box is treated as unknown focus while the brain has
-/// no idea which field is ready. Mirrors `SecureFieldMask.webFocus`: ask each
-/// page and frame for its focused element, then for the element at the caret,
-/// lift a caret inside a field up to its enclosing control (at most three
-/// parents), and fail closed to nil when the page has no exposed children,
-/// frames nest past four levels, or nothing control-like is focused. Pure
-/// over closures so tests need no live Accessibility tree.
-public enum WebFocusResolver {
-    public static func resolve<N>(
-        top: N,
-        role: (N) -> String,
-        focused: (N) -> N?,
-        caret: (N) -> N?,
-        parent: (N) -> N?,
-        childCount: (N) -> Int?,
-        same: (N, N) -> Bool,
-        isControl: (N) -> Bool,
-        isSecure: (N) -> Bool
-    ) -> N? {
-        func lift(_ e: N) -> N? {
-            var cur = e
-            for _ in 0..<3 {
-                if isControl(cur) || isSecure(cur) { return cur }
-                guard let p = parent(cur), role(p) != "AXWebArea" else { break }
-                cur = p
-            }
-            return isControl(cur) || isSecure(cur) ? cur : nil
-        }
-        guard role(top) == "AXWebArea" else { return top }
-        var area = top
-        for _ in 0..<4 {
-            guard let count = childCount(area), count > 0 else { return nil }
-            var inner: N?
-            if let f = focused(area), !same(f, area) {
-                if role(f) != "AXWebArea" {
-                    if let hit = lift(f) { return hit }
-                } else {
-                    inner = f
-                }
-            }
-            if let c = caret(area), !same(c, area), role(c) != "AXWebArea" {
-                if let hit = lift(c) { return hit }
-            }
-            guard let next = inner else { return nil }
-            area = next
-        }
-        return nil
-    }
-}
-
-extension AXNode {
-    /// The focused control, resolving a web page's `AXWebArea` to its focused
-    /// control (`WebFocusResolver`); nil when a page's focus cannot be
-    /// resolved. Never reads a field's value.
-    public func resolvedWebFocus() -> AXNode? {
-        func timed(_ n: AXNode) -> AXNode {
-            AXUIElementSetMessagingTimeout(n.element, 0.1)
-            return n
-        }
-        func childCount(_ n: AXNode) -> Int? {
-            (n.attr(kAXChildrenAttribute) as? [AXUIElement])?.count
-        }
-        func pageFocused(_ n: AXNode) -> AXNode? {
-            guard let v = n.attr(kAXFocusedUIElementAttribute), CFGetTypeID(v) == AXUIElementGetTypeID() else { return nil }
-            return timed(AXNode(v as! AXUIElement))
-        }
-        func caret(_ n: AXNode) -> AXNode? {
-            var range: CFTypeRef?
-            let err = AXUIElementCopyAttributeValue(n.element, "AXSelectedTextMarkerRange" as CFString, &range)
-            guard err == .success, let range, CFGetTypeID(range) == AXTextMarkerRangeGetTypeID() else { return nil }
-            let start = AXTextMarkerRangeCopyStartMarker(range as! AXTextMarkerRange)
-            var el: CFTypeRef?
-            let e2 = AXUIElementCopyParameterizedAttributeValue(n.element, "AXUIElementForTextMarker" as CFString, start, &el)
-            guard e2 == .success, let el, CFGetTypeID(el) == AXUIElementGetTypeID() else { return nil }
-            return timed(AXNode(el as! AXUIElement))
-        }
-        return WebFocusResolver.resolve(
-            top: self,
-            role: { $0.role },
-            focused: pageFocused(_:),
-            caret: caret(_:),
-            parent: { $0.parent.map(timed) },
-            childCount: childCount(_:),
-            same: { CFEqual($0.element, $1.element) },
-            isControl: { AXNode.textRoles.contains($0.role) || AXNode.pressRoles.contains($0.role) },
-            isSecure: { ElementContext.isSecure(role: $0.role, subrole: $0.subrole) }
-        )
-    }
-}
-
 public enum AXPermission {
     public static var trusted: Bool { AXIsProcessTrusted() }
 
@@ -292,19 +198,8 @@ public enum AXPermission {
 /// Finding running apps by name or bundle id.
 public enum Apps {
     public static func find(_ nameOrBundle: String) -> NSRunningApplication? {
-        let trimmed = nameOrBundle.trimmingCharacters(in: .whitespaces)
-        if let pid = pid_t(trimmed), let app = NSRunningApplication(processIdentifier: pid) { return app }
-        let q = trimmed.lowercased()
+        let q = nameOrBundle.lowercased()
         let apps = NSWorkspace.shared.runningApplications
-        if let browser = WebBrowser.allCases.first(where: {
-            $0.rawValue.lowercased() == q || $0.displayName.lowercased() == q
-        }), let hit = apps.first(where: { $0.bundleIdentifier?.lowercased() == browser.bundleIdentifier.lowercased() }) {
-            return hit
-        }
-        if let aliasID = ApplicationNames.aliases[q],
-           let hit = apps.first(where: { $0.bundleIdentifier?.lowercased() == aliasID.lowercased() }) {
-            return hit
-        }
         return apps.first { $0.bundleIdentifier?.lowercased() == q }
             ?? apps.first { $0.localizedName?.lowercased() == q }
             ?? apps.first { $0.executableURL?.lastPathComponent.lowercased() == q }
@@ -312,20 +207,18 @@ public enum Apps {
 
     public static var frontmost: NSRunningApplication? { NSWorkspace.shared.frontmostApplication }
 
-    /// The app that owns the topmost visible on-screen window under a global
-    /// point. Floating windows count: a menu bar, Dock or popover belongs to
-    /// its real owner, not to whatever app sits behind it.
+    /// The app that owns the on-screen window under a global point.
     public static func pidAt(_ p: CGPoint, excluding: Set<pid_t> = []) -> pid_t? {
         guard let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
             return nil
         }
         for w in info {
-            guard let pid = (w[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value, !excluding.contains(pid),
-                let b = w[kCGWindowBounds as String] as? [String: CGFloat] else { continue }
-            let alpha = (w[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1
-            if alpha <= 0 { continue }
+            guard let layer = w[kCGWindowLayer as String] as? Int, layer == 0,
+                let pid = w[kCGWindowOwnerPID as String] as? pid_t, !excluding.contains(pid),
+                let b = w[kCGWindowBounds as String] as? [String: CGFloat]
+            else { continue }
             let r = CGRect(x: b["X"] ?? 0, y: b["Y"] ?? 0, width: b["Width"] ?? 0, height: b["Height"] ?? 0)
-            if r.width > 0, r.height > 0, r.contains(p) { return pid }
+            if r.contains(p) { return pid }
         }
         return nil
     }

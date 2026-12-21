@@ -11,44 +11,6 @@ import Foundation
 public enum InputReadiness {
     public enum Input: Sendable { case typed, spoken }
 
-    /// Why the app cannot send screen frames right now. The raw values are the
-    /// protocol's client.state.frames_unavailable codes.
-    public enum CaptureIssue: String, Codable, Equatable, Sendable {
-        case screenLocked = "screen_locked"
-        case displayAsleep = "display_asleep"
-        case noDisplay = "no_display"
-        case screenRecording = "screen_recording"
-        case framesMissing = "frames_missing"
-        case captureStartFailed = "capture_start_failed"
-    }
-
-    /// What macOS reports about the screen right now, read without prompting
-    /// and without capturing anything.
-    public struct ScreenState: Equatable, Sendable {
-        public var isLocked: Bool
-        public var isAsleep: Bool
-        public var hasDisplay: Bool
-        /// CGPreflightScreenCaptureAccess(): false can be stale while frames
-        /// still arrive, so callers check actual frames too.
-        public var canRecord: Bool
-
-        public init(isLocked: Bool = false, isAsleep: Bool = false, hasDisplay: Bool = true, canRecord: Bool = true) {
-            self.isLocked = isLocked
-            self.isAsleep = isAsleep
-            self.hasDisplay = hasDisplay
-            self.canRecord = canRecord
-        }
-
-        /// The reason the screen cannot be captured, nil when it looks capturable.
-        public var issue: CaptureIssue? {
-            if isLocked { return .screenLocked }
-            if !hasDisplay { return .noDisplay }
-            if isAsleep { return .displayAsleep }
-            if !canRecord { return .screenRecording }
-            return nil
-        }
-    }
-
     public enum Microphone: String, Codable, Sendable {
         case allowed
         case notAsked = "not-asked"
@@ -68,18 +30,13 @@ public enum InputReadiness {
         /// the capture stream within `framesSeenWindow`. ScreenCaptureKit
         /// delivers no frame without the grant, so this proves it works.
         public var screenFramesSeen: Bool
-        /// Why capture is not delivering frames right now (locked screen,
-        /// sleeping display, no display, Screen Recording off, or no frames
-        /// from a running capture). Nil when capture is fine or not expected.
-        public var captureIssue: CaptureIssue?
 
         public init(screenRecording: Bool, accessibility: Bool, microphone: Microphone,
-                    screenFramesSeen: Bool = false, captureIssue: CaptureIssue? = nil) {
+                    screenFramesSeen: Bool = false) {
             self.screenRecording = screenRecording
             self.accessibility = accessibility
             self.microphone = microphone
             self.screenFramesSeen = screenFramesSeen
-            self.captureIssue = captureIssue
         }
 
         /// Screen Recording works: macOS says so, or a frame just proved it.
@@ -112,46 +69,6 @@ public enum InputReadiness {
                 full: "Rashy cannot see the screen: Screen Recording is off for Rashy. Open \(settings) > "
                     + "Screen & System Audio Recording, turn on Rashy (not your terminal), then quit and reopen Rashy. "
                     + "If it is already on, remove Rashy with - and add this copy with +.")
-    }
-
-    public static func screenLocked() -> Problem {
-        Problem(id: "screen-locked", short: "Unlock your Mac",
-                full: "Rashy cannot see the screen: your Mac's screen is locked. Unlock your Mac and try again.")
-    }
-
-    public static func displayAsleep() -> Problem {
-        Problem(id: "display-asleep", short: "Wake your Mac's display",
-                full: "Rashy cannot see the screen: your Mac's display is asleep. Wake it and try again.")
-    }
-
-    public static func noDisplay() -> Problem {
-        Problem(id: "no-display", short: "No display to capture",
-                full: "Rashy cannot see the screen: no display is available. Connect a display and try again.")
-    }
-
-    public static func noScreenFrames() -> Problem {
-        Problem(id: "no-screen-frames", short: "No screen frames arriving",
-                full: "Rashy cannot see the screen: no screen frames are arriving from the app. "
-                    + "If your Mac is locked or asleep, unlock it and try again. Otherwise allow Screen Recording "
-                    + "for Rashy in \(settings) > Screen & System Audio Recording.")
-    }
-
-    public static func captureStartFailed() -> Problem {
-        Problem(id: "capture-start-failed", short: "Screen capture failed to start",
-                full: "Rashy cannot see the screen: screen capture failed to start. "
-                    + "Unlock or wake your Mac and try again; if it still fails, reconnect Rashy.")
-    }
-
-    /// The problem that describes an issue.
-    public static func problem(for issue: CaptureIssue) -> Problem {
-        switch issue {
-        case .screenLocked: return screenLocked()
-        case .displayAsleep: return displayAsleep()
-        case .noDisplay: return noDisplay()
-        case .screenRecording: return screenRecording()
-        case .framesMissing: return noScreenFrames()
-        case .captureStartFailed: return captureStartFailed()
-        }
     }
 
     /// Settings note for a switch that is on in System Settings but does not
@@ -191,19 +108,14 @@ public enum InputReadiness {
         }
     }
 
-    /// Every problem for this input, most basic first. A locked screen, a
-    /// sleeping display, no display or no frames arriving is named before the
-    /// permissions that may also be off. Screen Recording and Accessibility
-    /// matter in every mode: without Accessibility, frames are held (password
-    /// fields cannot be hidden), so the model sees nothing.
+    /// Every problem for this input, most basic first. Screen Recording and
+    /// Accessibility matter in every mode: without Accessibility, frames are
+    /// held (password fields cannot be hidden), so the model sees nothing.
     public static func problems(_ p: Permissions, for input: Input,
                                 controlName: String = ControlPermission.name()) -> [Problem] {
         var out: [Problem] = []
         if input == .spoken, let mic = microphone(p.microphone) { out.append(mic) }
-        if let issue = p.captureIssue, issue != .screenRecording {
-            out.append(problem(for: issue))
-        }
-        if !p.screenRecordingWorks || p.captureIssue == .screenRecording { out.append(screenRecording()) }
+        if !p.screenRecordingWorks { out.append(screenRecording()) }
         if !p.accessibility { out.append(accessibility(controlName: controlName)) }
         return out
     }
@@ -229,8 +141,6 @@ public enum InputReadiness {
         /// A captured frame arrived in the last few seconds. True with
         /// `screenRecording` false means the preflight was wrong.
         public var screenFramesSeen: Bool
-        /// Why frames are not arriving right now, nil when capture is fine.
-        public var captureIssue: CaptureIssue?
         public var accessibility: Bool
         public var microphone: Microphone
         /// "saved", "missing" or "not-needed" for the selected model.
@@ -242,8 +152,8 @@ public enum InputReadiness {
 
         enum CodingKeys: String, CodingKey {
             case version, checkedAt = "checked_at", appPath = "app_path", screenRecording = "screen_recording"
-            case screenFramesSeen = "screen_frames_seen", captureIssue = "capture_issue", accessibility, microphone
-            case modelKey = "model_key", provider, talkShortcutProblem = "talk_shortcut_problem", problems
+            case screenFramesSeen = "screen_frames_seen", accessibility, microphone, modelKey = "model_key", provider
+            case talkShortcutProblem = "talk_shortcut_problem", problems
         }
 
         public init(checkedAt: Date, appPath: String, permissions p: Permissions, provider: String,
@@ -252,7 +162,6 @@ public enum InputReadiness {
             self.appPath = appPath
             screenRecording = p.screenRecording
             screenFramesSeen = p.screenFramesSeen
-            captureIssue = p.captureIssue
             accessibility = p.accessibility
             microphone = p.microphone
             self.provider = provider

@@ -33,12 +33,6 @@ struct PopoverView: View {
             }
             if state.status == .connected {
                 sending.padding(.horizontal, 14).padding(.bottom, 10)
-                if let spec = state.brainReportsSpecs.first, spec.hasPrefix("custom:") {
-                    Text("Custom endpoint · \(spec.dropFirst("custom:".count))")
-                        .font(T.caption).foregroundStyle(P.ink2).lineLimit(1).truncationMode(.middle)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 14).padding(.bottom, 10)
-                }
             }
             if let offer = state.modelOffer {
                 modelOffer(offer).padding(.horizontal, 14).padding(.bottom, 10)

@@ -26,10 +26,8 @@ public final class BrainConnection: NSObject, URLSessionWebSocketDelegate {
     }
 
     public func close() {
-        let t = task
-        task = nil
+        task?.cancel(with: .normalClosure, reason: nil)
         isOpen = false
-        t?.cancel(with: .normalClosure, reason: nil)
     }
 
     /// Tests read outgoing events here (no socket needed).
