@@ -644,7 +644,8 @@ def test_wire_wake_word_open_and_wait_run_as_instant_tasks(monkeypatch):
             assert cmd["line"] == 'open "https://www.youtube.com"'
             await ack(ws, cmd)
             done = await until(ws, "task.updated", state="done")
-            assert done["title"] == "Hey Rashy, open YouTube."
+            # The wake phrase is addressed to Rashy, not part of the stored task title.
+            assert done["title"] == "open YouTube."
             await asyncio.wait_for(session.job, 1)
 
             await send(ws, "input.text.append", text="wait 2 seconds")
