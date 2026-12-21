@@ -133,6 +133,13 @@ YOUTUBE_TAMIL_SCRIPT = (
     'done "Playing Tamil songs on YouTube"\n',
 )
 
+YOUTUBE_SEARCH_SCRIPT = (
+    'open "https://www.youtube.com"\n',
+    f"click {SEARCH_CENTER[0]} {SEARCH_CENTER[1]}\n",
+    'type "Tamil songs"\npress return\n',
+    'done "Searched YouTube for Tamil songs"\n',
+)
+
 MUSIC_DOCK = dock_center("Music")
 APPLE_MUSIC_DOCK_SCRIPT = (
     f"click {MUSIC_DOCK[0]} {MUSIC_DOCK[1]}\n",
@@ -506,10 +513,48 @@ def check_click_without_pointer(m: HeadlessMac, o: Outcome) -> str | None:
     )
 
 
+def _no_confirmations(o: Outcome) -> str | None:
+    return None if not o.confirmations else f"asked for confirmation: {'; '.join(o.confirmations)}"
+
+
 def check_type_hello(m: HeadlessMac, o: Outcome) -> str | None:
     return _all(
         _instant(o),
         None if m.textedit_doc == "hello" else f"TextEdit text is {m.textedit_doc!r}",
+        _done(o),
+        _no_errors(o),
+    )
+
+
+def check_type_happy_birthday(m: HeadlessMac, o: Outcome) -> str | None:
+    return _all(
+        _instant(o),
+        None if m.textedit_doc == "happy birthday" else f"TextEdit text is {m.textedit_doc!r}",
+        _no_confirmations(o),
+        _done(o),
+        _no_errors(o),
+    )
+
+
+def check_type_unicode_verbatim(m: HeadlessMac, o: Outcome) -> str | None:
+    want = "Vanakkam, தமிழ்! 🎉"
+    return _all(
+        _instant(o),
+        None if m.textedit_doc == want else f"TextEdit text is {m.textedit_doc!r}, expected {want!r}",
+        _no_confirmations(o),
+        _done(o),
+        _no_errors(o),
+    )
+
+
+def check_youtube_tamil_search_no_confirm(m: HeadlessMac, o: Outcome) -> str | None:
+    hit = _browser_with_url(m, "youtube.com")
+    searched = [q for eng, q in m.searches if eng == "youtube" and "tamil" in q.lower() and "song" in q.lower()]
+    return _all(
+        _planner(o),
+        None if hit else f"YouTube never opened (navigations={m.navigations})",
+        None if searched else f"YouTube search for Tamil songs never ran (searches={m.searches})",
+        _no_confirmations(o),
         _done(o),
         _no_errors(o),
     )
@@ -890,6 +935,26 @@ CASES: tuple[Case, ...] = (
         reason="instant type into the front app",
     ),
     Case(
+        "type-happy-birthday",
+        "type happy birthday",
+        check_type_happy_birthday,
+        "instant (drive): types 'happy birthday' into the focused TextEdit box, done, no planner call, no confirmation",
+        mode="drive",
+        front="TextEdit",
+        running=("TextEdit",),
+        reason="Wave 8: a focused typing box accepts arbitrary user text without asking",
+    ),
+    Case(
+        "type-unicode-verbatim",
+        "type what I say: Vanakkam, தமிழ்! 🎉",
+        check_type_unicode_verbatim,
+        "instant (drive): types the dictated text verbatim (Tamil script, emoji, punctuation) into TextEdit, done, no confirmation",
+        mode="drive",
+        front="TextEdit",
+        running=("TextEdit",),
+        reason="Wave 8: verbatim typing preserves unicode, emoji and punctuation exactly",
+    ),
+    Case(
         "take-a-screenshot-drive",
         "take a screenshot",
         check_screenshot,
@@ -931,6 +996,17 @@ CASES: tuple[Case, ...] = (
         front="Finder",
         script=GOOGLE_DOSA_SCRIPT,
         reason="natural search request goes to planner with an encoded/site search flow",
+    ),
+    Case(
+        "search-youtube-tamil-no-confirm",
+        "Open YouTube and search for Tamil songs",
+        check_youtube_tamil_search_no_confirm,
+        "planner (drive): opens YouTube, clicks the search box, types 'Tamil songs', submits with Return, results shown, done, no confirmation asked",
+        mode="drive",
+        front="Finder",
+        script=YOUTUBE_SEARCH_SCRIPT,
+        confirm="deny",
+        reason="Wave 8: click a search box -> type a spaced query -> press Return completes without a confirmation",
     ),
     Case(
         "new-tab",

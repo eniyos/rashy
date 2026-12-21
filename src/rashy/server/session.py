@@ -30,19 +30,28 @@ from ..config import split_spec
 from ..platforms import PLATFORMS, resolve_platform  # `platform` in session.create (platforms.py)
 from ..capture.ring import FrameRing
 from ..clock import SessionClock
-from ..commands import MAX_TYPE_CHARS, quote
+from ..commands import MAX_TYPE_CHARS, Command, parse_line, quote
 from ..open_links import BROWSER_OPEN_CAPABILITY
 from ..decide import Question, get_decider
 from ..providers import get_provider
 from ..redact import error_text, redact
 from ..safety.acting import AgentActing, LockUnavailable
 from ..safety import egress
-from ..safety.gate import TypedLine
+from ..safety.gate import SafetyGate, TypedLine, is_typing_field
 from ..tasks import TaskStore
 from ..tasks.routines import Recording
 from ..elements import ElementStore
 from ..types import Frame
-from .dispatch import DryRunOnly, MissingKey, SessionBrain, WireGate, WireSink, scripted
+from .dispatch import (
+    FOCUS_REPORT_LAG_S,
+    DryRunOnly,
+    MissingKey,
+    SessionBrain,
+    WireGate,
+    WireSink,
+    _cmd_serial,
+    scripted,
+)
 from . import routines
 
 HEADER = struct.Struct(">BdI")
@@ -301,6 +310,9 @@ class Session:
         # (SessionBrain); a focus report older than that does not count.
         self.focus_moved_t = 0.0
         self.focus_moved_serial = 0
+        # After which command keys last went somewhere that may not be the app
+        # of the last focus report (SessionBrain); typing text keeps the app.
+        self.keys_moved_serial = 0
         self.held = set()
         # Text typed since the last Return, for the whole session: every task,
         # MCP act and Live act gets a fresh gate, and a command typed in one
@@ -1119,6 +1131,21 @@ class Session:
             envs = self.cfg.key_envs.get(vendor) or [vendor.upper() + "_API_KEY"]
             raise MissingKey(vendor, envs[0], self.platform)
 
+    def _typing_focus(self):
+        """The client's last reported focus when it is a fresh, positively
+        identified non-secure text input, else None. Instant typing only
+        skips the planner when focus is known to be a typing box; otherwise
+        the planner finds and clicks one (or says honestly there is none)."""
+        focus = self.state.get("ax_focus")
+        if not is_typing_field(focus):
+            return None
+        after = _cmd_serial(focus.get("after_cmd"))
+        if after < getattr(self, "focus_moved_serial", 0) or after > self.serial:
+            return None
+        if not after and self.state_t < getattr(self, "focus_moved_t", 0.0) + FOCUS_REPORT_LAG_S:
+            return None
+        return focus
+
     async def start(self, text, mode=None, provider=None, decider=None, key=None, user=False):
         """user=True only for tasks the user started in the app (typed, spoken,
         re-activated user task): their origin is "user" and the app may
@@ -1147,7 +1174,16 @@ class Session:
                 text, last_scroll=self.last_scroll, now=self.clock.now(), platform=self.platform, app=app
             )
             if intent is not None:
-                return self.start_instant(text, intent, mode, decider, user=user)
+                if intent.kind == "type" and self._typing_focus() is None:
+                    # No known typing box has focus: the planner finds and
+                    # clicks one (or says honestly that none is visible). Text
+                    # the gate's rules already refuse stays instant so it is
+                    # still denied without a model call.
+                    cmd = parse_line("type " + quote(intent.text))
+                    if not isinstance(cmd, Command) or SafetyGate(platform=self.platform).rule_check(cmd) is None:
+                        intent = None
+                if intent is not None:
+                    return self.start_instant(text, intent, mode, decider, user=user)
         self.require_key(provider or self.cfg.provider)
         # A scripted planner (fake:demo and friends) replays fixed clicks and
         # keys without looking at the screen: never let them reach a real app.
