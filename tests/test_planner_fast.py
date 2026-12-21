@@ -3,8 +3,8 @@
 The Mac client reads AX focus after the last command result and publishes
 client.state at once (ClientSession.finish -> startFocusRead -> publishState);
 the brain trusts any report whose after_cmd covers the last focus move and
-starts the next turn right away, like Freefall. These tests pin that: with no
-report at all, the turn after a click or a named open still starts at once.
+starts the next turn right away. These tests pin that: with no report at all,
+the turn after a click or a named open still starts at once.
 """
 
 from __future__ import annotations

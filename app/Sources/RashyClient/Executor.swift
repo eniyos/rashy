@@ -629,8 +629,8 @@ public final class Executor {
         return ExecOutcome(ok: true, via: planned.isEmpty ? "noop" : "pid-events", postedAt: t, observed: observed, planned: planned, cursor: cursor)
     }
 
-    /// Sets AX focus once and trusts the set, like Freefall (no poll: an
-    /// asynchronous AX tree would stall the click up to the poll bound).
+    /// Sets AX focus once and trusts the set (no poll: an asynchronous AX
+    /// tree would stall the click up to the poll bound).
     func focusAX(_ node: AXNode) -> Bool {
         setAXFocused(node)
     }
