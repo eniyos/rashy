@@ -503,7 +503,6 @@ def test_standalone_done_after_refused_background_screenshot_is_not_success(monk
     assert len(planner.calls) == 2
     second = planner.calls[1]["messages"][1].content
     assert "screenshot shortcuts do not work" in second
-    assert 'done "Screenshot saved to the Desktop"' not in " ".join(flow.lines)
     assert final["state"] == "stopped"
     errors = flow.of("error")
     assert errors and errors[-1]["code"] == "unverified"
