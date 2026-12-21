@@ -19,6 +19,7 @@ public enum InputReadiness {
         case noDisplay = "no_display"
         case screenRecording = "screen_recording"
         case framesMissing = "frames_missing"
+        case captureStartFailed = "capture_start_failed"
     }
 
     /// What macOS reports about the screen right now, read without prompting
@@ -135,6 +136,12 @@ public enum InputReadiness {
                     + "for Rashy in \(settings) > Screen & System Audio Recording.")
     }
 
+    public static func captureStartFailed() -> Problem {
+        Problem(id: "capture-start-failed", short: "Screen capture failed to start",
+                full: "Rashy cannot see the screen: screen capture failed to start. "
+                    + "Unlock or wake your Mac and try again; if it still fails, reconnect Rashy.")
+    }
+
     /// The problem that describes an issue.
     public static func problem(for issue: CaptureIssue) -> Problem {
         switch issue {
@@ -143,6 +150,7 @@ public enum InputReadiness {
         case .noDisplay: return noDisplay()
         case .screenRecording: return screenRecording()
         case .framesMissing: return noScreenFrames()
+        case .captureStartFailed: return captureStartFailed()
         }
     }
 

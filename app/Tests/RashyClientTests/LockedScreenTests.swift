@@ -70,7 +70,8 @@ import Testing
 
         let failed = session(startedAgo: 10)
         failed.captureStartFailure = true
-        #expect(failed.captureIssue() == nil)
+        // A capture that failed to start is reported, never swallowed as all-clear.
+        #expect(failed.captureIssue() == .captureStartFailed)
         failed.screenState = { InputReadiness.ScreenState(isLocked: true) }
         #expect(failed.captureIssue() == .screenLocked)  // the lock still explains it
 

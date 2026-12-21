@@ -160,6 +160,28 @@ private func readinessState(_ p: InputReadiness.Permissions, mic: CountingMic = 
     #expect(recorded().last?.checkedAt == ISO8601DateFormatter().string(from: t0.addingTimeInterval(31)))
 }
 
+@MainActor @Test func aCaptureStartFailureIsReportedInsteadOfAllClear() {
+    let (s, recorded) = readinessState(.init(screenRecording: true, accessibility: true, microphone: .allowed))
+    let session = s.session!
+    session.captureStartedAt = Date().addingTimeInterval(-10)
+    session.screenState = { InputReadiness.ScreenState() }
+    session.captureStartFailure = true
+    s.refreshReadiness()
+    let failed = recorded().last
+    #expect(failed?.screenRecording == true)
+    #expect(failed?.screenFramesSeen == false)
+    #expect(failed?.captureIssue == .captureStartFailed)
+    #expect(failed?.problems == ["capture-start-failed", "model-key"])
+
+    // The failure clears when a real frame finally arrives.
+    session.noteScreenFrame()
+    s.refreshReadiness()
+    let flowing = recorded().last
+    #expect(flowing?.captureIssue == nil)
+    #expect(flowing?.screenFramesSeen == true)
+    #expect(flowing?.problems == ["model-key"])
+}
+
 @MainActor @Test func captureHealthChangesRefreshReadinessThroughTheSessionEvents() {
     let (s, recorded) = readinessState(.init(screenRecording: true, accessibility: true, microphone: .allowed))
     let session = s.session!
