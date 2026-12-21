@@ -385,6 +385,13 @@ class HeadlessMac:
                 if q:
                     tab.search_query = q
                     tab.results = _youtube_results(q)
+            elif host == "music.youtube.com":
+                if u.path.startswith("/search"):
+                    q = (parse_qs(u.query).get("q") or [""])[0]
+                tab.title = f"YouTube Music: {q}" if q else "YouTube Music"
+                if q:
+                    tab.search_query = q
+                    tab.results = _youtube_results(q)
             elif host == "mail.google.com":
                 tab.title = "Gmail - Inbox"
             elif host in ("google.com", "www.google.com"):

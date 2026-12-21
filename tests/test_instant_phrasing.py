@@ -77,16 +77,30 @@ def test_politeness_before_other_commands(text, expected):
 @pytest.mark.parametrize(
     "text",
     [
-        "Hey Rashy, open YouTube and play some Tamil songs",
         "Hey Siri open Gmail and brave browser",
         "Hey Siri open brave browser and open Mail in that",
+        "Hey Rashy, open YouTube, search for Tamil songs and play the first result",
+    ],
+)
+def test_wake_words_do_not_swallow_multi_step_requests(text):
+    assert mac(text) is None
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Hey Rashy, open YouTube and play some Tamil songs",
         "Could you open YouTube and play Tamil songs?",
         "please open YouTube and play Tamil songs",
         "Rashi open YouTube and play Tamil songs",
     ],
 )
-def test_wake_words_do_not_swallow_multi_step_requests(text):
-    assert mac(text) is None
+def test_wake_words_strip_before_the_youtube_search_recipe(text):
+    got = mac(text)
+    assert got is not None
+    assert got.kind == "open"
+    assert got.text.startswith("https://www.youtube.com/results?search_query=")
+    assert "tamil" in got.text.lower()
 
 
 @pytest.mark.parametrize("text", ["", "   ", "please", "please please", "Hey Rashy", "Hey Rashy, please", "rashy"])
@@ -255,12 +269,9 @@ def test_generic_open_of_a_browser_or_app_goes_to_the_planner(text):
 @pytest.mark.parametrize(
     "text",
     [
-        "open YouTube and play Tamil songs",
-        "open YouTube and play some Tamil songs",
         "open Apple Music and play some Tamil songs",
         "open Apple Music from the dock and play Tamil songs in it",
         "open YouTube and play Tamil songs from",
-        "open YouTube in brave and play Tamil songs",
         "open youtube tamil songs",
         "open youtube music tamil songs",
         "open gmail inbox",
@@ -597,7 +608,6 @@ def test_click_pointer_phrases(text, expected):
 @pytest.mark.parametrize(
     "text",
     [
-        "play Tamil songs on YouTube",
         "play some Tamil songs",
         "play Tamil music",
         "put on some Tamil songs",
@@ -608,31 +618,85 @@ def test_click_pointer_phrases(text, expected):
         "resume playback",
         "next song",
         "skip this track",
-        "search YouTube for Tamil songs",
-        "open YouTube and play Tamil songs",
-        "open YouTube and play some Tamil songs",
+        "play Tamil songs on Spotify",
+        "play Tamil songs on YouTube from",
+        "play the first song on YouTube",
+        "search YouTube for Tamil songs and play the first one",
         "open Apple Music and play some Tamil songs",
         "open music and play some Tamil songs",
         "open Spotify and play Tamil songs",
+        "open YouTube, search for Tamil songs and play the top result",
     ],
 )
-def test_playback_and_search_requests_stay_with_the_planner(text):
-    # Multi-step (open/focus, search, click, wait, verify) or ambiguous:
-    # never claimed by the deterministic fast path.
+def test_ambiguous_playback_or_multi_step_search_requests_stay_with_the_planner(text):
+    # Ambiguous playback (which app/song?), a dangling phrase, or a request
+    # with more steps than a search URL can do: never claimed by instant.
+    assert mac(text) is None
+
+
+@pytest.mark.parametrize(
+    "text, url",
+    [
+        ("play Tamil songs on YouTube", "https://www.youtube.com/results?search_query=Tamil+songs"),
+        ("play some Tamil songs on YouTube", "https://www.youtube.com/results?search_query=some+Tamil+songs"),
+        ("play Tamil songs on YouTube Music", "https://music.youtube.com/search?q=Tamil+songs"),
+        ("search YouTube for Tamil songs", "https://www.youtube.com/results?search_query=Tamil+songs"),
+        ("search google for Tamil songs", "https://www.google.com/search?q=Tamil+songs"),
+        ("search for Tamil songs", "https://www.google.com/search?q=Tamil+songs"),
+        ("open YouTube and play Tamil songs", "https://www.youtube.com/results?search_query=Tamil+songs"),
+        ("open YouTube and play some Tamil songs", "https://www.youtube.com/results?search_query=some+Tamil+songs"),
+        ("open YouTube and search for Tamil songs", "https://www.youtube.com/results?search_query=Tamil+songs"),
+        ("open YouTube in brave and play Tamil songs", "https://www.youtube.com/results?search_query=Tamil+songs"),
+        (
+            "open YouTube in Brave and search for Tamil songs",
+            "https://www.youtube.com/results?search_query=Tamil+songs",
+        ),
+    ],
+)
+def test_unambiguous_search_and_play_on_youtube_are_instant(text, url):
+    got = mac(text)
+    assert got is not None and got.kind == "open" and got.text == url, text
+    if text.startswith("play ") or "play" in text:
+        assert got.say.startswith("Opened YouTube") and "Pick one to play" in got.say, text
+    else:
+        assert got.say == ""
+    lines = instant.plan(got, 1280, 800)
+    assert lines[0].startswith(f'open "{url}"')
+    assert len(lines) == (2 if got.say else 1)
+
+
+@pytest.mark.parametrize(
+    "text, keys",
+    [
+        ("turn up the volume", ("volumeup",)),
+        ("turn the volume up", ("volumeup",)),
+        ("volume up", ("volumeup",)),
+        ("volume down", ("volumedown",)),
+        ("mute", ("mute",)),
+        ("unmute", ("mute",)),
+        ("mute the sound", ("mute",)),
+    ],
+)
+def test_volume_and_mute_keys_are_instant(text, keys):
+    got = mac(text)
+    assert got is not None and got.kind == "press" and got.keys == keys, text
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "set the volume to 50",
+        "volume 50",
+        "turn the volume to maximum",
+    ],
+)
+def test_volume_levels_stay_with_the_planner(text):
     assert mac(text) is None
 
 
 @pytest.mark.parametrize(
     "text",
     [
-        "turn up the volume",
-        "turn the volume up",
-        "volume up",
-        "volume down",
-        "mute",
-        "unmute",
-        "mute the sound",
-        "set the volume to 50",
         # Explicit whole-screen screenshot requests are instant now (one
         # `press cmd+shift+3`, see test_screenshot_planner.py); multi-step or
         # non-whole-screen screenshot tasks stay with the planner.
@@ -644,7 +708,7 @@ def test_playback_and_search_requests_stay_with_the_planner(text):
         "take a screenshot in 5 seconds",
     ],
 )
-def test_volume_and_multi_step_screenshot_requests_stay_with_the_planner(text):
+def test_multi_step_and_partial_screenshot_requests_stay_with_the_planner(text):
     assert mac(text) is None
 
 
@@ -687,8 +751,11 @@ def test_wire_wake_word_open_and_wait_run_as_instant_tasks(monkeypatch):
             await until(ws, "task.updated", state="done")
             await asyncio.wait_for(session.job, 1)
 
-            # The multi-step playback request is not claimed by instant.
-            assert instant.match("Open YouTube and play Tamil songs", platform="macos") is None
+            # A multi-step request the search recipe cannot finish is still planned.
+            assert (
+                instant.match("open YouTube, search for Tamil songs and play the first result", platform="macos")
+                is None
+            )
 
     asyncio.run(run())
 

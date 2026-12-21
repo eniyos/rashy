@@ -167,7 +167,7 @@ def test_playback_flow_opens_searches_selects_and_verifies_without_confirmations
             session_flow(
                 monkeypatch,
                 script,
-                task="Open YouTube and play Tamil songs",
+                task="Open YouTube, search for Tamil songs and play the first result",
                 lag=0.01,
                 focus_after={
                     "click 40 20": {"role": "AXSearchField", "title": "Search"},
@@ -207,7 +207,7 @@ def test_unknown_focus_still_asks_and_never_types_a_spaced_query(monkeypatch):
         session_flow(
             monkeypatch,
             script,
-            task="Open YouTube and play Tamil songs",
+            task="Open YouTube, search for Tamil songs and play the first result",
             lag=0.01,
             focus_after={},  # the client never reports focus
         )
@@ -243,7 +243,7 @@ def test_background_repeated_url_open_is_skipped_and_failure_done_is_not_success
             monkeypatch,
             script,
             mode="background",
-            task="Hey Rashy, open YouTube and play some Tamil songs",
+            task="Hey Rashy, open YouTube, search for Tamil songs and play the first result",
         )
     )
     # The URL line reached the client once, never twice. (done/say lines go
@@ -274,7 +274,7 @@ def test_self_admitted_failure_done_is_unverified_on_the_last_turn(monkeypatch):
             monkeypatch,
             script,
             mode="background",
-            task="Open YouTube and play Tamil songs",
+            task="Open YouTube, search for Tamil songs and play the first result",
             max_turns=1,
         )
     )
@@ -462,6 +462,9 @@ def test_prompt_guides_search_playback_verification_and_no_element_focus(monkeyp
     assert "Search or Go button" in prompt
     assert "verified it on a later screenshot" in prompt
     assert 'say "..." naming the part that failed' in prompt
+    assert "open its search URL directly" in prompt
+    assert "https://www.youtube.com/results?search_query=..." in prompt
+    assert "only write a wait line when the screenshot already shows a loading state" in prompt
     assert NO_ELEMENTS_NOTE in prompt
     assert NO_ELEMENTS_NOTE not in system_prompt(platform="macos", elements=True)
     windows = system_prompt(platform="windows", app_client=True)
@@ -487,7 +490,7 @@ def test_neutral_step_done_and_a_no_change_action_refuse_a_false_done(monkeypatc
             monkeypatch,
             script,
             mode="background",
-            task="Open YouTube and play Tamil songs",
+            task="Open YouTube, search for Tamil songs and play the first result",
             max_turns=3,
             initial_frame=True,
             frame_changes=False,
@@ -580,7 +583,7 @@ def test_standalone_done_after_client_refused_background_click_is_not_success(mo
             monkeypatch,
             script,
             mode="background",
-            task="Open YouTube and play Tamil songs",
+            task="Open YouTube, search for Tamil songs and play the first result",
             max_turns=3,
             frame_changes=False,
             reply=lambda line: dict(ok=False, error=hidden) if line.startswith("click") else None,

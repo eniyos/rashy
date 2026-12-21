@@ -20,6 +20,16 @@
     take a screenshot | screenshot | screenshot this
     take a screenshot of the screen (whole-screen variants only)
                                -> press cmd+shift+3 (macOS; refused in Background)
+    copy | paste | cut | select all | undo | redo -> press cmd+c | cmd+v | cmd+x | cmd+a | cmd+z | cmd+shift+z
+                                  (ctrl off macOS)
+    volume up | turn the volume down | mute | unmute -> press volumeup | volumedown | mute
+    close tab | close this tab -> press cmd+w (browser only; still confirmed by the safety gate)
+    search for X | google X | look up X -> open "https://www.google.com/search?q=X"
+    search <site> for X | open <site> and search for X
+                               -> open the site's search URL for X (Google, YouTube, YouTube Music, ...)
+    play X on YouTube [Music]  -> open the site's search results for X (+ a short say: pick a result)
+    open YouTube and search|play X -> open the YouTube results URL for X
+    switch to <app>            -> open "<App>" (Drive mode only: Background open never activates an app)
     click | double click | right click   -> at the pointer
     type <text>                -> type "<text>"
     type: <text> | type what I say|exactly|verbatim|this|the following: <text>
@@ -32,10 +42,15 @@
 Leading wake words and politeness ("Hey Rashy, ...", "Hey Siri ...", "please",
 "can you ..."), dictation sentence punctuation, spoken site spellings
 ("you tube"), common app aliases ("open Apple Music", "open chrome" on macOS)
-and "open X from the dock" are understood. Genuinely multi-step requests
-("open YouTube and play Tamil songs", "take a screenshot and open it"),
-playback, volume, window/region screenshot requests, and unknown names stay
-with the model.
+and "open X from the dock" are understood. Whole-screen screenshot requests,
+web searches ("search for X", "google X", "search YouTube for X",
+"open YouTube in Brave and search for X"), "play X on YouTube" (opens the
+results page and says to pick a result), clipboard/editing keys, volume/mute
+keys and closing a tab are understood; ambiguous playback ("play Tamil songs",
+"open Spotify and play X"), genuinely multi-step requests ("open YouTube,
+search for Tamil songs and play the first result", "take a screenshot and
+open it"), window/region screenshots, "switch to <app>" outside Drive, and
+unknown names stay with the model.
 
 A match becomes ordinary command lines. The session runs them through the
 safety gate and its mode (dry-run, background, drive) exactly like lines a
@@ -56,7 +71,17 @@ from .act.keys import parse_combo
 from .platforms import resolve_platform
 from .commands import MAX_TYPE_CHARS, MAX_WAIT_MS, quote
 from .commands import MAX_OPEN_CHARS as MAX_LINK_CHARS
-from .open_links import SITES, browser_link_error, browser_name, instant_link, link_error, site_url
+from .open_links import (
+    MAX_SEARCH_QUERY,
+    SITES,
+    browser_link_error,
+    browser_name,
+    instant_link,
+    link_error,
+    search_site,
+    search_url,
+    site_url,
+)
 
 REPEAT_WINDOW_S = 15.0
 NOTCH_PX = 120  # one scroll notch: 3 lines of 40 px in screenshot space
@@ -243,6 +268,21 @@ _SHORTCUT_PHRASES = {
         r"|(?:the\s+)?bottom\s+of\s+(?:the\s+|this\s+)?(?:page|screen)"
     ),
     "undo": r"undo(?:\s+(?:that|it|this))?|deshac(?:er|e)(?:\s+eso)?",
+    "redo": r"redo(?:\s+(?:that|it|this))?",
+    "copy": r"copy(?:\s+(?:that|this|it|the\s+(?:selection|selected\s+text)|selected\s+text))?",
+    "paste": r"paste(?:\s+(?:that|this|it|here|it\s+here))?",
+    "cut": r"cut(?:\s+(?:that|this|it|the\s+(?:selection|selected\s+text)|selected\s+text))?",
+    "select_all": r"select\s+(?:all|all\s+(?:the\s+)?text|everything)",
+    "volume_up": (
+        r"volume\s+up|turn\s+(?:the\s+)?volume\s+up|turn\s+up\s+(?:the\s+)?volume"
+        r"|(?:increase|raise|bump(?:\s+up)?)\s+(?:the\s+)?volume|louder"
+    ),
+    "volume_down": (
+        r"volume\s+down|turn\s+(?:the\s+)?volume\s+down|turn\s+down\s+(?:the\s+)?volume"
+        r"|(?:decrease|lower|reduce|drop)\s+(?:the\s+)?volume|quieter"
+    ),
+    "mute": (r"(?:un)?mute(?:\s+(?:the\s+)?(?:sound|audio|volume|music))?"),
+    "close_tab": (r"close\s+(?:(?:this|the|current|active)\s+){0,2}tab|cierra\s+(?:esta|la)\s+pesta[nñ]a"),
 }
 _SHORTCUT = re.compile("^(?:" + "|".join(f"(?P<{name}>{rx})" for name, rx in _SHORTCUT_PHRASES.items()) + ")$", re.I)
 # Whole-screen screenshot requests: the same macOS chord the planner writes
@@ -263,10 +303,11 @@ _SCREENSHOT = re.compile(
 SCREENSHOT_KEYS = ("cmd", "shift", "3")
 # These keys mean something else outside a browser: cmd+r is Run in Xcode and
 # Reply in Mail, cmd+[ outdents in code editors, cmd+t opens the Fonts panel
-# in Mail, cmd+f finds in the source, not on a page. They run locally only
-# when the app input goes to is a known browser; anywhere else (or when the
-# brain does not know the app) the phrase goes to the model. Undo is global.
-BROWSER_ONLY = frozenset({"find", "back", "forward", "reload", "new_tab", "page_top", "page_bottom"})
+# in Mail, cmd+f finds in the source, not on a page, cmd+w closes a window or
+# document in most other apps. They run locally only when the app input goes
+# to is a known browser; anywhere else (or when the brain does not know the
+# app) the phrase goes to the model. Undo, copy/paste and volume are global.
+BROWSER_ONLY = frozenset({"find", "back", "forward", "reload", "new_tab", "page_top", "page_bottom", "close_tab"})
 # Browser app names as the clients report them (macOS localizedName, the
 # Windows and Linux target's name), lowercased, without ".exe".
 _BROWSER_NAMES = frozenset(
@@ -324,8 +365,261 @@ def _shortcut_keys(name: str, platform: str | None) -> tuple[str, ...]:
         return ("cmd", "up") if mac else ("control", "home")
     if name == "page_bottom":
         return ("cmd", "down") if mac else ("control", "end")
-    key = {"find": "f", "reload": "r", "new_tab": "t", "undo": "z"}[name]
-    return ("cmd" if mac else "control", key)
+    if name == "volume_up":
+        return ("volumeup",)
+    if name == "volume_down":
+        return ("volumedown",)
+    if name == "mute":
+        return ("mute",)
+    mod = "cmd" if mac else "control"
+    if name == "redo":
+        return (mod, "shift", "z")
+    key = {
+        "find": "f",
+        "reload": "r",
+        "new_tab": "t",
+        "undo": "z",
+        "copy": "c",
+        "paste": "v",
+        "cut": "x",
+        "select_all": "a",
+        "close_tab": "w",
+    }[name]
+    return (mod, key)
+
+
+# macOS apps "switch to <app>" may open in Drive mode: curated built-ins and
+# file names. Aliases in _MAC_APP_ALIASES apply first. Unknown names ("switch
+# to dark mode") go to the planner instead of being opened as an app.
+_MAC_SWITCH_APPS = {
+    "safari": "Safari",
+    "finder": "Finder",
+    "notes": "Notes",
+    "messages": "Messages",
+    "mail": "Mail",
+    "calendar": "Calendar",
+    "music": "Music.app",
+    "photos": "Photos",
+    "textedit": "TextEdit",
+    "terminal": "Terminal",
+    "calculator": "Calculator",
+    "reminders": "Reminders",
+    "maps": "Maps.app",
+    "facetime": "FaceTime",
+    "contacts": "Contacts",
+    "preview": "Preview",
+    "system settings": "System Settings",
+    "app store": "App Store",
+    "books": "Books",
+    "podcasts": "Podcasts",
+    "tv": "TV.app",
+    "activity monitor": "Activity Monitor",
+    "console": "Console",
+    "keynote": "Keynote",
+    "pages": "Pages",
+    "numbers": "Numbers",
+    "freeform": "Freeform",
+    "shortcuts": "Shortcuts",
+    "dictionary": "Dictionary",
+    "font book": "Font Book",
+    "home": "Home.app",
+    "stocks": "Stocks",
+    "weather": "Weather",
+    "clock": "Clock",
+    "voice memos": "Voice Memos",
+    "xcode": "Xcode",
+    "slack": "Slack",
+    "discord": "Discord",
+    "spotify": "Spotify",
+    "telegram": "Telegram",
+    "whatsapp": "WhatsApp",
+    "visual studio code": "Visual Studio Code",
+    "zoom": "zoom.us",
+}
+_SWITCH_TO = re.compile(r"^switch\s+to\s+(?:the\s+|my\s+)?(.+)$", re.I)
+_PLAY_ON = re.compile(r"^play\s+(.+?)\s+on\s+((?:you\s?tube|youtube)(?:\s+music)?)$", re.I)
+_OPEN_AND = re.compile(
+    r"^open\s+(?P<site>.+?)(?:\s+in\s+(?P<browser>.+?))?\s+and\s+"
+    r"(?P<action>search(?:\s+for)?|look\s+up|find|play)\s+(?P<query>.+)$",
+    re.I,
+)
+_SEARCH_FOR = re.compile(r"^search\s+(?:the\s+(?:web|internet)\s+|online\s+|web\s+|internet\s+)?for\s+(.+)$", re.I)
+_SEARCH_SITE_FOR = re.compile(r"^search\s+(.+?)\s+for\s+(.+)$", re.I)
+_GOOGLE = re.compile(r"^google\s+(.+)$", re.I)
+_LOOK_UP = re.compile(r"^look\s+up\s+(.+)$", re.I)
+_BROWSER_PHRASE = re.compile(r"^(?:the|a|my)?\s*browser$", re.I)
+_QUOTES = "\"'“”‘’«»\\"
+# Words that make a query look like a truncated or multi-step request rather
+# than something to search for. Those go to the planner.
+_DANGLING_END = frozenset("a an and at by for from in into of on onto or the then this to with about that it".split())
+_ANOTHER_STEP = re.compile(
+    r"\b(?:and|then)\s+(?:open|play|click|press|type|search|send|delete|buy|pay|go|show|tell|write|"
+    r"select|copy|paste|scroll|wait|take|close|quit|save|call|email|message|put|start|stop|turn|set|"
+    r"add|remove|find|look|pick|choose)\b",
+    re.I,
+)
+_PICK_A_TARGET = re.compile(
+    r"\b(?:first|top|second|third|next|last|number\s+one|the)\s+(?:result|results|video|videos|song|songs|one|option)\b"
+    r"|\bresults?\b",
+    re.I,
+)
+
+
+def _switch_target(request: str, platform: str | None) -> str | None:
+    if resolve_platform(platform) != "macos":
+        return None
+    m = _SWITCH_TO.match(request.strip())
+    if not m:
+        return None
+    name = re.sub(r"\s+(?:app|application)$", "", m.group(1).strip(), flags=re.I)
+    if not name or len(name) > MAX_OPEN_CHARS or not _OPEN_NAME.match(name) or _TASKY.search(name):
+        return None
+    if alias := _app_alias(name, platform, explicit_app=False):
+        return alias
+    return _MAC_SWITCH_APPS.get(" ".join(name.lower().split()))
+
+
+def _clean_query(text: str, *, targeted: bool = False) -> str | None:
+    q = " ".join(text.split()).strip(" ,")
+    if not q or len(q) > MAX_SEARCH_QUERY or not q.isprintable():
+        return None
+    if any(c in q for c in _QUOTES) or not any(c.isalnum() for c in q):
+        return None
+    if q.split()[-1].lower() in _DANGLING_END or _ANOTHER_STEP.search(q):
+        return None
+    if targeted and _PICK_A_TARGET.search(q):
+        return None
+    return q
+
+
+def _split_browser(text: str) -> tuple[str, str | None]:
+    """Split a trailing " in <browser>" off `text`; any other suffix stays in it."""
+    low = text.lower()
+    idx = low.rfind(" in ")
+    if idx <= 0:
+        return text.strip(), None
+    head, tail = text[:idx].strip(), text[idx + 4 :].strip()
+    if not head:
+        return text.strip(), None
+    if _BROWSER_PHRASE.match(tail):
+        return head, None
+    browser = browser_name(tail)
+    if browser:
+        return head, browser
+    return text.strip(), None
+
+
+def _split_search_site(text: str) -> tuple[str, str | None]:
+    low = text.lower()
+    idx = low.rfind(" on ")
+    if idx <= 0:
+        return text.strip(), None
+    head, tail = text[:idx].strip(), text[idx + 4 :].strip()
+    site = search_site(tail)
+    if site and head:
+        return head, site
+    return text.strip(), None
+
+
+def _search_open(rest: str, *, default_site: str = "google", targeted: bool = False) -> Intent | None:
+    head, browser = _split_browser(rest)
+    query_part, site = _split_search_site(head)
+    site = site or default_site
+    query = _clean_query(query_part, targeted=targeted)
+    if query is None:
+        return None
+    url = search_url(site, query)
+    if url is None:
+        return None
+    say = ""
+    if targeted:
+        engine = "YouTube Music" if site == "youtube music" else "YouTube"
+        short = query if len(query) <= 60 else query[:57].rstrip() + "..."
+        say = f"Opened {engine} search results for {short}. Pick one to play."
+    return Intent("open", text=url, browser=browser, say=say)
+
+
+def _web_recipe(s: str, platform: str | None = None) -> Intent | None:
+    """Deterministic web-search / play-on-YouTube commands (see the module docstring)."""
+    if any(c in s for c in _QUOTES):
+        return None
+    # Spoken requests have single spaces; pasted or padded text with long
+    # whitespace runs skips the recipes (the regexes below would backtrack).
+    if len(s) > 260 or "  " in s or not s.isprintable() or re.search(r"[^\S ]", s):
+        return None
+    # open <site> [in <browser>] and search|look up|find|play <query>
+    if m := _OPEN_AND.match(s):
+        site = search_site(m.group("site"))
+        if site is None:
+            return None
+        browser = None
+        if m.group("browser") is not None:
+            browser = browser_name(m.group("browser"))
+            if browser is None:
+                return None
+        action = m.group("action").lower()
+        playing = action == "play"
+        if playing and site not in ("youtube", "youtube music"):
+            return None
+        qtext = m.group("query")
+        if browser is None:
+            qtext, browser = _split_browser(qtext)
+        query = _clean_query(qtext, targeted=playing)
+        if query is None:
+            return None
+        url = search_url(site, query)
+        if url is None:
+            return None
+        say = ""
+        if playing:
+            engine = "YouTube Music" if site == "youtube music" else "YouTube"
+            short = query if len(query) <= 60 else query[:57].rstrip() + "..."
+            say = f"Opened {engine} search results for {short}. Pick one to play."
+        return Intent("open", text=url, browser=browser, say=say)
+    # search <site> for <query>
+    if m := _SEARCH_SITE_FOR.match(s):
+        site = search_site(m.group(1))
+        if site is not None:
+            query = _clean_query(m.group(2))
+            if query is None:
+                return None
+            url = search_url(site, query)
+            return Intent("open", text=url) if url else None
+    # search [the web|online] for <query> [in <browser>] [on <site>]
+    if m := _SEARCH_FOR.match(s):
+        return _search_open(m.group(1))
+    # google <query>; "google maps" / "google photos" open the service itself.
+    if m := _GOOGLE.match(s):
+        head, browser = _split_browser(m.group(1))
+        low = " ".join(head.lower().split())
+        if low in {"maps", "drive", "docs", "sheets", "slides", "photos", "calendar"}:
+            return Intent("open", text=SITES["google " + low], browser=browser)
+        if site := site_url(head):
+            return Intent("open", text=site, browser=browser)
+        return _search_open(m.group(1))
+    # look up <query> [in <browser>] [on <site>]
+    if m := _LOOK_UP.match(s):
+        return _search_open(m.group(1))
+    # play <query> on YouTube [Music] [in <browser>]
+    if re.match(r"^play\s+", s, re.I):
+        head, browser = _split_browser(s)
+        if m := _PLAY_ON.match(head):
+            site = search_site(m.group(2))
+            if site not in ("youtube", "youtube music"):
+                return None
+            query = _clean_query(m.group(1), targeted=True)
+            if query is None:
+                return None
+            url = search_url(site, query)
+            if url is None:
+                return None
+            engine = "YouTube Music" if site == "youtube music" else "YouTube"
+            short = query if len(query) <= 60 else query[:57].rstrip() + "..."
+            return Intent(
+                "open", text=url, browser=browser, say=f"Opened {engine} search results for {short}. Pick one to play."
+            )
+        return None
+    return None
 
 
 _REPEAT = re.compile(
@@ -352,6 +646,7 @@ class Intent:
     pages: float = 0.0  # scroll: signed pages (down > 0); plan() turns it into pixels of the frame
     browser: str | None = None  # open: canonical browser name, if specified
     ms: int = 0  # wait: milliseconds
+    say: str = ""  # open: one short spoken line to follow the command (play-on-site results)
 
 
 def _quoted(s: str) -> str | None:
@@ -412,6 +707,7 @@ def match(
     now: float | None = None,
     platform: str | None = None,
     app: str | None = None,
+    mode: str | None = None,
 ) -> Intent | None:
     """The instant command `text` asks for, or None (send it to the model).
 
@@ -420,8 +716,11 @@ def match(
     `platform` (session.create; None: the brain's own OS): zoom and browser
     page keys use ctrl off macOS, and spoken app aliases apply on macOS only.
     `app` is the app input goes to (the target app, else the frontmost app
-    the client reports; None: unknown). Find, back, forward, reload, new tab
-    and page top/bottom match only when it is a known browser (BROWSER_ONLY).
+    the client reports; None: unknown). Find, back, forward, reload, new tab,
+    close tab and page top/bottom match only when it is a known browser
+    (BROWSER_ONLY). `mode` is the session mode: "switch to <app>" is instant
+    only in Drive, where `open "App"` brings the app to the front (Background
+    mode leaves it behind, so the planner explains that instead).
     """
     if not isinstance(text, str) or "\n" in text.strip() or len(text) > MAX_TYPE_CHARS + 16:
         return None
@@ -488,6 +787,12 @@ def match(
                 return None
             return Intent("press", keys=_shortcut_keys(m.lastgroup, platform))
 
+    if not any(c in s for c in _QUOTES):
+        if resolve_platform(platform) == "macos" and mode == "drive":
+            if app := _switch_target(s, platform):
+                return Intent("open", text=app)
+        if recipe := _web_recipe(s, platform):
+            return recipe
     if resolve_platform(platform) == "macos":
         plain = " ".join(unicodedata.normalize("NFC", low).split())
         if _SCREENSHOT.match(plain):
@@ -696,7 +1001,10 @@ def plan(intent: Intent, width: int, height: int, pointer: tuple[int, int] | Non
             raise InstantError(error)
         if len(intent.text) > MAX_LINK_CHARS:
             raise InstantError(f"open address exceeds {MAX_LINK_CHARS} characters")
-        return ["open " + quote(intent.text) + (f" in {intent.browser}" if intent.browser else "")]
+        lines = ["open " + quote(intent.text) + (f" in {intent.browser}" if intent.browser else "")]
+        if intent.say:
+            lines.append("say " + quote(intent.say))
+        return lines
     if k == "click":
         if pointer is None:
             raise InstantError(

@@ -192,7 +192,7 @@ def test_click_then_type_then_return_in_youtube_search_never_asks(monkeypatch):
     flow, final, planner = run_flow(
         monkeypatch,
         script,
-        task="Open YouTube and search for Tamil songs",
+        task="Open YouTube, search for Tamil songs and play the first result",
         focus_after={
             'open "https://www.youtube.com" in brave': ADDRESS,
             "click 40 20": SEARCH,
@@ -245,7 +245,7 @@ def test_unknown_focus_after_click_still_asks_and_never_types(monkeypatch):
     flow, final, _ = run_flow(
         monkeypatch,
         script,
-        task="Open YouTube and play Tamil songs",
+        task="Open YouTube, search for Tamil songs and play the first result",
         focus_after={},
         initial_app="Brave",
         initial_bundle="com.brave.Browser",
@@ -284,6 +284,22 @@ def test_separate_type_and_return_turns_in_notes_need_no_confirmation(monkeypatc
 
 
 # ------------------------------------------- safety: secure and non-text focus
+
+
+def test_same_turn_pixel_click_and_type_with_unknown_focus_still_asks(monkeypatch):
+    """Pixel-only targets keep the staged flow: a click in the same turn does
+    not make an unlisted focus safe to type into."""
+    script = ['click 40 20\ntype "Tamil songs"\n', 'say "blocked"\n']
+    flow, final, _ = run_flow(
+        monkeypatch,
+        script,
+        task="Click the YouTube search box and search for Tamil songs",
+        initial_app="Brave",
+        initial_bundle="com.brave.Browser",
+    )
+    assert flow.lines == ["click 40 20"]
+    assert flow.confirmations == ['type "Tamil songs" (the focused element is unknown)']
+    assert final["state"] == "stopped"
 
 
 def test_secure_focus_after_click_always_asks_before_typing(monkeypatch):
@@ -516,3 +532,5 @@ def test_planner_prompt_has_typing_and_verbatim_guidance(platform):
     assert "split longer text into several type lines" in prompt
     assert "press return, then type the next line" in prompt
     assert 'escape a backslash as \\\\ and a double quote as \\"' in prompt
+    assert "Fast typing" in prompt
+    assert "Pixel-only, big changes, Background, unknown/secure focus stay staged" in prompt
