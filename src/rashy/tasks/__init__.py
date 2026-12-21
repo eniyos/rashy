@@ -30,6 +30,36 @@ CREATE TABLE IF NOT EXISTS history (
   text TEXT NOT NULL,
   created REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS reports (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  task_id INTEGER,
+  session TEXT,
+  status TEXT NOT NULL,
+  report TEXT NOT NULL,
+  created REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS failures (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  task_id INTEGER,
+  task TEXT,
+  app TEXT,
+  action TEXT,
+  rung TEXT,
+  expected TEXT,
+  actual TEXT,
+  cause TEXT NOT NULL,
+  created REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS playbooks (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  app TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  method TEXT NOT NULL,
+  count INTEGER NOT NULL DEFAULT 1,
+  verified INTEGER NOT NULL DEFAULT 1,
+  updated REAL NOT NULL,
+  UNIQUE(app, kind, method)
+);
 """
 
 
@@ -155,6 +185,23 @@ class TaskStore:
             (task_id, self.session, kind, text, time.time()),
         )
         self.db.commit()
+
+    def save_report(self, task_id: int | None, status: str, report: str) -> None:
+        """Store one structured end-of-task report (JSON text) beside the task."""
+        self.db.execute(
+            "INSERT INTO reports (task_id, session, status, report, created) VALUES (?,?,?,?,?)",
+            (task_id, self.session, status, report, time.time()),
+        )
+        self.db.commit()
+
+    def reports(self, task_id: int | None = None, limit: int = 10) -> list[str]:
+        if task_id is None:
+            rows = self.db.execute("SELECT report FROM reports ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+        else:
+            rows = self.db.execute(
+                "SELECT report FROM reports WHERE task_id=? ORDER BY id DESC LIMIT ?", (task_id, limit)
+            ).fetchall()
+        return [r[0] for r in rows]
 
     def summary(self) -> str:
         rows = self.db.execute("SELECT id, title, status FROM tasks WHERE status!='done' ORDER BY id")
