@@ -35,19 +35,25 @@ import Testing
         s.events.commandDone = { c, out in done.append((c.line, out, overlay.model.flight != nil, BuddyModel.now)) }
 
         let ready = BuddyModel.now
+        let readyClock = s.clock.now()
         s.queue = [WireCommand(cmdID: "c1", line: "click 900 500", frameSeq: 1, mode: "dry-run")]
         s.pump()
         // With Reduce Motion on, the companion jumps there and a click used to wait 150 ms.
         let lands = overlay.model.flight.map { $0.startTime + $0.duration } ?? ready + 0.15
+        // Compare the executor's own post time (on its work queue) with the flight's
+        // landing on the session clock: the main-actor callback can be scheduled late
+        // on a busy CI runner even though the click ran immediately.
+        let landsClock = readyClock + (lands - ready)
         // No frame step runs here, so a click held for the landing would never come.
         await waitUntil { !done.isEmpty }
         let first = try #require(done.first)
+        let acted = try #require(first.out.postedAt)
         #expect(first.out.ok && first.out.via == "dry-run")
         #expect(first.flying || Theme.Motion.reduce)
-        #expect(first.at < lands, "acted \(Int((first.at - ready) * 1000)) ms after ready; the flight lands at \(Int((lands - ready) * 1000)) ms")
+        #expect(acted < landsClock, "executed \(Int((acted - readyClock) * 1000)) ms after ready; the flight lands at \(Int((landsClock - readyClock) * 1000)) ms")
         #expect(first.out.planned.filter { $0.kind == .mouseDown }.count == 1)
         #expect(s.executor.postedCount == 0)
-        print("flight dispatch: ready 0 ms, done \(Int((first.at - ready) * 1000)) ms, lands \(Int((lands - ready) * 1000)) ms")
+        print("flight dispatch: ready 0 ms, done \(Int((first.at - ready) * 1000)) ms, acted \(Int((acted - readyClock) * 1000)) ms, lands \(Int((landsClock - readyClock) * 1000)) ms")
 
         // The landing (and its ripple) runs nothing a second time.
         overlay.model.advance(pointer: .zero, now: lands + 0.2)
