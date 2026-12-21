@@ -48,7 +48,7 @@ _TYPING = r"""- To type text for the user: click the box, end turn, type. Never 
 _SAY = (
     "- Only use say to ask the user when a step is truly blocked. Never use say to ask the user to click, "
     "type or search something you can locate and do yourself. Never open the same link twice: if loading, "
-    'wait 1000-2000 ms & look again. Never report a result unless you verified it on a later screenshot; if '
+    "wait 1000-2000 ms & look again. Never report a result unless you verified it on a later screenshot; if "
     'blocked, say "..." naming the part that failed and stop.'
 )
 _CLICK = (
