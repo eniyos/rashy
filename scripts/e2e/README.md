@@ -40,12 +40,16 @@ utterance (input.text.append, spoken=True, pointer)
   non-activating `open`, honest `background_app_hidden` / `background_pointer`
   refusals with Drive guidance, planner-refused screenshot chords, and the
   false-done guard ending `unverified`/stopped (never a false `done`); their
-  Drive-mode counterparts still assert success.
+  Drive-mode counterparts still assert success. Locked-screen cases
+  (locked=True: no frames, client.state.frames_unavailable=screen_locked)
+  assert both lanes name the lock screen instead of blaming Screen Recording,
+  make no model call and send no command.
 - `voice_matrix.py` — runner + CLI + live-probe + read-only system probe +
   installed-app `--self-test` wrapper. The simulated client sends
-  `client.state` with `ax_focus`, `frontmost_bundle` and `after_cmd` on its
-  0.5 s state cadence (matching the Mac client), so focused-field typing and
-  Return can be verified without confirmations.
+  `client.state` with `ax_focus`, `frontmost_bundle`, `after_cmd` and (for
+  locked cases) `frames_unavailable` on its 0.5 s state cadence (matching the
+  Mac client), so focused-field typing and Return can be verified without
+  confirmations.
 - `tests/e2e/test_voice_matrix.py` — pytest wrapper over the headless cases
   and the simulated client's open/refusal/AX-focus rules. All Wave-1 defects
   (V1–V7) are fixed, so there are no `xfail` entries; a documented real-world

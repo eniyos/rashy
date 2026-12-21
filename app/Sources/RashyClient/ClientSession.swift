@@ -105,6 +105,9 @@ public struct SessionEvents {
     public var clock: (ClockReport) -> Void = { _ in }
     public var say: (String) -> Void = { _ in }
     public var error: (ErrorEvent) -> Void = { _ in }
+    /// Why the session cannot send screen frames right now (nil once frames
+    /// can flow again), on the main queue when it changes.
+    public var capture: (InputReadiness.CaptureIssue?) -> Void = { _ in }
     public var commandDone: (WireCommand, ExecOutcome) -> Void = { _, _ in }
     public var safety: (SafetyEvent, Bool) -> Void = { _, _ in }  // (event, finished)
     public var frame: (CapturedFrame) -> Void = { _ in }
@@ -417,10 +420,12 @@ public final class ClientSession {
     func newCapturer() -> ScreenCapturer {
         let c = ScreenCapturer(options: configCapture(), clock: clock) { [weak self] f in
             DispatchQueue.main.async {
-                self?.noteScreenFrame()
-                self?.sendFrame(f)
+                guard let self, !self.screenState().isLocked else { return }  // never send screen content while locked
+                self.noteScreenFrame()
+                self.sendFrame(f)
             }
         }
+        c.isLocked = { [weak self] in self?.screenState().isLocked ?? false }
         c.seq = max(c.seq, lastFrameSeq)
         return c
     }
@@ -434,7 +439,12 @@ public final class ClientSession {
         c.onError = { [weak self] e in
             DispatchQueue.main.async {
                 self?.events.log(e)
-                if e.contains("target app exited") { self?.capturing = false }
+                if e.contains("target app exited") {
+                    self?.capturing = false
+                    self?.captureStartedAt = nil
+                    self?.captureDenied = false
+                    self?.captureStartFailure = false
+                }
                 if e == ScreenCapturer.needsAccessibility {
                     self?.overlay?.model.showError("Allow Accessibility to share the screen")
                     self?.events.error(ErrorEvent(code: "accessibility", message: e))
@@ -443,6 +453,9 @@ public final class ClientSession {
         }
         capturer = c
         capturing = true
+        captureStartedAt = Date()
+        captureDenied = false
+        captureStartFailure = false
         Task {
             do { try await c.start() } catch {
                 await MainActor.run {
@@ -460,6 +473,8 @@ public final class ClientSession {
     func captureStartFailed(_ source: ScreenCapturer, error: Error, permitted: Bool) {
         guard capturer === source, !source.stopped else { return }
         capturing = false
+        captureDenied = !permitted
+        captureStartFailure = permitted
         let cause = error as NSError
         let message: String
         if !permitted {
@@ -1090,6 +1105,40 @@ public final class ClientSession {
         lastScreenFrameAt = date
     }
 
+    /// The screen's lock/display/permission state, probed live. Replaceable in tests.
+    public var screenState: () -> InputReadiness.ScreenState = { .system() }
+    /// When screen capture was started; nil when capture is not expected
+    /// (self-test gray frames, no capture, closed) or stopped for good.
+    var captureStartedAt: Date?
+    /// True when macOS refused Screen Recording at capture start.
+    var captureDenied = false
+    /// True when capture start failed for a reason other than the screen state
+    /// (Private mode without its target window, or a stream error).
+    var captureStartFailure = false
+    /// How long a running capture may deliver no frame before it is reported:
+    /// the same window that makes a frame stale proof for readiness.
+    public static let captureStallAfter: TimeInterval = InputReadiness.framesSeenWindow
+    var captureIssueReported = false
+    var lastCaptureIssue: InputReadiness.CaptureIssue?
+
+    /// Why this session is not receiving screen frames right now, nil when
+    /// capture is not expected or frames are flowing.
+    public func captureIssue(now: Date = Date()) -> InputReadiness.CaptureIssue? {
+        guard config.captureEnabled, !config.blankFrames, !stopped else { return nil }
+        guard let started = captureStartedAt else { return nil }
+        guard brainVerified || config.ownerToken == nil else { return nil }
+        var state = screenState()
+        if captureDenied { state.canRecord = false }
+        if let issue = state.issue {
+            // A frame proves Screen Recording works even when the preflight says no.
+            if issue == .screenRecording, InputReadiness.framesSeen(lastFrame: lastScreenFrameAt, now: now) { return nil }
+            return issue
+        }
+        if framesHeld != nil || captureStartFailure { return nil }
+        let since = lastScreenFrameAt ?? started
+        return now.timeIntervalSince(since) > Self.captureStallAfter ? .framesMissing : nil
+    }
+
     func heldFrames(_ why: SecureFieldMask.Hold?, since: Double) {
         framesHeld = why.map { ($0, since) }
         if let why {
@@ -1107,6 +1156,12 @@ public final class ClientSession {
         let front = Apps.frontmost
         let p = Displays.pointer
         guard !busy || force else { return }
+        let issue = captureIssue()
+        if !captureIssueReported || issue != lastCaptureIssue {
+            captureIssueReported = true
+            lastCaptureIssue = issue
+            events.capture(issue)
+        }
         let targetPID = config.targetApp.flatMap { t in capturer?.bound?.pid ?? ScreenCapturer.targetProcess(t)?.processIdentifier }
         let frontName = Self.reportedFrontmost(name: front?.localizedName, pid: front?.processIdentifier,
                                                hasTarget: config.isPrivate, targetPID: targetPID)
@@ -1141,8 +1196,11 @@ public final class ClientSession {
             Self.reportedFrontmost(name: front?.bundleIdentifier, pid: front?.processIdentifier,
                                    hasTarget: config.isPrivate, targetPID: targetPID),
             frontPID: front?.processIdentifier, keysPID: executor.targetPID(at: nil))
-        s.frames_held = framesHeld?.why.rawValue
-        s.frames_held_since = framesHeld?.since
+        // While the screen itself cannot be captured, its state is the reason;
+        // a password-field hold from before the lock is not reported on top.
+        s.frames_held = issue == nil ? framesHeld?.why.rawValue : nil
+        s.frames_held_since = issue == nil ? framesHeld?.since : nil
+        s.frames_unavailable = issue?.rawValue
         // Only on change, and the pointer only coarsely, to keep traffic low.
         var coarse = s
         coarse.pointer = .init(x: (p.x / 50).rounded() * 50, y: (p.y / 50).rounded() * 50)

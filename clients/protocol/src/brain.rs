@@ -182,6 +182,11 @@ pub struct ClientState {
     pub frames_held: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frames_held_since: Option<f64>,
+    /// While the client cannot send screen frames for a reason the user must
+    /// fix (screen locked, display asleep, no display, Screen Recording off):
+    /// the reason code.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frames_unavailable: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]

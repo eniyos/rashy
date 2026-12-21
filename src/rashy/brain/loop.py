@@ -142,6 +142,43 @@ STALE_FRAME_NOTE = (
     "The screenshot was captured before your last action and may not show its effect yet. Look at what "
     "changed; wait and look again before repeating the action."
 )
+# Why the app cannot send screen frames (client.state frames_unavailable), in
+# words the user can act on. Unknown codes still name the app's reason.
+CAPTURE_ISSUE_TEXT = {
+    "screen_locked": "Your Mac's screen is locked. Unlock your Mac and try again.",
+    "display_asleep": "Your Mac's display is asleep. Wake it and try again.",
+    "no_display": "No display is available to capture. Connect a display and try again.",
+    "screen_recording": (
+        "Rashy needs Screen Recording to act. Open System Settings > Privacy & Security > "
+        "Screen & System Audio Recording, turn on Rashy, then try again."
+    ),
+    "frames_missing": (
+        "Rashy isn't receiving screen frames from the app. If your Mac is locked or asleep, unlock it and try "
+        "again; otherwise allow Screen Recording for Rashy in System Settings > Privacy & Security > "
+        "Screen & System Audio Recording."
+    ),
+}
+# Kept for clients that report no reason and for a CLI brain without a client.
+NO_FRAMES_ERROR = (
+    "no frames captured (Screen Recording permission? The Mac app also holds frames while Accessibility is off "
+    "or a focused password field cannot be hidden)"
+)
+
+
+def capture_issue_text(reason):
+    """What the app's frames_unavailable reason means for the user, or None."""
+    if not reason:
+        return None
+    return (
+        CAPTURE_ISSUE_TEXT.get(reason) or f"The app cannot send screen frames ({reason}); check the Mac and try again."
+    )
+
+
+def no_frames_error(reason=None):
+    """The planner's no-frame error, naming the client's reason when it gave one."""
+    return capture_issue_text(reason) or NO_FRAMES_ERROR
+
+
 # Summary language that admits the requested outcome did not happen. A done
 # with such a summary is not success even when the verifier cannot see pixels
 # (the offline local checker answers every step_done with 0.5).
@@ -491,6 +528,7 @@ class Brain:
         app_notes=None,
         front_app: FrontApp | None = None,
         frames_held: Callable[[], tuple[str, float] | None] | None = None,
+        frames_unavailable: Callable[[], tuple[str, float] | None] | None = None,
         frame_ready: Callable[[Frame], bool] | None = None,
     ):
         self.provider = provider
@@ -498,6 +536,10 @@ class Brain:
         # screen frames, else None (server/session.py). No turn plans on, and
         # no done is judged from, a frame that arrived before the hold.
         self.frames_held = frames_held
+        # (reason code, brain time reported) while the client says it cannot
+        # send screen frames (screen locked, display asleep, no display, no
+        # permission, capture stalled). No turn plans on an older frame.
+        self.frames_unavailable = frames_unavailable
         self._verify_held: str | None = None  # why the last done check was not judged
         self.frame_ready = frame_ready
         # Reads and activates the frontmost app (act/focus.py); the CLI sets
@@ -2584,6 +2626,13 @@ class Brain:
         Guide); AgentActing when another run holds it."""
         return acting() if not self.cfg.dry_run and not self.cfg.guide else nullcontext()
 
+    def _capture_issue(self):
+        """The client-reported reason it cannot send screen frames, if any."""
+        if not self.frames_unavailable:
+            return None
+        hit = self.frames_unavailable()
+        return hit[0] if hit else None
+
     async def _run(self, task: str) -> RunResult:
         task = strip_wake(task)
         self.task = task
@@ -2594,12 +2643,14 @@ class Brain:
             else:
                 # Another CLI job may have taken and released the active slot.
                 self.tasks.activate(self.note_task_id)
+        # The client already said why it cannot send frames (locked screen,
+        # sleeping display, no display, Screen Recording off): do not wait or
+        # plan on an older frame; name the reason.
+        if (why := self._capture_issue()) is not None:
+            return RunResult("error", error=no_frames_error(why))
         first = await self.ring.wait_first(timeout=5.0)
         if first is None:
-            return RunResult(
-                "error",
-                error="no frames captured (Screen Recording permission? The Mac app also holds frames while Accessibility is off or a focused password field cannot be hidden)",
-            )
+            return RunResult("error", error=no_frames_error(self._capture_issue()))
         utterance = self.transcript[-1] if self.transcript else task
         await self.ground_target(utterance, self.ring.newest() or first)
         result = RunResult("max_turns")

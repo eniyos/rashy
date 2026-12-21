@@ -61,6 +61,7 @@ class Case:
     front: str = "Finder"
     running: tuple[str, ...] = ()
     spoken: bool = True
+    locked: bool = False  # the Mac is locked: no screen frames, client says frames_unavailable
     pointer: tuple[int, int] | None = None
     page_scrolls: bool = True
     start_url: str = ""
@@ -546,6 +547,39 @@ def check_screenshot_background_false_done(m: HeadlessMac, o: Outcome) -> str | 
     )
 
 
+LOCKED_SCREEN_MESSAGE = "Your Mac's screen is locked. Unlock your Mac and try again."
+
+
+def _locked_screen_error(o: Outcome, *, planner: bool) -> str | None:
+    want = ("Task failed: " if planner else "") + LOCKED_SCREEN_MESSAGE
+    if want not in o.errors:
+        return f"expected {want!r}, got errors={o.errors}"
+    if "Screen Recording" in " ".join(o.errors):
+        return f"locked screen message blamed Screen Recording: {o.errors}"
+    if o.state == "done":
+        return "task reported done while the screen was locked"
+    if o.model_turns:
+        return f"planner was called {o.model_turns} time(s) while the screen was locked"
+    return None
+
+
+def check_locked_screen_instant(m: HeadlessMac, o: Outcome) -> str | None:
+    return _all(
+        _instant(o),
+        _locked_screen_error(o, planner=False),
+        None if not m.lines else f"commands were sent while the screen was locked: {m.lines}",
+        None if not m.opens else f"apps were opened while the screen was locked: {m.opens}",
+    )
+
+
+def check_locked_screen_planner(m: HeadlessMac, o: Outcome) -> str | None:
+    return _all(
+        _locked_screen_error(o, planner=True),
+        None if not m.lines else f"commands were sent while the screen was locked: {m.lines}",
+        None if not m.opens else f"apps were opened while the screen was locked: {m.opens}",
+    )
+
+
 def check_google_search(m: HeadlessMac, o: Outcome) -> str | None:
     searched = [q for eng, q in m.searches if eng == "google" and "dosa" in q.lower()]
     return _all(
@@ -942,6 +976,27 @@ CASES: tuple[Case, ...] = (
         front="Finder",
         script=("press cmd+space\n", 'open "Notes"\n', 'done "Opened Notes"\n'),
         reason="instant grammar must not swallow an 'open ... using ...' task as an app name",
+    ),
+    Case(
+        "locked-screen-instant",
+        "open notes",
+        check_locked_screen_instant,
+        "locked Mac (no frames, frames_unavailable=screen_locked): instant request stops at once naming the lock screen, no Screen Recording blame, no command",
+        mode="drive",
+        front="Finder",
+        locked=True,
+        reason="RASH-37 L1: a locked Mac with zero frames must not blame Screen Recording (instant lane)",
+    ),
+    Case(
+        "locked-screen-planner",
+        "take a screenshot",
+        check_locked_screen_planner,
+        "locked Mac (no frames, frames_unavailable=screen_locked): planner task stops naming the lock screen without a model call or command",
+        mode="drive",
+        front="Finder",
+        locked=True,
+        script=('done "unexpected"\n',),
+        reason="RASH-37 L1: a locked Mac with zero frames must not blame Screen Recording or plan on a stale frame (planner lane)",
     ),
 )
 

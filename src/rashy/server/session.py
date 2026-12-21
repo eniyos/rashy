@@ -23,7 +23,7 @@ from ..audio.early import EarlyTranscriber, early_enabled
 from ..audio.stt import AudioTooLong, MissingSTTKey, SpeechOff, make_stt, voice_stays_local
 from ..audio.utterance import clean_transcript, heard_speech, is_stop, strip_wake
 from ..brain import BrainConfig
-from ..brain.loop import REFUSED_STUCK
+from ..brain.loop import REFUSED_STUCK, capture_issue_text
 from ..brain.prompt import BACKGROUND_HINT
 from ..commands import PIXELS
 from ..config import split_spec
@@ -338,6 +338,11 @@ class Session:
         # Accessibility access (client.state frames_held). Turns and Live
         # actions wait: the newest frame may be stale.
         self.frames_held: tuple[str, float] | None = None
+        # (reason, brain time it was reported) while the client cannot send
+        # screen frames at all (client.state frames_unavailable): the Mac is
+        # locked, its display is asleep, there is no display, Screen Recording
+        # is off, or capture is stalled. No stale frame is shown, judged or acted on.
+        self.frames_unavailable: tuple[str, float] | None = None
         # A clear report can precede its JPEG. Keep the hold's generation so
         # neither that gap nor a later command can reuse a pre-hold frame.
         self._frame_hold: tuple[str, float] | None = None
@@ -831,13 +836,19 @@ class Session:
                     raise ValueError("invalid held keys")
                 # A report without ax_focus means nothing is focused (or the
                 # client cannot tell): never keep an older focus.
-                # Checked first: a malformed hold rejects the whole report,
-                # never half of it.
-                self.note_frames_held(d.get("frames_held"))
+                # Checked first: a malformed hold or capture reason rejects
+                # the whole report, never half of it.
+                held_reason = self._check_frames_held(d.get("frames_held"))
+                unavailable = self._check_frames_unavailable(d.get("frames_unavailable"))
+                self.note_frames_held(held_reason)
+                self.note_frames_unavailable(unavailable)
                 self.state.pop("ax_focus", None)
                 # The same for the front app's bundle id: a report without
                 # it (another app in front in Private mode) is unknown.
                 self.state.pop("frontmost_bundle", None)
+                # Absent frames_unavailable (an older client, or frames can be
+                # sent again) clears it instead of keeping a stale reason.
+                self.state.pop("frames_unavailable", None)
                 self.state.update(d)
                 self.state_t = time.monotonic()
                 if "drive_consent" in d:
@@ -1022,6 +1033,7 @@ class Session:
             app_notes=AppNotes.in_data_dir(cfg.data_dir) if self.app_notes and getattr(cfg, "data_dir", "") else None,
             telemetry=self.telemetry,
             frames_held=lambda: self.frames_held,
+            frames_unavailable=lambda: self.frames_unavailable,
             frame_ready=lambda f: self.frame_hold(f) is None and (self.fresh_after is None or f.t > self.fresh_after),
             config=BrainConfig(
                 dry_run=self.mode == "dry-run",
@@ -1161,21 +1173,59 @@ class Session:
         self.job = asyncio.create_task(self.plan(b, t, routine))
         return self.describe(t)
 
+    @staticmethod
+    def _check_frames_held(reason):
+        if reason is not None and (
+            not isinstance(reason, str) or not reason or len(reason) > 200 or not reason.isprintable()
+        ):
+            raise ValueError("invalid frames_held")
+        return reason
+
+    @staticmethod
+    def _check_frames_unavailable(reason):
+        if reason is not None and (
+            not isinstance(reason, str) or not reason or len(reason) > 200 or not reason.isprintable()
+        ):
+            raise ValueError("invalid frames_unavailable")
+        return reason
+
     def note_frames_held(self, reason):
         """client.state's frames_held: a short reason while the client holds
         frames, absent once they flow again. Frames that arrived before now
         (brain time) may be stale."""
+        reason = self._check_frames_held(reason)
         if reason is None:
             self.frames_held = None
             self.ring.notify()
             return
-        if not isinstance(reason, str) or not reason or len(reason) > 200 or not reason.isprintable():
-            raise ValueError("invalid frames_held")
         if self.frames_held is None:
             self._frame_generation += 1
         self.frames_held = (reason, self.frames_held[1] if self.frames_held else self.clock.now())
         self._frame_hold = self.frames_held
         self.ring.notify()
+
+    def note_frames_unavailable(self, reason):
+        """client.state's frames_unavailable: why the client cannot send screen
+        frames right now, absent once frames can be sent again."""
+        reason = self._check_frames_unavailable(reason)
+        if reason is None:
+            if self.frames_unavailable is not None:
+                self.frames_unavailable = None
+                self.ring.notify()
+            return
+        if self.frames_unavailable is not None and self.frames_unavailable[0] == reason:
+            return
+        since = self.frames_unavailable[1] if self.frames_unavailable else self.clock.now()
+        self.frames_unavailable = (reason, since)
+        self.ring.notify()
+
+    def capture_issue(self):
+        """The client-reported reason it cannot send screen frames, if any."""
+        return self.frames_unavailable[0] if self.frames_unavailable is not None else None
+
+    def capture_issue_message(self):
+        """What the client's capture reason means for the user, or None."""
+        return capture_issue_text(self.capture_issue())
 
     def frame_hold(self, frame=None):
         """A hold includes recovery until a frame accepted after clear arrives.
@@ -1198,6 +1248,10 @@ class Session:
 
     async def fresh(self, *, allow_held=False):
         while True:
+            if self.frames_unavailable is not None:
+                if not allow_held or self.fresh_after is not None:
+                    raise ValueError(self.capture_issue_message())
+                return  # the planner names the reason instead of waiting on an older frame
             if self.frames_held is not None:
                 if allow_held:
                     return  # the planner waits for recovery within frames_held_max_s
@@ -1211,12 +1265,15 @@ class Session:
             if not await self.ring.wait_for(
                 lambda f, after=after, generation=generation: (
                     self.frames_held is not None
+                    or self.frames_unavailable is not None
                     or self._frame_generation != generation
                     or (self.frame_hold(f) is None and (after is None or f.t > after))
                 ),
                 5,
             ):
                 raise ValueError("waiting for a fresh frame")
+            if self.frames_unavailable is not None:
+                raise ValueError(self.capture_issue_message())
             if self._frame_generation != generation and not allow_held:
                 # Any hold during the wait refuses the action, even one
                 # already cleared by now.
@@ -1371,12 +1428,19 @@ class Session:
         status = "stopped"
         try:
             async with asyncio.timeout(self.cfg.max_seconds):
+                # The app already said why it cannot send screen frames (locked
+                # screen, sleeping display, no display, permission off): fail
+                # at once with that reason, not a Screen Recording guess.
+                if (why := self.capture_issue_message()) is not None:
+                    raise instant.InstantError(why)
                 await self.fresh(allow_held=True)
                 b = self.brain(decider=decider, model=NoModel())
                 # Frames held by the app: the newest is from before the hold.
                 if (why := await b._wait_frames()) is not None:
                     raise instant.InstantError(f"Nothing was done: the app stopped sending the screen ({why}).")
                 frame = self.ring.newest() or await self.ring.wait_first()
+                if (why := self.capture_issue_message()) is not None:
+                    raise instant.InstantError(why)
                 if frame is None:
                     raise instant.InstantError("No screen frame yet: Rashy needs Screen Recording to act.")
                 lines = instant.plan(intent, frame.width, frame.height, self.pointer_px(frame))
@@ -1630,6 +1694,9 @@ class Session:
             self.validate_mode(self.mode)
             if self.live is not None and scripted(self.live.backend.name) and not self.scripted_ok(self.mode):
                 return ["denied: " + DryRunOnly.MESSAGE]
+            if (why := self.capture_issue_message()) is not None:
+                # The app cannot send frames now: nothing acts on an older one.
+                return [why]
             if self.frames_held is not None:
                 # The last frame may be stale: nothing acts on it.
                 return [self.held_message()]
@@ -1752,14 +1819,17 @@ class Session:
                 gate=ChangeGate(self.cfg.change_threshold, self.cfg.heartbeat_s),
             ).start()
         if self.local and op in ("act", "decide") and not await self.ring.wait_first():
-            raise ValueError("no screen frame")
+            raise ValueError(self.capture_issue_message() or "no screen frame")
+        if op in ("act", "observe", "decide") and (why := self.capture_issue_message()) is not None:
+            # MCP: the app cannot send frames now, so nothing is shown, judged or acted on.
+            raise ValueError(why)
         if op in ("act", "observe", "decide") and self.frames_held is not None:
             # MCP: the newest frame may be stale, so nothing is shown, judged or acted on.
             raise ValueError(self.held_message())
         match op:
             case "observe":
                 if not await self.ring.wait_first():
-                    raise ValueError("no screen frame")
+                    raise ValueError(self.capture_issue_message() or "no screen frame")
                 await self.fresh()
                 f = self.ring.newest()
                 return dict(
