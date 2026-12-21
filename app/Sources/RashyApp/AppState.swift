@@ -41,9 +41,13 @@ struct TaskRecord: Identifiable, Codable, Equatable {
 struct PendingText: Equatable, ExpressibleByStringLiteral {
     var text: String
     var replay = false
-    init(text: String, replay: Bool = false) {
+    /// True for a dictated transcript: sent as the user's spoken utterance
+    /// (`sendSpokenText`) instead of a typed request.
+    var spoken = false
+    init(text: String, replay: Bool = false, spoken: Bool = false) {
         self.text = text
         self.replay = replay
+        self.spoken = spoken
     }
     init(stringLiteral value: String) { self.init(text: value) }
 }
@@ -144,6 +148,7 @@ final class AppState: ObservableObject {
             defaults.set(mode.rawValue, forKey: "mode")
             if mode != oldValue, let active = session {
                 if listening { cancelListening() }
+                cancelDictation()
                 active.close()
                 session = nil
                 status = .off
@@ -323,7 +328,14 @@ final class AppState: ObservableObject {
     @Published var companion: CompanionSettings {
         didSet {
             companion.save(to: defaults)
-            if companion.talk != oldValue.talk || companion.stop != oldValue.stop || companion.open != oldValue.open {
+            if companion.dictationEnabled != oldValue.dictationEnabled, !companion.dictationEnabled {
+                cancelDictation()
+            }
+            if companion.dictationProvider != oldValue.dictationProvider { cancelDictation() }
+            if companion.talk != oldValue.talk || companion.stop != oldValue.stop || companion.open != oldValue.open
+                || companion.dictate != oldValue.dictate
+                || companion.dictationEnabled != oldValue.dictationEnabled
+                || companion.dictationProvider != oldValue.dictationProvider {
                 shortcutsChanged?()
             }
             if companion.memoryEnabled != oldValue.memoryEnabled { sendMemory() }
@@ -336,6 +348,9 @@ final class AppState: ObservableObject {
     /// Why the open shortcut does not work on this Mac (set when shortcuts
     /// are registered); nil when it works. Settings and onboarding show it.
     @Published var openShortcutNote: String?
+    /// Why the dictation shortcut does not work on this Mac (another app
+    /// holds it, or macOS switches input sources on it); nil when it works.
+    @Published var dictateShortcutNote: String?
     /// The open shortcut, only when it works on this Mac.
     var workingOpenShortcut: Shortcut? { openShortcutNote == nil ? companion.open : nil }
     /// Set on the launch where a saved ⌃Space was changed to ⌃⇧Space.
@@ -731,7 +746,12 @@ final class AppState: ObservableObject {
     }
 
     var disclosureText: String {
-        Disclosure.firstRun(recipients: shownRecipients, voiceLocal: voiceStaysLocal || appleOnlySpeech, memoryOn: companion.memoryEnabled)
+        Disclosure.firstRun(recipients: shownRecipients, voiceLocal: voiceStaysLocal || appleOnlySpeech,
+                            memoryOn: companion.memoryEnabled,
+                            externalDictation: companion.dictationEnabled
+                                ? Disclosure.externalDictation(recipients: shownRecipients,
+                                                               provider: companion.dictationProvider.displayName)
+                                : nil)
     }
 
     /// The app Private mode shares, nil when none is picked.
@@ -1091,6 +1111,7 @@ final class AppState: ObservableObject {
     }
 
     func openSession(at url: URL) {
+        cancelDictation()
         session?.close()
         session = nil
         var cfg = SessionConfig()
@@ -1174,9 +1195,18 @@ final class AppState: ObservableObject {
             }
             self.rememberedTaskIDs.removeAll()
             if !self.firstLook { self.sendMemory() }  // before any queued request, so its plan gets it
+            if self.dictation.phase != .idle, self.dictationPreviousFront != nil {
+                s.frontmostOverride = { [weak self] in self?.dictationPreviousFront }
+            }
             let queued = self.pendingText
             self.pendingText.removeAll()
-            queued.forEach { self.session?.sendText($0.text, replay: $0.replay) }
+            queued.forEach {
+                if $0.spoken {
+                    self.session?.sendSpokenText($0.text)
+                } else {
+                    self.session?.sendText($0.text, replay: $0.replay)
+                }
+            }
             if self.reconnectAttempt > 0 {  // back after a drop: say so
                 self.reconnectAttempt = 0
                 self.notify(.reconnected, state: .done)
@@ -1390,6 +1420,7 @@ final class AppState: ObservableObject {
     func stop() {
         pendingText.removeAll()  // a request still waiting for the brain is dropped too
         cancelListening()  // an active hold ends too: nothing spoken after Stop is sent
+        cancelDictation()  // a dictated hold ends too: release the trigger and send nothing
         session?.userStop()
         cancelFirstLook("Stopped before it finished.")
     }
@@ -1641,6 +1672,207 @@ final class AppState: ObservableObject {
             session?.endAudio()
             overlay.model.set(state: .thinking)
         }
+    }
+
+    // MARK: - External dictation (Wispr Flow)
+
+    var dictation = DictationController()
+    /// The dictation app; replaceable in tests.
+    var dictationProvider: any DictationProvider = WisprFlowProvider()
+    /// Posts the provider's push-to-talk key; replaceable in tests.
+    var dictationKeyPoster: any DictationKeyPosting = CGEventDictationKeyPoster()
+    /// The focused capture field; created on demand through `makeDictationSurface`.
+    var dictationSurface: DictationCaptureSurface?
+    var makeDictationSurface: () -> DictationCaptureSurface = { DictationCapturePanel() }
+    /// The app in front before the capture panel took focus, for restoring
+    /// it and for the brain's frontmost_app while the panel is key.
+    var dictationPreviousFront: FrontmostInfo?
+    /// Monotonic clock for settle/timeout; replaceable in tests.
+    var dictationClock: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+    /// The dictation key's system state for the lost-key-up watch; replaceable in tests.
+    var dictationKeyState: (Shortcut) -> TalkKeyWatch.State = { TalkKeyWatch.systemState($0) }
+    private var dictationKeyWatch: TalkKeyWatch?
+    /// Runs the dictation tick loop; replaced in tests so no timer runs.
+    var startDictationWatch: (@escaping () -> Void) -> () -> Void = { tick in
+        let timer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { _ in tick() }
+        return { timer.invalidate() }
+    }
+    private var stopDictationWatchLoop: (() -> Void)?
+    /// Reads the frontmost app before the panel takes focus; replaceable in tests.
+    var dictationFrontmost: () -> FrontmostInfo? = {
+        guard let app = Apps.frontmost else { return nil }
+        return FrontmostInfo.running(app)
+    }
+    /// Reactivates the previous app after the panel closes; replaceable in tests.
+    var dictationActivateApp: (pid_t) -> Void = { pid in
+        NSRunningApplication(processIdentifier: pid)?.activate()
+    }
+    /// Opens a web page (the download page); replaceable in tests.
+    var openExternalURL: (URL) -> Void = { NSWorkspace.shared.open($0) }
+
+    /// Hold the dictation shortcut: focus the capture panel, trigger the
+    /// external dictation app and wait for its paste into Rashy's field.
+    /// Rashy's own microphone is never opened and `startListening` never runs.
+    func startDictation() {
+        guard companion.dictationEnabled else { return }
+        guard dictation.phase == .idle else { return }
+        guard disclosureAccepted else { needsDisclosure = true; showDisclosure(); return }
+        if let problem = checkReadiness(for: .typed) {
+            notify(CompanionNotice(short: problem.short, full: problem.full), state: .error)
+            return
+        }
+        let provider = dictationProvider
+        guard provider.isInstalled else {
+            notify(.dictationNotInstalled, state: .error)
+            return
+        }
+        guard provider.isRunning else {
+            _ = provider.open()
+            notify(.dictationOpening, state: .error)
+            return
+        }
+        dictationPreviousFront = dictationFrontmost()
+        let now = dictationClock()
+        if let s = companion.dictate {
+            dictationKeyWatch = TalkKeyWatch(shortcut: s)
+            dictationKeyWatch?.begin(now: now)
+        }
+        session?.frontmostOverride = { [weak self] in self?.dictationPreviousFront }
+        applyDictationEffects(dictation.press(now: now))
+    }
+
+    /// Release the dictation shortcut: release the provider's trigger and
+    /// wait for the paste.
+    func stopDictation() {
+        applyDictationEffects(dictation.release(now: dictationClock()))
+    }
+
+    /// Stop/Esc/rebind/toggle-off: release the synthetic trigger, close the
+    /// panel, restore focus and send nothing.
+    func cancelDictation() {
+        stopDictationLoop()
+        applyDictationEffects(dictation.cancel())
+    }
+
+    /// App termination: same as cancel, named for the call site.
+    func terminateDictation() {
+        stopDictationLoop()
+        applyDictationEffects(dictation.terminate())
+    }
+
+    func openDictationDownloadPage() {
+        openExternalURL(dictationProvider.downloadPage)
+    }
+
+    func openDictationApp() {
+        _ = dictationProvider.open()
+    }
+
+    private func applyDictationEffects(_ effects: [DictationController.Effect]) {
+        for effect in effects {
+            switch effect {
+            case .capture(let phase):
+                let status = phase == .listening ? DictationCopy.listeningStatus : DictationCopy.transcribingStatus
+                if let surface = dictationSurface {
+                    surface.update(status: status)
+                } else {
+                    let surface = makeDictationSurface()
+                    dictationSurface = surface
+                    surface.show(status: status) { [weak self] in self?.cancelDictation() }
+                    session?.frontmostOverride = { [weak self] in self?.dictationPreviousFront }
+                }
+                startDictationLoop()
+            case .triggerDown:
+                if !dictationKeyPoster.canPost || !dictationKeyPoster.postDown(dictationProvider.trigger) {
+                    applyDictationEffects(dictation.triggerFailed())
+                    return
+                }
+            case .triggerUp:
+                dictationKeyPoster.postUp(dictationProvider.trigger)
+            case .closeCapture:
+                closeDictationCapture()
+            case .finish(let outcome):
+                finishDictation(outcome)
+            }
+        }
+    }
+
+    private func startDictationLoop() {
+        guard stopDictationWatchLoop == nil else { return }
+        stopDictationWatchLoop = startDictationWatch { [weak self] in self?.dictationTick() }
+    }
+
+    private func stopDictationLoop() {
+        dictationKeyWatch?.end()
+        dictationKeyWatch = nil
+        stopDictationWatchLoop?()
+        stopDictationWatchLoop = nil
+    }
+
+    private func closeDictationCapture() {
+        stopDictationLoop()
+        dictationSurface?.hide()
+        dictationSurface = nil
+        session?.frontmostOverride = nil
+        restoreDictationFront()
+    }
+
+    private func restoreDictationFront() {
+        guard let previous = dictationPreviousFront else { return }
+        dictationPreviousFront = nil
+        if let pid = previous.pid, pid != ProcessInfo.processInfo.processIdentifier {
+            dictationActivateApp(pid)
+        }
+    }
+
+    private func finishDictation(_ outcome: DictationController.Outcome) {
+        switch outcome {
+        case .submitted(let text):
+            submitDictatedText(text)
+        case .cancelled:
+            break
+        case .shortHold:
+            let key = companion.dictate?.display ?? "the dictation key"
+            notify(.dictationShortHold(key), state: .error)
+        case .timedOut:
+            notify(.dictationTimeout, state: .error)
+        case .triggerFailed:
+            notify(.dictationTriggerFailed, state: .error)
+        }
+    }
+
+    private func submitDictatedText(_ text: String) {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return }
+        if let session, status == .connected, disclosureAccepted {
+            session.sendSpokenText(t)
+        } else {
+            pendingText.append(PendingText(text: t, spoken: true))
+            if status != .connecting { connect() }
+        }
+    }
+
+    /// One tick of an active dictation: the lost-key-up watch, the capture
+    /// field's text and settle/timeout transitions.
+    func dictationTick() {
+        guard dictation.phase != .idle else { return }
+        let now = dictationClock()
+        if dictation.phase == .listening, var watch = dictationKeyWatch {
+            let keys = dictationKeyState(watch.shortcut)
+            let held = watch.stillHeld(now: now, state: { keys })
+            dictationKeyWatch = watch
+            if held == false {
+                stopDictation()
+                guard dictation.phase != .idle else { return }
+            }
+        }
+        if let surface = dictationSurface {
+            let text = surface.text
+            if text != dictation.draft {
+                applyDictationEffects(dictation.textChanged(text, now: now))
+            }
+        }
+        applyDictationEffects(dictation.tick(now: now))
     }
 
     // MARK: - Companion: microphone, answer, memory

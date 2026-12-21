@@ -321,6 +321,20 @@ struct SettingsView: View {
                     Text(Disclosure.appNotesLine(recipient: state.notesRecipient))
                         .font(T.callout).foregroundStyle(P.ink2)
                 }
+                Text(Disclosure.pushToTalkScope)
+                    .font(T.callout).foregroundStyle(P.ink2).fixedSize(horizontal: false, vertical: true)
+            }
+            Section(header: FormHeader("External dictation")) {
+                Text(state.companion.dictationEnabled
+                     ? Disclosure.externalDictation(recipients: state.shownRecipients,
+                                                    provider: state.companion.dictationProvider.displayName)
+                     : Disclosure.externalDictationRow)
+                    .font(T.callout).foregroundStyle(P.ink2).fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+                if state.companion.dictationEnabled {
+                    Text(Disclosure.externalDictationRow)
+                        .font(T.callout).foregroundStyle(P.ink2).fixedSize(horizontal: false, vertical: true)
+                }
             }
             Section(header: FormHeader("What the model sees")) {
                 Toggle("Let the model see Rashy", isOn: $state.letModelSeeRashy)
@@ -385,15 +399,29 @@ struct SettingsView: View {
                     talkShortcutRecorder
                 }
                 LabeledContent("Open the command box") {
-                    ShortcutRecorder(current: state.companion.open, others: [state.companion.talk, state.companion.stop],
+                    ShortcutRecorder(current: state.companion.open,
+                                     others: [state.companion.talk, state.companion.stop, state.companion.dictate],
                                      clearable: true) { s in
                         state.companion.open = s
                     }
                 }
                 if let note = state.openShortcutNote { Text(note).font(T.callout).foregroundStyle(P.ink) }
+                LabeledContent("Dictate with Wispr Flow (hold)") {
+                    ShortcutRecorder(current: state.companion.dictate,
+                                     others: [state.companion.talk, state.companion.stop, state.companion.open],
+                                     clearable: true) { s in
+                        state.companion.dictate = s
+                    }
+                }
+                if let note = state.dictateShortcutNote { Text(note).font(T.callout).foregroundStyle(P.ink) }
+                if !state.companion.dictationEnabled {
+                    Text("Turn on Dictate with Wispr Flow in Settings > Voice to use this key.")
+                        .font(T.callout).foregroundStyle(P.ink2)
+                }
                 LabeledContent("Stop everything") { Keycap(text: "Esc Esc") }
                 LabeledContent("Also stop with") {
-                    ShortcutRecorder(current: state.companion.stop, others: [state.companion.talk, state.companion.open],
+                    ShortcutRecorder(current: state.companion.stop,
+                                     others: [state.companion.talk, state.companion.open, state.companion.dictate],
                                      clearable: true) { s in
                         state.companion.stop = s
                     }
@@ -412,7 +440,9 @@ struct SettingsView: View {
     @ViewState var microphoneList: [AudioInputDevice] = []
 
     var talkShortcutRecorder: some View {
-        ShortcutRecorder(current: state.companion.talk, others: [state.companion.stop, state.companion.open], clearable: false) { s in
+        ShortcutRecorder(current: state.companion.talk,
+                         others: [state.companion.stop, state.companion.open, state.companion.dictate],
+                         clearable: false) { s in
             if let s { state.companion.talk = s }
         }
         .accessibilityLabel("Push-to-talk shortcut")
@@ -421,6 +451,8 @@ struct SettingsView: View {
     var voice: some View {
         Form {
             Section(header: FormHeader("Voice")) {
+                Text(Disclosure.pushToTalkScope)
+                    .font(T.callout).foregroundStyle(P.ink2).fixedSize(horizontal: false, vertical: true)
                 LabeledContent("Push-to-talk shortcut") { talkShortcutRecorder }
                 LabeledContent("Microphone") {
                     let uid = state.companion.microphoneUID ?? ""
@@ -467,6 +499,7 @@ struct SettingsView: View {
                     .font(T.callout).foregroundStyle(P.ink2)
             }
             SpeechRecognitionSection(state: state)
+            dictationSection
             Section(header: FormHeader("Spoken replies")) {
                 Toggle(isOn: $state.voiceOn) {
                     VStack(alignment: .leading, spacing: 2) {
@@ -511,6 +544,54 @@ struct SettingsView: View {
             }
         }
         .onAppear { microphoneList = state.microphones.inputDevices() }
+    }
+
+    private var dictationSection: some View {
+        let kind = state.companion.dictationProvider
+        let provider = state.dictationProvider
+        let key = state.companion.dictate?.display ?? "the dictation key"
+        return Section(header: FormHeader("Dictation with \(kind.displayName)")) {
+            Text("Hold \(key) to talk to Rashy through \(kind.displayName). Rashy opens its capture box, triggers \(kind.displayName), and acts on the finished text as your spoken request. Off by default.")
+                .font(T.callout).foregroundStyle(P.ink2).fixedSize(horizontal: false, vertical: true)
+            Text(Disclosure.externalDictation(recipients: state.shownRecipients, provider: kind.displayName))
+                .font(T.callout).foregroundStyle(P.ink2).fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+            Text(Disclosure.externalDictationRow)
+                .font(T.callout).foregroundStyle(P.ink2).fixedSize(horizontal: false, vertical: true)
+            Toggle(isOn: $state.companion.dictationEnabled) {
+                Text("Use \(kind.displayName) dictation")
+            }
+            LabeledContent("Status") {
+                HStack(spacing: 8) {
+                    Image(systemName: provider.isInstalled ? (provider.isRunning ? "checkmark.circle.fill" : "circle") : "xmark.circle")
+                        .foregroundStyle(provider.isInstalled ? (provider.isRunning ? P.landed : P.ink3) : P.cutaway)
+                    Text(dictationStatusText(provider, kind: kind))
+                        .font(T.callout).foregroundStyle(P.ink2)
+                        .multilineTextAlignment(.trailing)
+                    if provider.isInstalled {
+                        Button("Open \(kind.displayName)") { state.openDictationApp() }
+                    } else {
+                        Button("Open download page") { state.openDictationDownloadPage() }
+                    }
+                }
+            }
+            Text(kind.triggerNote)
+                .font(T.callout).foregroundStyle(P.ink2).fixedSize(horizontal: false, vertical: true)
+            LabeledContent("Hold key") {
+                ShortcutRecorder(current: state.companion.dictate,
+                                 others: [state.companion.talk, state.companion.stop, state.companion.open],
+                                 clearable: true) { s in state.companion.dictate = s }
+            }
+            if let note = state.dictateShortcutNote { Text(note).font(T.callout).foregroundStyle(P.ink) }
+            Text("Hold \(key) while you speak, then release. A tap shorter than half a second is ignored by \(kind.displayName). Esc or Stop cancels and sends nothing. Rashy never opens its own microphone for dictation; \(kind.displayName) needs Microphone, Accessibility and Input Monitoring permission.")
+                .font(T.callout).foregroundStyle(P.ink2).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func dictationStatusText(_ provider: any DictationProvider, kind: DictationProviderKind) -> String {
+        if !provider.isInstalled { return "\(kind.displayName) not found in /Applications." }
+        if provider.isRunning { return "\(kind.displayName) is installed and running." }
+        return "\(kind.displayName) is installed but not running. Rashy tries to open it when you first hold the key."
     }
 
     @ViewState var launchAtLogin = false

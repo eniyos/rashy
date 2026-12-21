@@ -29,6 +29,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     var hotkey: Hotkey?
     var stopHotkey: Hotkey?
     var openHotkey: Hotkey?
+    var dictateHotkey: Hotkey?
     /// The command box as a floating window, when the menu-bar icon cannot hold the popover.
     var commandPanel: NSPanel?
     var paletteWindow: NSPanel?
@@ -298,13 +299,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         panelWatch = []
     }
 
-    /// Talk (hold), open the command box, and the optional extra stop
-    /// shortcut, from Settings. Esc twice is separate (the input tap) and always on.
+    /// Talk (hold), open the command box, the optional extra stop shortcut
+    /// and the optional external-dictation hold shortcut, from Settings.
+    /// Esc twice is separate (the input tap) and always on.
     func registerShortcuts() {
         state.cancelListening()  // rebinding while the talk keys are held: the old key-up never arrives
+        state.cancelDictation()  // and while the dictate key is held: always release the provider's trigger
         hotkey = nil
         stopHotkey = nil
         openHotkey = nil
+        dictateHotkey = nil
+        state.dictateShortcutNote = nil
         var taken: [String] = []
         let talk = state.companion.talk
         refreshIndicator()  // the tooltip names the chosen talk shortcut
@@ -333,6 +338,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             }
         }
         state.openShortcutNote = openProblem
+        // The dictation key (id 4): only when the feature toggle is on.
+        if state.companion.dictationEnabled, let dictate = state.companion.dictate {
+            var note = DictationShortcut.problem(dictate: dictate, talk: c.talk, stop: c.stop, open: c.open,
+                                                 systemHeld: systemHolds(dictate))
+            if note == nil {
+                let d = Hotkey(id: 4, keyCode: UInt32(dictate.keyCode), modifiers: dictate.carbonModifiers,
+                               down: { [weak self] in self?.state.startDictation() },
+                               up: { [weak self] in self?.state.stopDictation() })
+                if d.registered {
+                    dictateHotkey = d
+                } else {
+                    note = DictationShortcut.problem(dictate: dictate, talk: c.talk, stop: c.stop, open: c.open,
+                                                     systemHeld: false, registered: false)
+                }
+            }
+            state.dictateShortcutNote = note
+        }
         let held = systemHolds(talk)
         state.shortcutNote = !taken.isEmpty
             ? "\(taken.joined(separator: " and ")) is already used by another app. Pick another shortcut."
@@ -340,6 +362,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     func applicationWillTerminate(_ n: Notification) {
+        state.terminateDictation()  // release a held synthetic trigger before quitting
         state.session?.close()
         state.cancelChatGPTSignIn?()  // a `codex login` still waiting stops with the app
         state.brain.stop()  // only stops a brain this app started

@@ -81,6 +81,22 @@ public struct SessionConfig {
     public init() {}
 }
 
+/// The frontmost app as the brain sees it (name, bundle id, pid).
+public struct FrontmostInfo: Equatable, Sendable {
+    public var name: String?
+    public var bundle: String?
+    public var pid: pid_t?
+    public init(name: String? = nil, bundle: String? = nil, pid: pid_t? = nil) {
+        self.name = name
+        self.bundle = bundle
+        self.pid = pid
+    }
+
+    public static func running(_ app: NSRunningApplication) -> FrontmostInfo {
+        FrontmostInfo(name: app.localizedName, bundle: app.bundleIdentifier, pid: app.processIdentifier)
+    }
+}
+
 /// Where Guide showed something, in global points (for logs and tests).
 public struct GuideMark: Equatable, Sendable {
     public var kind: String  // point | clear | a draw shape (box, circle, arrow, step, answer...)
@@ -776,6 +792,23 @@ public final class ClientSession {
         send(EventType.inputTextAppend, InputTextAppend(text: text, replay: replay ? true : nil))
     }
 
+    /// A finished transcript from an external dictation app: the same wire
+    /// path as an on-device push-to-talk transcript (`spoken: true`, no
+    /// replay, no pointer). The brain handles it as heard speech and starts
+    /// the task as the user's own. Queued until the brain has proved itself
+    /// when a session is not ready yet.
+    public func sendSpokenText(_ text: String) {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return }
+        resumeInput()
+        let payload = InputTextAppend(text: t, spoken: true)
+        if mayTalk {
+            send(EventType.inputTextAppend, payload)
+        } else {
+            pendingSpeechText.append(payload)
+        }
+    }
+
     public func sendAudio(_ chunk: Data, seq: UInt32) {
         // Keep this push to talk's copy on this Mac first: the brain may still
         // be starting, and Apple-only speech never sends audio anywhere.
@@ -1305,6 +1338,16 @@ public final class ClientSession {
         config.sendsMicrophone && (microphoneOpen?() ?? (live != nil))
     }
 
+    /// The live front app for client.state (tests replace it). `nil` = unknown.
+    public var frontApp: () -> FrontmostInfo? = {
+        guard let f = Apps.frontmost else { return nil }
+        return FrontmostInfo.running(f)
+    }
+    /// While Rashy's dictation capture panel is in front, the app the user
+    /// was in before it: reported to the brain instead of Rashy itself.
+    /// Non-nil means "use this source"; clear it once the panel closes.
+    public var frontmostOverride: (() -> FrontmostInfo?)?
+
     /// The frontmost app name the brain may see (it goes into the planner's
     /// context): in Private mode only the target's own name, never another
     /// app's; on the whole screen, whichever app is in front.
@@ -1437,7 +1480,12 @@ public final class ClientSession {
         // A capture issue still goes out during a task, so the brain learns
         // frames are unavailable while it waits.
         guard !busy || force || issueChanged else { return }
-        let front = Apps.frontmost
+        let front: FrontmostInfo?
+        if let override = frontmostOverride {
+            front = override()
+        } else {
+            front = frontApp()
+        }
         let p = Displays.pointer
         if issueChanged {
             captureIssueReported = true
@@ -1445,7 +1493,7 @@ public final class ClientSession {
             events.capture(issue)
         }
         let targetPID = config.targetApp.flatMap { t in capturer?.bound?.pid ?? ScreenCapturer.targetProcess(t)?.processIdentifier }
-        let frontName = Self.reportedFrontmost(name: front?.localizedName, pid: front?.processIdentifier,
+        let frontName = Self.reportedFrontmost(name: front?.name, pid: front?.pid,
                                                hasTarget: config.isPrivate, targetPID: targetPID)
         // What Space or Return would press, for the brain's safety gate: read
         // only from the app AX may read (the target, else the frontmost app),
@@ -1463,9 +1511,9 @@ public final class ClientSession {
         // the safety gate lets Return in a text area run only in a short list
         // of editor apps it names.
         s.frontmost_bundle = Self.reportedBundle(
-            Self.reportedFrontmost(name: front?.bundleIdentifier, pid: front?.processIdentifier,
+            Self.reportedFrontmost(name: front?.bundle, pid: front?.pid,
                                    hasTarget: config.isPrivate, targetPID: targetPID),
-            frontPID: front?.processIdentifier, keysPID: executor.targetPID(at: nil))
+            frontPID: front?.pid, keysPID: executor.targetPID(at: nil))
         // While the screen itself cannot be captured, its state is the reason;
         // a password-field hold from before the lock is not reported on top.
         s.frames_held = issue == nil ? framesHeld?.why.rawValue : nil
@@ -1992,10 +2040,14 @@ public final class ClientSession {
     /// Release held keys and buttons if the process dies with them down.
     func installCrashRelease() {
         ClientSession.current = self
-        atexit { ClientSession.current?.executor.releaseAll() }
+        atexit {
+            ClientSession.current?.executor.releaseAll()
+            CGEventDictationKeyPoster.current?.releaseHeld()
+        }
         for sig in [SIGINT, SIGTERM, SIGHUP] {
             signal(sig) { s in
                 ClientSession.current?.executor.releaseAll()
+                CGEventDictationKeyPoster.current?.releaseHeld()
                 signal(s, SIG_DFL)
                 raise(s)
             }
