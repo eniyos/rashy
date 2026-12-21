@@ -1174,11 +1174,13 @@ class Session:
                 text, last_scroll=self.last_scroll, now=self.clock.now(), platform=self.platform, app=app
             )
             if intent is not None:
-                if intent.kind == "type" and self._typing_focus() is None:
-                    # No known typing box has focus: the planner finds and
-                    # clicks one (or says honestly that none is visible). Text
-                    # the gate's rules already refuse stays instant so it is
-                    # still denied without a model call.
+                if intent.kind == "type" and self.state_t and self._typing_focus() is None:
+                    # A reporting client's focus is not a typing box: the
+                    # planner finds and clicks one (or says honestly that none
+                    # is visible). Without any client state yet (replay or a
+                    # synthetic session) the deterministic instant path stays.
+                    # Text the gate's rules already refuse stays instant so it
+                    # is still denied without a model call.
                     cmd = parse_line("type " + quote(intent.text))
                     if not isinstance(cmd, Command) or SafetyGate(platform=self.platform).rule_check(cmd) is None:
                         intent = None
