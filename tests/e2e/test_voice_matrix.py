@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -181,7 +182,14 @@ def test_background_youtube_cases_follow_the_platform_default_browser(browser):
         case = next(c for c in CASES if c.id == cid)
         result = run_case(case, default_browser=browser)
         assert result["status"] == "PASS", (cid, browser, result["failure"])
-        hit = next((app for app, _ in result["mac"]["navigations"] if "youtube.com" in _), None)
+        hit = next(
+            (
+                app
+                for app, url in result["mac"]["navigations"]
+                if (urlsplit(url).hostname or "").lower() == "www.youtube.com"
+            ),
+            None,
+        )
         assert hit == browser, (cid, hit, result["mac"]["navigations"])
 
 
