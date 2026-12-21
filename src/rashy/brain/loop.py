@@ -153,15 +153,19 @@ CAPTURE_ISSUE_TEXT = {
         "Screen & System Audio Recording, turn on Rashy, then try again."
     ),
     "frames_missing": (
-        "Rashy isn't receiving screen frames from the app. If your Mac is locked or asleep, unlock it and try "
-        "again; otherwise allow Screen Recording for Rashy in System Settings > Privacy & Security > "
-        "Screen & System Audio Recording."
+        "Rashy isn't receiving screen frames from the app. If your Mac is locked or asleep, unlock it and wake the "
+        "display and try again; otherwise reconnect Rashy."
+    ),
+    "capture_start_failed": (
+        "Rashy couldn't start capturing the screen. Unlock or wake your Mac and try again; if it still fails, "
+        "reconnect Rashy."
     ),
 }
-# Kept for clients that report no reason and for a CLI brain without a client.
+# Kept for clients that report no reason and for a CLI brain without a client:
+# never asserts a missing permission the brain cannot see.
 NO_FRAMES_ERROR = (
-    "no frames captured (Screen Recording permission? The Mac app also holds frames while Accessibility is off "
-    "or a focused password field cannot be hidden)"
+    "no screen frame yet — is the screen locked or asleep? Unlock or wake your Mac and try again; if it still "
+    "fails, reconnect Rashy."
 )
 
 

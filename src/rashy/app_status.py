@@ -78,6 +78,7 @@ CAPTURE_WORDS = {
     "no_display": "NO DISPLAY",
     "screen_recording": "MISSING (Screen Recording off)",
     "frames_missing": "NO FRAMES ARRIVING",
+    "capture_start_failed": "FAILED TO START",
 }
 
 CAPTURE_FIXES = {
@@ -89,8 +90,12 @@ CAPTURE_FIXES = {
         f"{SETTINGS} > Screen & System Audio Recording, turn on Rashy (not this terminal), then quit and reopen Rashy."
     ),
     "frames_missing": (
-        "Rashy.app is not receiving screen frames. If the Mac is locked or asleep, unlock it and try again; "
-        f"otherwise check Screen Recording for Rashy in {SETTINGS} > Screen & System Audio Recording."
+        "Rashy.app is not receiving screen frames. If the Mac is locked or asleep, unlock it and wake the display "
+        "and try again; otherwise reconnect Rashy."
+    ),
+    "capture_start_failed": (
+        "Rashy.app could not start screen capture. Unlock or wake your Mac and try again; if it still fails, "
+        "reconnect Rashy."
     ),
 }
 
@@ -127,9 +132,16 @@ def report(status: dict | None, app: Path | None, now: float | None = None) -> t
         )
     elif issue == "screen_recording":
         fixes.append(CAPTURE_FIXES["screen_recording"])
-    if issue and issue not in ("screen_recording", "screen_locked", "display_asleep", "no_display", "frames_missing"):
+    if issue and issue not in (
+        "screen_recording",
+        "screen_locked",
+        "display_asleep",
+        "no_display",
+        "frames_missing",
+        "capture_start_failed",
+    ):
         fixes.append(f"Rashy.app cannot capture the screen: {issue}.")
-    elif issue in ("screen_locked", "display_asleep", "no_display", "frames_missing"):
+    elif issue in ("screen_locked", "display_asleep", "no_display", "frames_missing", "capture_start_failed"):
         fixes.append(CAPTURE_FIXES[issue])
     if not status["accessibility"]:
         fixes.append(

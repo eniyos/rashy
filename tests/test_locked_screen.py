@@ -21,6 +21,9 @@ from test_server import ack, client, frame, send, until
 
 LOCKED = "screen_locked"
 LOCKED_MESSAGE = "Your Mac's screen is locked. Unlock your Mac and try again."
+START_FAILED = "capture_start_failed"
+START_FAILED_MESSAGE = "Rashy couldn't start capturing the screen. Unlock or wake your Mac and try again; if it still fails, reconnect Rashy."
+NO_REASON_PREFIX = "no screen frame yet — is the screen locked or asleep?"
 
 
 async def state(ws, **extra):
@@ -96,6 +99,7 @@ def test_a_malformed_capture_reason_rejects_the_whole_report():
         ("no_display", "No display is available to capture. Connect a display and try again."),
         ("screen_recording", "Rashy needs Screen Recording to act."),
         ("frames_missing", "Rashy isn't receiving screen frames from the app."),
+        (START_FAILED, "Rashy couldn't start capturing the screen."),
     ],
 )
 def test_instant_no_frames_names_the_client_reason(reason, expected):
@@ -107,7 +111,7 @@ def test_instant_no_frames_names_the_client_reason(reason, expected):
             assert event["data"]["code"] == "instant"
             assert expected in event["data"]["message"]
             assert not [e for e in events if e["type"] == "computer.commands"]
-            if reason == LOCKED:
+            if reason != "screen_recording":
                 assert "Screen Recording" not in event["data"]["message"]
             await asyncio.wait_for(s.job, 1)
 
@@ -124,7 +128,22 @@ def test_instant_without_a_client_reason_keeps_the_old_message():
             s.ring.wait_first = no_frames  # old client, no reason, no frames
             await send(ws, "input.text.append", text="open notes")
             event, _ = await until_event(ws, lambda e: e["type"] == "error", timeout=1.5)
-            assert event["data"]["message"] == "No screen frame yet: Rashy needs Screen Recording to act."
+            message = event["data"]["message"]
+            assert message.startswith(NO_REASON_PREFIX)
+            assert "Screen Recording" not in message
+            await asyncio.wait_for(s.job, 1)
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("reason", [LOCKED, "display_asleep", "no_display", "frames_missing", START_FAILED])
+def test_instant_with_a_client_reason_never_mentions_screen_recording(reason):
+    async def run():
+        async with client("background", with_frame=False) as (ws, s):
+            await state(ws, frames_unavailable=reason)
+            await send(ws, "input.text.append", text="open notes")
+            event, _ = await until_event(ws, lambda e: e["type"] == "error", timeout=1.5)
+            assert "Screen Recording" not in event["data"]["message"]
             await asyncio.wait_for(s.job, 1)
 
     asyncio.run(run())
@@ -167,8 +186,33 @@ def test_planner_without_a_client_reason_keeps_the_old_message(monkeypatch):
             await send(ws, "input.text.append", text="take a screenshot")
             event, _ = await until_event(ws, lambda e: e["type"] == "error", timeout=2)
             message = event["data"]["message"]
-            assert message.startswith("Task failed: no frames captured (Screen Recording permission?")
+            assert message.startswith("Task failed: " + NO_REASON_PREFIX)
+            assert "Screen Recording" not in message
             assert provider.calls == []
+            await asyncio.wait_for(s.job, 1)
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("reason", [LOCKED, "display_asleep", "no_display", "frames_missing", START_FAILED])
+def test_planner_with_a_client_reason_names_it_and_never_blames_screen_recording(monkeypatch, reason):
+    provider = FakeProvider(script=('done "unexpected"\n',))
+    monkeypatch.setattr("rashy.server.session.get_provider", lambda *_: provider)
+
+    async def run():
+        async with client("dry-run", with_frame=False) as (ws, s):
+            await state(ws, frames_unavailable=reason)
+            await send(ws, "input.text.append", text="take a screenshot")
+            event, events = await until_event(
+                ws,
+                lambda e: e["type"] == "error" or (e["type"] == "task.updated" and e["data"].get("state") == "stopped"),
+                timeout=2,
+            )
+            message = event["data"]["message"]
+            assert message == "Task failed: " + capture_issue_text(reason)
+            assert "Screen Recording" not in message
+            assert provider.calls == []
+            assert not [e for e in events if e["type"] == "computer.commands"]
             await asyncio.wait_for(s.job, 1)
 
     asyncio.run(run())
@@ -205,13 +249,17 @@ def test_unlocking_and_new_frames_run_requests_again():
 
 def test_reason_texts_and_fallbacks():
     assert capture_issue_text(LOCKED) == LOCKED_MESSAGE
+    assert capture_issue_text(START_FAILED) == START_FAILED_MESSAGE
+    assert "Screen Recording" not in START_FAILED_MESSAGE
     assert capture_issue_text(None) is None
     assert (
         capture_issue_text("future_reason")
         == "The app cannot send screen frames (future_reason); check the Mac and try again."
     )
     assert no_frames_error(LOCKED) == LOCKED_MESSAGE
-    assert no_frames_error(None).startswith("no frames captured (Screen Recording permission?")
+    assert no_frames_error(START_FAILED) == START_FAILED_MESSAGE
+    assert no_frames_error(None).startswith(NO_REASON_PREFIX)
+    assert "Screen Recording" not in no_frames_error(None)
 
 
 def test_protocol_schema_accepts_frames_unavailable_backward_compatibly():
@@ -223,6 +271,7 @@ def test_protocol_schema_accepts_frames_unavailable_backward_compatibly():
     old = {"held": [], "pointer": {"x": 1, "y": 1}}
     assert not errors(envelope("client.state", old))
     assert not errors(envelope("client.state", {**old, "frames_unavailable": LOCKED}))
+    assert not errors(envelope("client.state", {**old, "frames_unavailable": START_FAILED}))
     assert errors(envelope("client.state", {**old, "frames_unavailable": "x" * 201}))
 
 
@@ -243,6 +292,27 @@ def test_doctor_surfaces_capture_issue_instead_of_false_all_clear():
     lines, fixes = app_status.report(status, None, now=1_800_000_000.0)
     assert any("Capture" in line and "LOCKED" in line for line in lines)
     assert fixes == ["Rashy.app cannot see the screen: the Mac's screen is locked. Unlock your Mac and try again."]
+
+
+def test_doctor_surfaces_capture_start_failure():
+    status = {
+        "version": 1,
+        "checked_at": "2027-01-15T07:57:00Z",
+        "app_path": "/Applications/Rashy.app",
+        "screen_recording": True,
+        "screen_frames_seen": False,
+        "capture_issue": START_FAILED,
+        "accessibility": True,
+        "microphone": "allowed",
+        "model_key": "saved",
+        "provider": "OpenAI",
+        "problems": ["capture-start-failed"],
+    }
+    lines, fixes = app_status.report(status, None, now=1_800_000_000.0)
+    assert any("Capture" in line and "FAILED TO START" in line for line in lines)
+    assert fixes == [
+        "Rashy.app could not start screen capture. Unlock or wake your Mac and try again; if it still fails, reconnect Rashy."
+    ]
 
 
 def test_fresh_refuses_a_stale_frame_when_the_screen_cannot_send_frames():
