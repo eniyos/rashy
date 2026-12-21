@@ -100,7 +100,8 @@ def _sweep(say) -> None:
                 label = f"{name} {prefix!a} + {unit!a}"
                 say(f"case {label}")
                 start = time.perf_counter()
-                aborted = next((n for n in DATA["sizes"] if _ms(check, prefix + unit * n, 1) > ABORT_MS), None)
+                # A single run can pause on a loaded CI runner; an exponential case stays slow every run.
+                aborted = next((n for n in DATA["sizes"] if _ms(check, prefix + unit * n, 3) > ABORT_MS), None)
                 if aborted is not None:
                     say(f"slow {label} x {aborted}: over {ABORT_MS} ms")
                     continue

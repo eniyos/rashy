@@ -25,6 +25,11 @@ from ws_test_server import APP_OWNER_TOKEN, owner_fields, socket_dir, ws_connect
 from test_instant import NoNetwork
 
 
+@pytest.fixture(autouse=True)
+def _mac(monkeypatch):
+    as_brain_host(monkeypatch, "macos")
+
+
 def mac(text, **kw):
     return instant.match(text, platform="macos", mode="drive", **kw)
 
@@ -457,6 +462,7 @@ async def client(mode="drive", *, capabilities=("open.browser",)):
                 modes=["dry-run", "background", "drive"],
                 drive_consent=True,
                 capabilities=list(capabilities),
+                platform="macos",
                 **owner_fields(),
                 displays=[dict(id=7, width_pt=1280, height_pt=800, scale=1, origin=[0, 0])],
             )

@@ -355,7 +355,7 @@ def test_existing_guidance_is_preserved_alongside_the_doctrine():
         assert needle in prompt, needle
     assert NO_ELEMENTS_NOTE in prompt
     assert DRAW_IN_APP in prompt
-    assert prompt_module.SYSTEM_PROMPT == system_prompt(platform="macos")
+    assert prompt_module.SYSTEM_PROMPT == system_prompt()
 
 
 @pytest.mark.parametrize("platform", ["macos", "windows", "linux"])
