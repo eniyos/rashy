@@ -72,7 +72,7 @@ import Testing
 
     @Test func capturePanelOverrideMasksRashyWithThePreviousApp() throws {
         let (s, sent) = session()
-        s.frontApp = { FrontmostInfo(name: "Rashy", bundle: "ai.rashy.app", pid: 42) }
+        s.frontApp = { FrontmostInfo(name: "Rashy", bundle: Identity.bundleID, pid: 42) }
         s.frontmostOverride = { FrontmostInfo(name: "Safari", bundle: "com.apple.Safari", pid: 77) }
         s.publishState(force: true, readFocus: false)
         let masked = try #require(sent().last { $0.type == EventType.clientState })
@@ -87,7 +87,7 @@ import Testing
 
     @Test func anOverrideReturningNilDoesNotFallBackToRashy() throws {
         let (s, sent) = session()
-        s.frontApp = { FrontmostInfo(name: "Rashy", bundle: "ai.rashy.app", pid: 42) }
+        s.frontApp = { FrontmostInfo(name: "Rashy", bundle: Identity.bundleID, pid: 42) }
         s.frontmostOverride = { nil }
         s.publishState(force: true, readFocus: false)
         let masked = try #require(sent().last { $0.type == EventType.clientState })

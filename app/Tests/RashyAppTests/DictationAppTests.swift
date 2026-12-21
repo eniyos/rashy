@@ -139,7 +139,7 @@ private func connectedSession(_ state: AppState) -> (ClientSession, () -> [Envel
         #expect(session.frontmostOverride?()?.name == "Safari")
 
         // While the panel is key, the brain sees the previous app, never Rashy.
-        session.frontApp = { FrontmostInfo(name: "Rashy", bundle: "ai.rashy.app", pid: 42) }
+        session.frontApp = { FrontmostInfo(name: "Rashy", bundle: Identity.bundleID, pid: 42) }
         session.publishState(force: true, readFocus: false)
         #expect(sent().last { $0.type == EventType.clientState }?.data["frontmost_app"]?.string == "Safari")
     }
