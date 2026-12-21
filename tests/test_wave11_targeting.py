@@ -425,6 +425,13 @@ async def _wait_serial(s, n, timeout=4):
             await asyncio.sleep(0.01)
 
 
+async def _next_clock_tick(s):
+    """Wait for the session clock to advance a tick (Windows monotonic steps ~15.6 ms)."""
+    tick = s.clock.now()
+    while s.clock.now() <= tick:
+        await asyncio.sleep(0.001)
+
+
 def test_instant_type_stays_instant_after_a_brain_dropped_stale_click(monkeypatch):
     """te4: a planner click dropped on the brain side (stale frame) consumed a
     command id the client never saw. The client's exported focus report named
@@ -463,6 +470,7 @@ def test_instant_type_stays_instant_after_a_brain_dropped_stale_click(monkeypatc
 
             # 3) the user is back in the same TextEdit text area and the client
             #    reports the same focus with its last received command id.
+            await _next_clock_tick(s)
             await mac.frame("green")
             await mac.send_state(after_cmd=type_cmd)
             await asyncio.sleep(0.08)
@@ -510,6 +518,7 @@ def test_instant_type_stays_instant_after_a_client_refused_stale_click(monkeypat
             stopped2 = await task2
             assert stopped2["state"] == "stopped"
 
+            await _next_clock_tick(s)
             await mac.frame("green")
             await mac.send_state(after_cmd=type_cmd)
             await asyncio.sleep(0.08)
