@@ -506,6 +506,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
 enum AppWindows {
     static func make(_ name: String, state: AppState, pane: SettingsView.Pane? = nil,
+                     companionScrollToBottom: Bool = false,
                      onboardingDone: @escaping () -> Void = {}) -> NSWindow {
         let view: AnyView
         var style: NSWindow.StyleMask = [.titled, .closable, .miniaturizable]
@@ -521,7 +522,8 @@ enum AppWindows {
             view = AnyView(OnboardingView(state: state, flow: flow, finish: onboardingDone))
             style.insert(.fullSizeContentView)
         case "settings":
-            view = AnyView(SettingsView(state: state, pane: pane ?? .general))
+            view = AnyView(SettingsView(state: state, pane: pane ?? .general,
+                                        companionScrollToBottom: companionScrollToBottom))
             title = "Settings"
             style.insert(.fullSizeContentView)
         case "history":

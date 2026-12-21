@@ -47,4 +47,19 @@ import Testing
         #expect(state.companionCharacter == .luffy)
         #expect(state.overlay.model.character == .luffy)
     }
+
+    @Test func companionHasItsOwnSidebarPaneInSettings() {
+        #expect(SettingsView.Pane.allCases.map(\.rawValue) ==
+            ["General", "Companion", "Voice", "Models", "Safety", "Shortcuts", "Privacy", "About"])
+        let pane = SettingsView.Pane.companion
+        #expect(pane.id == "Companion")
+        #expect(pane.icon.symbol == "sparkles")
+    }
+
+    @Test func marketplaceTagsAndThemesCoverEveryCharacter() {
+        #expect(CursorCharacter.luffy.tags == ["Classic", "Default"])
+        #expect(CursorCharacter.originals.allSatisfy { $0.tags == ["Original"] })
+        #expect(Set(CursorCharacter.allCases.map(\.theme)).count == CursorCharacter.allCases.count)
+        #expect(CursorCharacter.allCases.allSatisfy { !$0.theme.isEmpty && !$0.blurb.isEmpty })
+    }
 }

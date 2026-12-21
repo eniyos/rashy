@@ -100,8 +100,20 @@ enum Shots {
             w.contentView = host
         case "settings-safety":
             w = AppWindows.make("settings", state: state, pane: .safety)
-        case "settings-general", "settings-companion":
+        case "settings-general":
             w = AppWindows.make("settings", state: state, pane: .general)
+        case "settings-companion":
+            w = AppWindows.make("settings", state: state, pane: .companion)
+        case "settings-companion-scrolled":
+            w = AppWindows.make("settings", state: state, pane: .companion, companionScrollToBottom: true)
+        case "companion-marketplace-narrow":
+            // The marketplace alone in a narrow window: proves the adaptive
+            // grid drops to one column and no card or label truncates.
+            let controller = NSHostingController(rootView: CompanionMarketplaceView(state: state).background(P.surface))
+            w = NSWindow(contentViewController: controller)
+            w.styleMask = [.titled, .closable]
+            w.title = "Companion"
+            w.setContentSize(NSSize(width: 360, height: 640))
         case "companion":
             // The buddy-state strip, drawn from the same view the overlay
             // demo's sheet uses. OverlayDemo itself is a live window over a

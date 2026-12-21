@@ -153,7 +153,7 @@ import Testing
         for character in CursorCharacter.allCases {
             let entry = try #require(manifest.characters[character.rawValue], "manifest missing \(character.rawValue)")
             #expect(entry.name == character.name)
-            #expect(entry.theme?.isEmpty == false)
+            #expect(entry.theme == character.theme)
             #expect(entry.origin == (character == .luffy ? "supplied-ani" : "original"))
             let provenance = entry.provenance.lowercased()
             if character == .luffy {

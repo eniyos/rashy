@@ -47,8 +47,9 @@ drawn with SwiftUI's `.interpolation(.none)` at 32 pt, so Retina screens show
 ## Original companions added alongside Lufy
 
 Four original pixel-art companions (Pip, Mochi, Fenn and Nori) now live in the
-same resources folder and are pickable in Settings > General > Companion; Lufy
-remains the default. They are not derived from the `.ani` files above: see
+same resources folder and are pickable in the Settings > Companion marketplace
+(the Companion pane in the settings sidebar); Lufy remains the default. They
+are not derived from the `.ani` files above: see
 `COMPANIONS.md` in this folder for their roster, hotspots, provenance (original
 art drawn in-repo for Rashy, no third-party licence) and the deterministic
 generator (`app/scripts/generate_companion_cursors.py`).

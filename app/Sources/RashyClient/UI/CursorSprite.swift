@@ -3,9 +3,9 @@ import CoreGraphics
 import ImageIO
 import SwiftUI
 
-/// The companion characters offered in Settings > General. Lufy is the
-/// user-supplied cursor pack the companion started with and stays the
-/// default; the four originals are Rashy's own pixel art in the same
+/// The companion characters offered in the Settings > Companion marketplace.
+/// Lufy is the user-supplied cursor pack the companion started with and stays
+/// the default; the four originals are Rashy's own pixel art in the same
 /// three-face format (drawn in app/scripts/generate_companion_cursors.py,
 /// with their facts recorded in Resources/Cursors/manifest.json).
 public enum CursorCharacter: String, CaseIterable, Sendable, Hashable, Identifiable {
@@ -17,7 +17,7 @@ public enum CursorCharacter: String, CaseIterable, Sendable, Hashable, Identifia
 
     public var id: String { rawValue }
 
-    /// Name shown in the character picker.
+    /// Name shown in the companion marketplace.
     public var name: String {
         switch self {
         case .luffy: return "Lufy"
@@ -28,15 +28,32 @@ public enum CursorCharacter: String, CaseIterable, Sendable, Hashable, Identifia
         }
     }
 
-    /// One line describing the character under the picker.
+    /// One line describing the character in the marketplace.
     public var blurb: String {
         switch self {
-        case .luffy: return "The original supplied cursor pack (default)."
+        case .luffy: return "The classic supplied cursor pack that started it all (and still the default)."
         case .pip: return "A cheerful mint robot with a glowing antenna and a cyan pointer arrow."
         case .mochi: return "A round pink bunny with a strawberry clip and an oversized pencil."
         case .fenn: return "An amber fox in a violet star hat with a sparkling wand."
         case .nori: return "A night-blue owl with a golden crescent moon."
         }
+    }
+
+    /// Short theme label, matching the manifest's `theme` fact.
+    public var theme: String {
+        switch self {
+        case .luffy: return "Original supplied cursor pack"
+        case .pip: return "Mint robot"
+        case .mochi: return "Strawberry bunny"
+        case .fenn: return "Fox wizard"
+        case .nori: return "Moon owl"
+        }
+    }
+
+    /// Marketplace tags: Lufy is the classic supplied pack and factory default;
+    /// the rest are Rashy originals.
+    public var tags: [String] {
+        self == .luffy ? ["Classic", "Default"] : ["Original"]
     }
 
     /// The four companions drawn for Rashy, in roster order.

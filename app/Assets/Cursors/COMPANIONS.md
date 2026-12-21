@@ -1,9 +1,12 @@
 # Original companion characters
 
 Alongside the supplied Lufy cursor pack (see `README.md` in this folder), the
-Mac app ships four original pixel-art companions the user can pick in
-**Settings > General > Companion**. **Lufy stays the default**, so an existing
-install looks unchanged until someone switches.
+Mac app ships four original pixel-art companions in the **Settings >
+Companion** marketplace (the Companion pane in the left sidebar). The
+in-use companion gets a live-preview hero, and every character has a card
+showing its resting, acting and thinking poses and an explicit **Use** button.
+**Lufy stays the default**, so an existing install looks unchanged until
+someone switches.
 
 These four are **original art drawn in-repo for Rashy** by
 `app/scripts/generate_companion_cursors.py` (pixel grids and palettes are

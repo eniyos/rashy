@@ -2,14 +2,15 @@ import RashyClient
 import RashyCore
 import SwiftUI
 
-/// Settings: 700 x 520, sidebar + grouped forms.
+/// Settings: 700 x 520, sidebar + grouped forms and the Companion marketplace.
 struct SettingsView: View {
     enum Pane: String, CaseIterable, Identifiable {
-        case general = "General", voice = "Voice", models = "Models", safety = "Safety", shortcuts = "Shortcuts", privacy = "Privacy", about = "About"
+        case general = "General", companion = "Companion", voice = "Voice", models = "Models", safety = "Safety", shortcuts = "Shortcuts", privacy = "Privacy", about = "About"
         var id: String { rawValue }
         var icon: (symbol: String, fill: Color, ink: Color) {
             switch self {
             case .general: return ("gearshape.fill", P.ink2, P.surface)
+            case .companion: return ("sparkles", P.hold, P.onAlert)
             case .voice: return ("mic.fill", P.canopy, P.onAction)
             case .models: return ("cpu", P.canopy, P.onAction)
             case .safety: return ("shield.fill", P.hold, P.onAlert)
@@ -22,6 +23,7 @@ struct SettingsView: View {
 
     @ObservedObject var state: AppState
     @ViewState var pane: Pane? = .general
+    var companionScrollToBottom = false
     @StateObject var mic = MicrophonePermission()
     @StateObject var appNotes = AppNotesModel()
     @ViewState var noteApp = ""
@@ -52,6 +54,7 @@ struct SettingsView: View {
             Group {
                 switch pane ?? .general {
                 case .general: general
+                case .companion: CompanionMarketplaceView(state: state, scrollToBottom: companionScrollToBottom)
                 case .models: models
                 case .safety: safety
                 case .privacy: privacy
@@ -67,7 +70,8 @@ struct SettingsView: View {
             .safeAreaInset(edge: .top, spacing: 0) {
                 Text((pane ?? .general).rawValue).font(T.title).foregroundStyle(P.ink)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 20).padding(.top, 14)
+                    .padding(.horizontal, 20).padding(.top, 14).padding(.bottom, 4)
+                    .background(P.surface)
             }
         }
         .tint(P.canopy)
@@ -93,7 +97,6 @@ struct SettingsView: View {
                 }
                 Toggle("Show the companion", isOn: $state.showBuddy)
                 Toggle("Follow my cursor when idle", isOn: $state.followCursor)
-                CompanionPicker(selected: $state.companionCharacter)
                 Toggle("Show Rashy in the Dock", isOn: $state.showInDock)
             }
             Section(header: FormHeader("Drawing on screen")) {
@@ -748,56 +751,3 @@ struct SettingsView: View {
     }
 }
 
-/// Settings > General: the companion character swatches (preview + name).
-/// Lufy stays the default; the picked character drives every sprite.
-struct CompanionPicker: View {
-    @Binding var selected: CursorCharacter
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Companion").font(T.body).foregroundStyle(P.ink)
-            HStack(spacing: 8) {
-                ForEach(CursorCharacter.allCases) { character in
-                    CompanionSwatch(character: character, selected: character == selected) {
-                        selected = character
-                    }
-                }
-            }
-            Text(selected.blurb).font(T.callout).foregroundStyle(P.ink2)
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Companion character")
-    }
-}
-
-private struct CompanionSwatch: View {
-    let character: CursorCharacter
-    let selected: Bool
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            VStack(spacing: 4) {
-                CursorSpriteView(state: .idle, time: 0, reduceMotion: true, character: character)
-                Text(character.name).font(T.caption).foregroundStyle(P.ink).lineLimit(1)
-            }
-            .frame(width: 68, height: 64)
-            .background(selected ? P.canopySoft : P.elevated)
-            .overlay(Rectangle().stroke(selected ? P.canopy : P.hairline, lineWidth: selected ? 2 : 1))
-            .overlay(alignment: .topTrailing) {
-                if selected {
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: 12, weight: .bold)).foregroundStyle(P.onAction)
-                        .background(Circle().fill(P.canopy))
-                        .padding(3)
-                }
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help(character.blurb)
-        .accessibilityLabel("\(character.name) companion")
-        .accessibilityHint(character.blurb)
-        .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-}
