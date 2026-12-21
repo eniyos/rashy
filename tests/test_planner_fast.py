@@ -69,13 +69,22 @@ def test_turn_after_a_focus_moving_line_still_waits(monkeypatch):
     assert time.monotonic() - started >= 0.1
 
 
-def test_planner_prompt_stays_under_6000_chars():
+def test_planner_prompt_stays_under_10000_chars():
+    # Wave 10's 6,000-char cap was set before the user's operating manual was
+    # encoded as planner doctrine (RASH-55, ~4.6k chars of playbook + safety
+    # rules); the Wave 13 integration agreed hard cap for the default prompt
+    # is 10,000 chars. Optional capability notes (elements, pointer,
+    # open_browser, draw_visible) are appended only for clients that use them
+    # and stay under a 12,000-char ceiling.
     from rashy.brain.prompt import system_prompt
 
     for platform in ("macos", "windows", "linux"):
+        prompt = system_prompt(platform=platform, app_client=True)
+        assert len(prompt) <= 10_000, (platform, len(prompt))
+    for platform in ("macos", "windows", "linux"):
         prompt = system_prompt(platform=platform, app_client=True, open_browser=True, draw_visible=True)
-        assert len(prompt) <= 6000, (platform, len(prompt))
-    assert len(system_prompt(platform="macos", app_client=True)) <= 6000
+        assert len(prompt) <= 12_000, (platform, len(prompt))
+    assert len(system_prompt(platform="macos", app_client=True)) <= 10_000
 
 
 def test_context_keeps_only_recent_confirmed_feedback_and_transcript():
