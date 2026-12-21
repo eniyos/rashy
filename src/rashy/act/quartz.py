@@ -12,6 +12,27 @@ from .events import OSEvent
 
 OUR_TAG = 0x05C7D1FE  # "rashy" marker in kCGEventSourceUserData
 
+UNICODE_LIMIT = 20  # CGEventKeyboardSetUnicodeString takes up to 20 UTF-16 units
+
+
+def split_utf16(text: str, limit: int = UNICODE_LIMIT) -> list[str]:
+    """Split text so no piece exceeds `limit` UTF-16 code units, never cutting a code point."""
+    if limit < 2:
+        raise ValueError("limit must be at least 2 UTF-16 code units")
+    chunks: list[str] = []
+    current = ""
+    units = 0
+    for ch in text:
+        width = 2 if ord(ch) > 0xFFFF else 1
+        if units + width > limit and current:
+            chunks.append(current)
+            current, units = "", 0
+        current += ch
+        units += width
+    if current or not chunks:
+        chunks.append(current)
+    return chunks
+
 
 class QuartzBackend:
     name = "quartz"
@@ -148,11 +169,12 @@ class QuartzBackend:
                 self.down_flags.pop(e.key, None)
             return
         if e.kind == "unicode":
-            for down in (True, False):
-                ev = Q.CGEventCreateKeyboardEvent(self.source, 0, down)
-                Q.CGEventKeyboardSetUnicodeString(ev, len(e.text.encode("utf-16-le")) // 2, e.text)
-                self._post(ev, e.flags)
-            time.sleep(0.004)
+            for chunk in split_utf16(e.text or ""):
+                for down in (True, False):
+                    ev = Q.CGEventCreateKeyboardEvent(self.source, 0, down)
+                    Q.CGEventKeyboardSetUnicodeString(ev, len(chunk.encode("utf-16-le")) // 2, chunk)
+                    self._post(ev, e.flags)
+                time.sleep(0.004)
             return
         if e.kind == "scroll":
             ev = Q.CGEventCreateScrollWheelEvent(self.source, Q.kCGScrollEventUnitLine, 2, e.dy, e.dx)
