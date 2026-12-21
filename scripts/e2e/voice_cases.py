@@ -413,6 +413,21 @@ def check_open_music_app(m: HeadlessMac, o: Outcome) -> str | None:
     )
 
 
+def check_open_music_folder(m: HeadlessMac, o: Outcome) -> str | None:
+    return _all(
+        _instant(o),
+        None
+        if m.opens == ["folder:Music"]
+        else f"Music folder did not open as a folder (opens={m.opens}, running={sorted(m.running)}, errors={o.errors})",
+        None
+        if "Music" not in m.running
+        else f"Music.app was launched instead of the folder (running={sorted(m.running)})",
+        None if m.finder_window == "Music" else f"Finder did not show the Music folder (finder_window={m.finder_window!r})",
+        _done(o),
+        _no_errors(o),
+    )
+
+
 def check_scroll_down(m: HeadlessMac, o: Outcome) -> str | None:
     tab = (m.tabs.get("Safari") or [None])[-1]
     moved = bool(m.scrolls) and tab is not None and tab.scroll_y > 0
@@ -680,6 +695,14 @@ CASES: tuple[Case, ...] = (
         "instant: open the Music app (Music.app), not the ~/Music folder",
         front="Finder",
         reason="instant open Music -> client app-before-folder resolution (Music.app wins; 'Music folder' stays a folder)",
+    ),
+    Case(
+        "open-music-folder",
+        "open Music folder",
+        check_open_music_folder,
+        "instant: open the ~/Music folder in Finder (never Music.app), no planner call, task done",
+        front="Finder",
+        reason="explicit folder 'Music folder' keeps its marker on the wire: the client resolves it to ~/Music even with Music.app installed",
     ),
     Case(
         "open-youtube-play-tamil",

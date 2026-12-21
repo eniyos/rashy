@@ -105,11 +105,11 @@ def test_headless_mac_matches_merged_open_rules():
         assert "Music" in mac.running and mac.front == "Finder"
         assert mac.key_target == "Music"
         assert observed.get("frontmost") == "false", (name, observed)
-    for name in ("Music folder", "~/Music"):
+    for name in ("Music folder", "music folder", "Downloads folder", "~/Music"):
         mac = HeadlessMac(front="Finder", mode="background")
         ok, err, observed = mac.run(f'open "{name}"')
         assert ok and err is None, (name, err)
-        assert mac.opens == ["folder:Music"], (name, mac.opens)
+        assert mac.opens == ["folder:Music" if "music" in name.lower() else "folder:Downloads"], (name, mac.opens)
         assert observed.get("via") == "workspace" and observed.get("open") == "folder"
     mac = HeadlessMac(front="Finder", mode="drive")
     ok, err, observed = mac.run('open "Apple Music"')
