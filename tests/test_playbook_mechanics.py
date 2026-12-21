@@ -14,6 +14,7 @@ from rashy.brain.playbooks import (
     MAX_PLAYBOOKS,
     PlaybookStore,
     method_of,
+    shape_url,
     task_kind,
 )
 from rashy.brain.report import action_label, rung_of
@@ -212,6 +213,23 @@ def test_method_of_is_privacy_safe_and_readable():
         method = method_of([step])
         assert method == want, (line, method, want)
         assert "private" not in method and "secret" not in method and "medical" not in method
+
+
+@pytest.mark.parametrize(
+    ("url", "want"),
+    [
+        ("https://www.youtube.com/results?search_query=x", "YouTube search results URL"),
+        ("https://www.youtube.com/watch?v=x", "YouTube watch URL"),
+        ("https://www.google.com/search?q=x", "Google search URL"),
+        ("https://wa.me/919876543210", "wa.me deep link"),
+        ("https://evil-youtube.com/results?search_query=x", "evil-youtube.com/results?…"),
+        ("https://youtube.com.evil.example/watch?v=x", "youtube.com.evil.example/watch?…"),
+        ("https://evil-google.com/search?q=x", "evil-google.com/search?…"),
+        ("https://wa.me.evil.example/919876543210", "wa.me.evil.example/919876543210"),
+    ],
+)
+def test_shape_url_only_matches_exact_known_hosts(url, want):
+    assert shape_url(url) == want
 
 
 def test_method_of_compresses_a_sequence_without_typed_text():

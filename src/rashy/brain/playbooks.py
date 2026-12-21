@@ -91,18 +91,19 @@ def shape_url(text: str) -> str:
         return "link"
     scheme = parts.scheme.lower()
     netloc = parts.netloc.lower()
+    host = (parts.hostname or "").lower()
     path = parts.path if len(parts.path) <= 40 else parts.path[:37] + "..."
     if scheme == "mailto":
         return "mailto draft"
     if not netloc:
         return "link"
-    if "wa.me" in netloc:
+    if host == "wa.me":
         return "wa.me deep link"
-    if "youtube.com" in netloc and path.startswith("/results"):
+    if host in ("youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com") and path.startswith("/results"):
         return "YouTube search results URL"
-    if "youtube.com" in netloc and path.startswith("/watch"):
+    if host in ("youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com") and path.startswith("/watch"):
         return "YouTube watch URL"
-    if "google.com" in netloc and path.startswith("/search"):
+    if host in ("google.com", "www.google.com") and path.startswith("/search"):
         return "Google search URL"
     query = "?…" if parts.query else ""
     return f"{netloc}{path}{query}"
