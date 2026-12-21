@@ -191,7 +191,6 @@ _KEY_ALIASES = {
     "esc": "escape",
     "backspace": "delete",
 }
-_MODIFIERS = {"cmd", "shift", "option", "control", "fn"}
 
 _FONT_CANDIDATES = (
     "/System/Library/Fonts/Supplemental/Arial.ttf",
@@ -209,6 +208,14 @@ def _font(size: int):
 
 
 _FONTS = {s: _font(s) for s in (16, 18, 20, 22, 26, 30, 44)}
+
+
+def _url_host(url: str) -> str:
+    """The hostname of `url` (lowercase), or "" when it cannot be parsed."""
+    try:
+        return (urlsplit(url).hostname or "").lower()
+    except Exception:
+        return ""
 
 
 def _norm_key(name: str) -> str:
@@ -235,13 +242,13 @@ class Tab:
     def page(self) -> str:
         if not self.url:
             return "newtab"
-        low = self.url.lower()
-        if "youtube.com" in low:
+        host = _url_host(self.url)
+        if host in ("youtube.com", "www.youtube.com", "m.youtube.com"):
             return "youtube"
-        if "google.com" in low:
-            return "google"
-        if "mail.google.com" in low:
+        if host == "mail.google.com":
             return "gmail"
+        if host in ("google.com", "www.google.com"):
+            return "google"
         return "web"
 
 
@@ -367,26 +374,26 @@ class HeadlessMac:
 
     def _apply_url(self, tab: Tab) -> None:
         url = tab.url
-        low = url.lower()
         q = ""
         try:
             u = urlsplit(url)
-            if "youtube.com" in low:
+            host = _url_host(url)
+            if host in ("youtube.com", "www.youtube.com", "m.youtube.com"):
                 if u.path.startswith("/results"):
                     q = (parse_qs(u.query).get("search_query") or [""])[0]
                 tab.title = f"YouTube: {q}" if q else "YouTube"
                 if q:
                     tab.search_query = q
                     tab.results = _youtube_results(q)
-            elif "google.com" in low:
+            elif host == "mail.google.com":
+                tab.title = "Gmail - Inbox"
+            elif host in ("google.com", "www.google.com"):
                 if u.path.startswith("/search"):
                     q = (parse_qs(u.query).get("q") or [""])[0]
                 tab.title = f"Google: {q}" if q else "Google"
                 if q:
                     tab.search_query = q
                     tab.results = _google_results(q)
-            elif "mail.google.com" in low:
-                tab.title = "Gmail - Inbox"
             else:
                 tab.title = u.hostname or url[:40]
         except Exception:

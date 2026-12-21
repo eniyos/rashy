@@ -56,8 +56,6 @@ for p in (str(HERE), str(TESTS_DIR)):
     if p not in sys.path:
         sys.path.insert(0, p)
 
-import httpx  # noqa: E402,F401  (imported before the socket guard is installed)
-import websockets  # noqa: E402,F401
 
 from headless_mac import (  # noqa: E402
     DISPLAY,
@@ -137,12 +135,9 @@ def no_external_network():
         socket.getaddrinfo = real_gai
 
 
-_FALLBACK_PATCH = {"active": False}
-
-
 @contextmanager
 def patched_get_provider(factory):
-    import rashy.server.session as session_mod
+    from rashy.server import session as session_mod
 
     original = session_mod.get_provider
 
@@ -169,6 +164,7 @@ def detect_default_browser() -> str:
         if stem in names:
             return names[stem]
     except Exception:
+        # AppKit is unavailable off macOS; use the default browser name.
         pass
     return "Brave Browser"
 
@@ -294,7 +290,9 @@ async def _run_case_async(
 ) -> dict:
     from rashy.config import Config
     from rashy.server import Hub
-    from rashy.server.session import HEADER
+    from rashy.server import session as session_mod
+
+    HEADER = session_mod.HEADER
 
     live = live_ctx is not None
     case_mode = case.mode
