@@ -632,12 +632,38 @@ def test_typing_a_screenshot_chord_as_text_is_not_a_shortcut():
         ("open YouTube and play Tamil songs", "open YouTube and play Tamil songs"),
         ("open Rashy's window", "open Rashy's window"),
         ("Rashy's window is open", "Rashy's window is open"),
+        ("Rashy is ready", "Rashy is ready"),
+        ("Rashy said open notes", "Rashy said open notes"),
+        ("Rashy keeps closing Safari", "Rashy keeps closing Safari"),
+        ("Rashy close Safari", "close Safari"),
         ("Hey Rashy", "Hey Rashy"),
         ("Rashy,", "Rashy,"),
     ],
 )
 def test_strip_wake_removes_only_a_leading_wake_phrase(raw, cleaned):
     assert strip_wake(raw) == cleaned
+
+
+@pytest.mark.parametrize(
+    "task",
+    [
+        "Rashy is ready",
+        "Rashy said open notes",
+        "Rashy keeps closing Safari",
+    ],
+)
+def test_brain_task_text_keeps_rashy_when_it_is_not_a_wake_phrase(task):
+    brain, provider, _, _ = make(
+        ['done "ok"\n'],
+        decider=FakeDecider({"risk": 0, "step_done": 0.95}),
+        dry_run=False,
+        app_response_timeout_s=0.01,
+        early_done_threshold=None,
+    )
+    asyncio.run(brain.run(task))
+    assert brain.task == task
+    context = provider.calls[0]["messages"][1].content
+    assert f"Task: {task}" in context
 
 
 def test_brain_task_context_has_the_wake_word_stripped():

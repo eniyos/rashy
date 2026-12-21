@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 
+from ..audio.utterance import strip_wake as strip_wake_phrase
 from ..commands import MAX_STROKE_POINTS, MAX_STROKES_PER_TURN
 from ..open_links import BROWSERS, SITES
 from ..platforms import PLATFORM_NAMES, local_platform, resolve_platform
@@ -29,16 +30,13 @@ def plain_note(text: str) -> str:
         out = cleaned
 
 
-_WAKE = re.compile(
-    r"^\s*(?:(?:hey|hi|hello|ok|okay)[\s,.:;!–—-]+)?rashy(?=$|[\s,.:;!–—-])(?:[\s,.:;!–—-]+)?",
-    re.I,
-)
-
-
 def strip_wake(text: str) -> str:
     """The request without a leading wake word ("Hey Rashy, ...", "Rashy, ...").
-    A message that is only the wake word stays as written."""
-    cleaned = _WAKE.sub("", text, count=1)
+    Same rule as the session's audio.utterance.strip_wake (and the Swift
+    client): a bare "Rashy" is only a wake word before punctuation or a command
+    verb, so "Rashy is ready" and "Rashy said open notes" stay intact. A
+    message that is only the wake word stays as written."""
+    cleaned = strip_wake_phrase(text)
     return cleaned if cleaned.strip() else text
 
 
