@@ -6,7 +6,7 @@ import re
 
 from ..audio.utterance import strip_wake as strip_wake_phrase
 from ..commands import MAX_STROKE_POINTS, MAX_STROKES_PER_TURN
-from ..open_links import BROWSERS, SITES
+from ..open_links import BROWSERS, SITES, browser_name
 from ..platforms import PLATFORM_NAMES, local_platform, resolve_platform
 from ..types import Frame
 
@@ -106,6 +106,7 @@ How to work:
 - End the turn after anything that changes the screen a lot (opening an app, loading a page, a dialog).
 - Work in stages and check each one on the next screenshot before the next. If a stage fails, try one different way; if it still fails, use say "..." naming the part that failed and stop instead of writing done.
 - For a site or app search: click the visible search box, end the turn, then on the next turn type the query (a text cursor or the suggestions dropdown means the box is focused and ready) and submit it with press return or a click on the visible Search or Go button (prefer that button over Return; if the app asks the user to confirm focus, that is normal, not a failure). Do not ask the user to click the box or type the query for you. After the results load, click the result you want; after opening a song or video, wait and check that it is actually playing before done.
+- Use the app or browser the user names: if the task says "in Brave", "in Chrome", "open X in Safari", "in Notes" or "on the YouTube Music app", work in that app or browser, never in another app that is already in front or shows similar content (a YouTube app window is not YouTube in Brave). If the front app (Frontmost app in the context) is different, first write open "https://www.youtube.com" in brave for a site in a named browser, or open "App Name" to switch apps, and end the turn. In Drive mode confirm on the next screenshot that the named app is in front before clicking or typing in it; never click or type in another app's window just because it is in front. In Background mode the opened app stays behind the front window: use its element lines or ask the user. If the named app or browser cannot be opened, say so with say and stop.
 - To type text for the user: if a text box already has keyboard focus (a text cursor or suggestions are in it), type on the next turn; if no text box has focus, click the visible text box (or use type #N "..." when the box is listed in the element table), end the turn, then type on the next turn. Never type into empty space or guess where the cursor is. If no text box is visible to type into, do not type: use say "..." to tell the user there is no text box, then stop.
 - Type the user's words exactly: every word, letter, punctuation mark, capital letter, emoji and non-English script (Tamil, Hindi, etc.), never translated, reworded, summarised or answered. Put the text in double quotes on the type line; escape a backslash as \\\\ and a double quote as \\"; write \\n for a new line. A type line holds at most 2000 characters: split longer text into several type lines one after another, adding nothing between them and not clicking the field again. For several lines of a note or document, type a line, press return, then type the next line.
 - After typing, check the next screenshot that the text appears in the box; if it did not, click the box once and try again, or say what failed. Submitting a search with Return or its visible Search or Go button is part of the task; sending a message, form or payment may ask the user to confirm, which is normal.
@@ -194,15 +195,212 @@ OPEN_COMMAND_LINE = (
     "copy X Y W H              (copy that part of the screenshot to the clipboard as a picture; paste it with press cmd+v)\n"
 )
 OPEN_BROWSER_LINE = (
-    'open "https://mail.google.com" in brave (use the requested browser; supported names: '
-    + ", ".join(BROWSERS)
-    + "; HTTP(S) only, no mail drafts)\n"
+    'open "https://mail.google.com" in brave (use the requested browser, never another app already in front; '
+    "supported names: " + ", ".join(BROWSERS) + "; HTTP(S) only, no mail drafts)\n"
 )
 SITE_HINT = (
     "\nFor common site names, open the URL directly instead of searching: "
     + ", ".join(f"{name} = {url}" for name, url in SITES.items())
-    + ". When a browser is requested, use the browser form if listed above.\n"
+    + ". When a browser is requested, open the site with the browser form above first, even if another app or "
+    "window showing that site (for example the YouTube app) is already in front.\n"
 )
+
+# The browser or app the user explicitly named for a task ("in Brave",
+# "on the YouTube Music app", "open Notes"), so the planner and the loop keep
+# work in that app instead of whichever app happens to be in front.
+_BROWSER_WORDS = (
+    r"google\s+chrome|chrome|brave|safari|mozilla\s+firefox|firefox|microsoft\s+edge|edge|arc|opera|vivaldi|chromium"
+)
+_TARGET_BROWSER = rf"(?:{_BROWSER_WORDS})(?:\s+(?:browser|app))?"
+_TARGET_LEAD = r"(?:in|on|inside|with|using|via|through|open|use|launch|activate|switch(?:\s+to)?|go\s+to)"
+_BROWSER_TARGET_RE = re.compile(rf"\b{_TARGET_LEAD}\s+(?:the\s+|my\s+)?({_TARGET_BROWSER})\b", re.I)
+_ALT_BROWSER_RE = re.compile(rf"\b(?:or|not|rather\s+than)\s+(?:the\s+|my\s+)?({_TARGET_BROWSER})\b", re.I)
+_APP_SUFFIX_TARGET_RE = re.compile(
+    r"\b(?:in|on|inside|using|with|open|launch|activate|switch(?:\s+to)?|go\s+to)\s+(?:the\s+|my\s+)?"
+    r"([A-Za-z][\w&.'+-]*(?:\s+[A-Za-z][\w&.'+-]*){0,3}?)\s+(?:app|application)\b",
+    re.I,
+)
+_KNOWN_DISPLAY = {
+    "activity monitor": "Activity Monitor",
+    "app store": "App Store",
+    "books": "Books",
+    "calendar": "Calendar",
+    "clock": "Clock",
+    "contacts": "Contacts",
+    "excel": "Microsoft Excel",
+    "facetime": "FaceTime",
+    "finder": "Finder",
+    "freeform": "Freeform",
+    "garageband": "GarageBand",
+    "imovie": "iMovie",
+    "keynote": "Keynote",
+    "mail": "Mail",
+    "maps": "Maps",
+    "messages": "Messages",
+    "music": "Music",
+    "news": "News",
+    "notes": "Notes",
+    "numbers": "Numbers",
+    "onenote": "Microsoft OneNote",
+    "outlook": "Microsoft Outlook",
+    "pages": "Pages",
+    "photos": "Photos",
+    "podcasts": "Podcasts",
+    "powerpoint": "Microsoft PowerPoint",
+    "preview": "Preview",
+    "reminders": "Reminders",
+    "shortcuts": "Shortcuts",
+    "stocks": "Stocks",
+    "system settings": "System Settings",
+    "teams": "Microsoft Teams",
+    "terminal": "Terminal",
+    "textedit": "TextEdit",
+    "tv": "TV",
+    "visual studio code": "Visual Studio Code",
+    "vs code": "Visual Studio Code",
+    "weather": "Weather",
+    "word": "Microsoft Word",
+    "xcode": "Xcode",
+}
+_KNOWN_APP_RE = re.compile(
+    r"\b(?:in|inside|open|launch|activate|switch(?:\s+to)?|use|go\s+to)\s+(?:the\s+|my\s+)?("
+    + "|".join(sorted((re.escape(a) for a in _KNOWN_DISPLAY), key=len, reverse=True))
+    + r")\b",
+    re.I,
+)
+_NOT_AN_APP = frozenset(
+    {
+        "a",
+        "an",
+        "the",
+        "this",
+        "that",
+        "these",
+        "those",
+        "my",
+        "our",
+        "your",
+        "new",
+        "same",
+        "current",
+        "open",
+        "front",
+        "some",
+        "any",
+        "one",
+        "another",
+        "app",
+        "application",
+        "browser",
+        "window",
+        "tab",
+        "page",
+        "file",
+        "folder",
+        "search",
+        "text",
+        "box",
+        "field",
+        "bar",
+        "message",
+        "input",
+        "web",
+        "desktop",
+        "computer",
+        "screen",
+        "system",
+        "menu",
+        "button",
+        "link",
+        "dialog",
+        "sheet",
+        "document",
+    }
+)
+_BROWSER_DISPLAY = {
+    "brave": "Brave",
+    "chrome": "Google Chrome",
+    "safari": "Safari",
+    "firefox": "Firefox",
+    "edge": "Microsoft Edge",
+    "arc": "Arc",
+    "opera": "Opera",
+    "vivaldi": "Vivaldi",
+    "chromium": "Chromium",
+}
+_URL_IN_TASK = re.compile(r"https?://[^\s\"'<>]+", re.I)
+_SITES_BY_LENGTH = tuple(sorted(SITES, key=len, reverse=True))
+
+
+def _norm_app(name: str) -> str:
+    s = " ".join(str(name).strip().strip("\"'“”").split()).lower()
+    while True:
+        before = s
+        s = re.sub(r"^(?:the|my)\s+", "", s)
+        s = re.sub(r"\s+(?:app|application)$", "", s)
+        if s.endswith(".app"):
+            s = s[:-4].strip()
+        if s == before:
+            return s
+
+
+def named_target(task: str) -> tuple[str, str] | None:
+    """The browser or app the user explicitly named for the task as
+    ("browser", canonical browser name) or ("app", display name); None when
+    none is named or the text is ambiguous ("in Brave or Chrome")."""
+    if not isinstance(task, str) or not task.strip():
+        return None
+    browsers = {b for m in _BROWSER_TARGET_RE.findall(task) if (b := browser_name(m))}
+    for m in _ALT_BROWSER_RE.findall(task):
+        if b := browser_name(m):
+            browsers.add(b)
+    if len(browsers) > 1:
+        return None
+    if len(browsers) == 1:
+        return ("browser", browsers.pop())
+    apps: dict[str, str] = {}
+    for m in _APP_SUFFIX_TARGET_RE.findall(task):
+        name = " ".join(m.split())
+        display = _KNOWN_DISPLAY.get(name.lower(), name)
+        key = _norm_app(display)
+        if key and key not in _NOT_AN_APP and browser_name(name) is None:
+            apps.setdefault(key, display)
+    for m in _KNOWN_APP_RE.findall(task):
+        display = _KNOWN_DISPLAY.get(" ".join(m.lower().split()), m)
+        apps.setdefault(_norm_app(display), display)
+    if len(apps) != 1:
+        return None
+    return ("app", next(iter(apps.values())))
+
+
+def named_target_matches(target: tuple[str, str] | None, front: str | None) -> bool:
+    """True when `front` (the client's reported frontmost app name) is the
+    named browser or app."""
+    if target is None or not isinstance(front, str) or not front.strip():
+        return False
+    kind, name = target
+    if kind == "browser":
+        return browser_name(front) == name
+    return _norm_app(front) == _norm_app(name)
+
+
+def target_display(target: tuple[str, str]) -> str:
+    kind, name = target
+    return _BROWSER_DISPLAY.get(name, name) if kind == "browser" else name
+
+
+def named_site_url(task: str) -> str | None:
+    """A URL for the site the task names (for example an open-this-in-browser
+    example in feedback), or None."""
+    text = str(task or "")
+    if m := _URL_IN_TASK.search(text):
+        return m.group(0).rstrip(".,)!?;:")
+    low = " " + " ".join(text.lower().split()) + " "
+    for name in _SITES_BY_LENGTH:
+        if f" {name} " in low or f" {name}'s " in low:
+            return SITES[name]
+    return None
+
 
 # Background mode acts inside one app at a time without the user's focus or
 # pointer. Said every turn, because a model's habit is Spotlight first.
@@ -405,6 +603,7 @@ def build_context(
     elements_truncated: bool = False,
     guide: bool = False,
     app_notes: tuple[str, list[str]] | None = None,
+    front_app: str | None = None,
 ) -> str:
     d = frame.display
     grid = space == "norm1000"
@@ -433,6 +632,8 @@ def build_context(
     if grid:
         screen += "; write every X Y on the 0-1000 grid"
     lines.append(screen)
+    if isinstance(front_app, str) and plain_note(front_app):
+        lines.append(f"Frontmost app: {plain_note(front_app)}")
     if cursor_px is not None:
         cx, cy = cursor_px
         if grid:
