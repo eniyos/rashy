@@ -12,7 +12,6 @@ from .. import draw
 from ..act.quartz import DryRunBackend
 from ..act.executor import Executor, ExecResult
 from ..brain.loop import STOPPED_BEFORE_SEND, Brain
-from ..brain.prompt import named_target_matches
 from ..clock import ActionTiming
 from ..commands import (
     COORD_VERBS,
