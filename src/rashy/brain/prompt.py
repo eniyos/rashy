@@ -60,10 +60,10 @@ _LINUX_SHORTCUTS = """- Press win (Super key) for the app search, ctrl+l for the
 
 _SCREENSHOT_HINTS = {
     "macos": (
-        "- Screenshot: cmd+shift+3 full, cmd+shift+4 area, cmd+shift+5 toolbar; to clipboard or configured save "
-        "folder. Never write done for a screenshot without pressing a screenshot chord first. If a screenshot "
-        "chord is refused or fails, report that refusal honestly. In Background mode screenshot chords are "
-        "refused: suggest Drive mode or let the user take it."
+        "- Screenshot: press cmd+shift+3 (full), cmd+shift+4 (area) or cmd+shift+5 (toolbar); it goes to the "
+        "clipboard or configured save folder (~/Documents, ~/Desktop). Never write done for a screenshot "
+        "without pressing a screenshot chord first. If a screenshot chord is refused or fails, report that "
+        "refusal honestly. In Background mode screenshot chords are refused: ask for Drive mode."
     ),
     "windows": (
         "- To take a screenshot, use the system shortcut or tool; it goes to the clipboard or configured save "
@@ -105,8 +105,8 @@ Language: the user speaks {name}. Read the task and what they say in {name}. Com
 # an example here and never drawn without the user's explicit confirmation.
 # The stroke limits are enforced in the brain (commands.MAX_STROKES_PER_TURN,
 # MAX_STROKE_POINTS); the prompt only tells the model about them.
-DRAW_IN_APP = f"""- You can draw. In an app (canvas, paint, whiteboard, diagram): pick pen/shape tool, then drag X1 Y1 X2 Y2 per stroke; for a curve hold mouse left, move X Y, release mouse. Over 6 lines is ok; at most {MAX_STROKES_PER_TURN} strokes and {MAX_STROKE_POINTS} move points in one stroke. Never reply that you cannot draw.
-- Never draw a signature or initials anywhere: that signs for the user; sign only after the user explicitly confirms. Else say "..." and stop."""
+DRAW_IN_APP = f"""- You can draw. To draw in an app (canvas, paint, whiteboard, diagram): pick pen/shape tool, then drag X1 Y1 X2 Y2 per stroke; for a curve hold mouse left, move X Y per point, then release mouse. Over 6 lines is ok; at most {MAX_STROKES_PER_TURN} strokes and {MAX_STROKE_POINTS} move points in one stroke. Never reply that you cannot draw.
+- Never draw a signature or initials anywhere: that signs for the user. Do it only after the user explicitly confirms they want you to sign; else ask with say "..." and stop."""
 
 
 # Drawing on the user's screen while acting (clients with the `draw`
@@ -150,8 +150,8 @@ OPEN_BROWSER_LINE = (
 )
 SITE_HINT = (
     "\nCommon sites: google calendar = https://calendar.google.com, google maps = https://maps.google.com. "
-    "When a browser is requested, open the site with the browser form above first, even if another app or "
-    "window showing that site (for example the YouTube app) is already in front.\n"
+    "If a browser is requested, open the site with the browser form above first, even if another app or "
+    "window showing that site (for example the YouTube app) is in front.\n"
 )
 
 # The browser or app the user explicitly named for a task ("in Brave",
@@ -419,8 +419,8 @@ focus #N                  (focus element #N)
 """
 
 NO_ELEMENTS_NOTE = (
-    "\nNo elements: click visible controls; after clicking a text field, end turn, type next turn. Do not ask "
-    "the user to click or type for you."
+    "\nNo elements: click visible controls; after clicking a text field, end turn, type next turn (a cursor "
+    "or suggestions dropdown means the field is focused). Do not ask the user to click or type for you."
 )
 
 SYSTEM_PROMPT = _platform_prompt() + NO_ELEMENTS_NOTE

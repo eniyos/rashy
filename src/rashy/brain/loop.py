@@ -2555,10 +2555,11 @@ class Brain:
         feedback = list(self.feedback)
         if self._frame_predates_last_action(frame):
             feedback.append(STALE_FRAME_NOTE)
+        front = self.frontmost_app()
         parts = dict(
             task=self.task,
             frame=frame,
-            front_app=self.frontmost_app(),
+            front_app=front,
             turn=turn,
             max_turns=self.cfg.max_turns,
             held=self.executor.held.describe(),
@@ -2574,7 +2575,7 @@ class Brain:
             elements=table.lines(self.space) if table else None,
             elements_truncated=bool(table and table.truncated),
             guide=self.cfg.guide,
-            app_notes=self.app_notes.for_app(self.notes_app()) if self.app_notes else None,
+            app_notes=self.app_notes.for_app(self.notes_app(front)) if self.app_notes else None,
         )
         context = build_context(**parts)
         # Private hints (the user's memory) and per-app notes reach the model but never the run log.
@@ -3233,9 +3234,9 @@ class Brain:
             return None
         return bundles.pop() if len(bundles) == 1 and None not in bundles else None
 
-    def notes_app(self) -> str | None:
+    def notes_app(self, front: str | None = None) -> str | None:
         """The app whose notes this turn may see (None: no notes)."""
-        return self.frontmost_app()
+        return front if front is not None else self.frontmost_app()
 
     def _app_check(self) -> str | None:
         """After `open "X"`: why the screen does not show X in front, or None.
