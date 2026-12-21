@@ -688,17 +688,43 @@ def test_volume_and_mute_keys_are_instant(text, keys):
         "set the volume to 50",
         "volume 50",
         "turn the volume to maximum",
-        # Screenshot chords are system-wide and refused in Background/Private
-        # modes, so the planner explains or routes them instead.
+    ],
+)
+def test_volume_levels_stay_with_the_planner(text):
+    assert mac(text) is None
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # Explicit whole-screen screenshot requests are instant now (one
+        # `press cmd+shift+3`, see test_screenshot_planner.py); multi-step or
+        # non-whole-screen screenshot tasks stay with the planner.
+        "take a screenshot and open it",
+        "take a screenshot then tell me where it went",
+        "take a screenshot of this window",
+        "screenshot this window",
+        "take a screenshot of the top left corner",
+        "take a screenshot in 5 seconds",
+    ],
+)
+def test_multi_step_and_partial_screenshot_requests_stay_with_the_planner(text):
+    assert mac(text) is None
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
         "take a screenshot",
         "take screenshot",
         "screenshot",
+        "screenshot this",
+        "take a screenshot of the screen",
         "capture the screen",
-        "take a screenshot of this window",
     ],
 )
-def test_volume_levels_and_screenshot_requests_stay_with_the_planner(text):
-    assert mac(text) is None
+def test_explicit_screenshot_requests_are_instant(text):
+    assert mac(text) == instant.Intent("press", keys=("cmd", "shift", "3"))
 
 
 # ---------------------------------------------------------- plan / gate wiring

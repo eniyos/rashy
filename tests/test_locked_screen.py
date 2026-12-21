@@ -157,7 +157,7 @@ def test_planner_locked_screen_says_unlock_and_never_plans(monkeypatch, stale_fr
     async def run():
         async with client("dry-run", with_frame=stale_frame) as (ws, s):
             await state(ws, frames_unavailable=LOCKED)
-            await send(ws, "input.text.append", text="take a screenshot")
+            await send(ws, "input.text.append", text="take a screenshot and open it")
             _, events = await until_event(
                 ws,
                 lambda e: e["type"] == "error" or (e["type"] == "task.updated" and e["data"].get("state") == "stopped"),
@@ -183,7 +183,7 @@ def test_planner_without_a_client_reason_keeps_the_old_message(monkeypatch):
                 return None
 
             s.ring.wait_first = no_frames
-            await send(ws, "input.text.append", text="take a screenshot")
+            await send(ws, "input.text.append", text="take a screenshot and open it")
             event, _ = await until_event(ws, lambda e: e["type"] == "error", timeout=2)
             message = event["data"]["message"]
             assert message.startswith("Task failed: " + NO_REASON_PREFIX)
@@ -202,7 +202,7 @@ def test_planner_with_a_client_reason_names_it_and_never_blames_screen_recording
     async def run():
         async with client("dry-run", with_frame=False) as (ws, s):
             await state(ws, frames_unavailable=reason)
-            await send(ws, "input.text.append", text="take a screenshot")
+            await send(ws, "input.text.append", text="take a screenshot and open it")
             event, events = await until_event(
                 ws,
                 lambda e: e["type"] == "error" or (e["type"] == "task.updated" and e["data"].get("state") == "stopped"),

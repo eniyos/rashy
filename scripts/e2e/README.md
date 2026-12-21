@@ -56,6 +56,14 @@ utterance (input.text.append, spoken=True, pointer)
   limitation would be the only reason to add one. Also checks
   required-utterance coverage, live-budget cap and determinism of an instant
   case.
+- `latency_bench.py` — offline voice latency benchmark: builds the real first
+  planner turn (prompt, context, JPEG frame, hints) and replays instant and
+  scripted-plan cases through the real hub/session with deterministic
+  simulated model streaming (`--ttft-ms` / `--stream-ms`), or probes the
+  running brain's configured model once per case with `--live` (TTFT,
+  headers, stream, token and line counts; key and base URL are never
+  printed). `--json` / `--md` write the tables; `--live-models` lists the
+  endpoint's model ids.
 
 ## Running
 

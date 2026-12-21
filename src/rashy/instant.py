@@ -17,6 +17,9 @@
                                   (ctrl+f, alt+left, alt+right, ctrl+r, ctrl+t, ctrl+z off macOS)
                                   all but undo only in a known browser (is_browser)
     press <key chord>          -> press <chord>
+    take a screenshot | screenshot | screenshot this
+    take a screenshot of the screen (whole-screen variants only)
+                               -> press cmd+shift+3 (macOS; refused in Background)
     copy | paste | cut | select all | undo | redo -> press cmd+c | cmd+v | cmd+x | cmd+a | cmd+z | cmd+shift+z
                                   (ctrl off macOS)
     volume up | turn the volume down | mute | unmute -> press volumeup | volumedown | mute
@@ -29,6 +32,8 @@
     switch to <app>            -> open "<App>" (Drive mode only: Background open never activates an app)
     click | double click | right click   -> at the pointer
     type <text>                -> type "<text>"
+    type: <text> | type what I say|exactly|verbatim|this|the following: <text>
+    (write what I say: ... too) -> type "<text>" verbatim (no sentence-end stripping)
     wait 2 seconds | wait a second | wait 500 ms -> wait MS (up to 10 s)
     again | a little more      -> within 15 s of a scroll: the same scroll
                                   (a little more: half of it)
@@ -37,13 +42,15 @@
 Leading wake words and politeness ("Hey Rashy, ...", "Hey Siri ...", "please",
 "can you ..."), dictation sentence punctuation, spoken site spellings
 ("you tube"), common app aliases ("open Apple Music", "open chrome" on macOS)
-and "open X from the dock" are understood. Web searches ("search for X",
-"google X", "search YouTube for X", "open YouTube in Brave and search for X"),
-"play X on YouTube" (opens the results page and says to pick a result),
-clipboard/editing keys, volume/mute keys and closing a tab are understood;
-ambiguous playback ("play Tamil songs", "open Spotify and play X"), screenshot
-requests, "switch to <app>" outside Drive, and unknown names stay with the
-model.
+and "open X from the dock" are understood. Whole-screen screenshot requests,
+web searches ("search for X", "google X", "search YouTube for X",
+"open YouTube in Brave and search for X"), "play X on YouTube" (opens the
+results page and says to pick a result), clipboard/editing keys, volume/mute
+keys and closing a tab are understood; ambiguous playback ("play Tamil songs",
+"open Spotify and play X"), genuinely multi-step requests ("open YouTube,
+search for Tamil songs and play the first result", "take a screenshot and
+open it"), window/region screenshots, "switch to <app>" outside Drive, and
+unknown names stay with the model.
 
 A match becomes ordinary command lines. The session runs them through the
 safety gate and its mode (dry-run, background, drive) exactly like lines a
@@ -109,6 +116,15 @@ _POLITE = re.compile(
 # leaves one trailing comma rule as before ("scroll down,, please" stays a
 # task, "scroll down, please" is the scroll).
 _PLEASE_SUFFIX = re.compile(r"(?<!\S)(?:please|pls|plz)[.!?,…]*$", re.I)
+# Explicit verbatim typing: the body after the separator is kept character
+# for character (punctuation, capitals, curly apostrophes, non-English
+# scripts), with no task-word, article or politeness rewriting.
+_TYPE_VERBATIM = re.compile(
+    r"^(?:type|write)\s+(?:exactly|verbatim|this|that|the\s+following(?:\s+text)?|"
+    r"what\s+i\s+(?:say|said|wrote|typed|type))(?:\s*[:,]\s*|\s+)(.+)$",
+    re.I | re.S,
+)
+_TYPE_COLON = re.compile(r"^type\s*:\s*(.+)$", re.I | re.S)
 _OPEN_IN = re.compile(r"(?<!\s)\s+(?:in|with|using|on)\s+", re.I)
 _GO_TO = re.compile(r"^(?:go\s+to|navigate\s+to|take\s+me\s+to)\s+(.+)$", re.I)
 _NUM = {
@@ -269,6 +285,22 @@ _SHORTCUT_PHRASES = {
     "close_tab": (r"close\s+(?:(?:this|the|current|active)\s+){0,2}tab|cierra\s+(?:esta|la)\s+pesta[nñ]a"),
 }
 _SHORTCUT = re.compile("^(?:" + "|".join(f"(?P<{name}>{rx})" for name, rx in _SHORTCUT_PHRASES.items()) + ")$", re.I)
+# Whole-screen screenshot requests: the same macOS chord the planner writes
+# (`press cmd+shift+3`). Only exact single-step requests for the whole screen
+# match; "take a screenshot of this window" (a different target), a region, a
+# timer, or anything with a second step ("... and ...") stays with the model.
+_SCREEN_CAPTURE = r"screen\s*shot"
+_SCREEN_TARGET = r"(?:(?:the|my|this|your)\s+)?(?:(?:whole|entire|full)\s+)?(?:screen|display)"
+_SCREENSHOT = re.compile(
+    r"^(?:"
+    rf"(?:take|grab|capture|get|make|do)\s+(?:(?:me|us)\s+)?(?:a\s+|an\s+)?{_SCREEN_CAPTURE}(?:\s+of\s+{_SCREEN_TARGET})?"
+    rf"|{_SCREEN_CAPTURE}(?:\s+(?:this|it|that))?"
+    rf"|{_SCREEN_CAPTURE}\s+(?:of\s+)?{_SCREEN_TARGET}"
+    rf"|capture\s+{_SCREEN_TARGET}"
+    r")(?:\s+(?:now|right\s+now))?$",
+    re.I,
+)
+SCREENSHOT_KEYS = ("cmd", "shift", "3")
 # These keys mean something else outside a browser: cmd+r is Run in Xcode and
 # Reply in Mail, cmd+[ outdents in code editors, cmd+t opens the Fonts panel
 # in Mail, cmd+f finds in the source, not on a page, cmd+w closes a window or
@@ -697,6 +729,14 @@ def match(
     request = _POLITE.sub("", text.strip()).strip()
     if not request:
         return None
+    # Explicit verbatim typing: keep the body exactly as written (including a
+    # final "please", punctuation and curly apostrophes). No trailing
+    # politeness stripping, no task-word rejection.
+    if (verbatim := _TYPE_VERBATIM.match(request) or _TYPE_COLON.match(request)) is not None:
+        body = verbatim.group(1)
+        if not body.strip() or len(body) > MAX_TYPE_CHARS or not body.isprintable():
+            return None
+        return Intent("type", text=body)
     if please := _PLEASE_SUFFIX.search(request):
         request = request[: please.start()].rstrip().removesuffix(",")
         if not request:
@@ -710,13 +750,17 @@ def match(
                     return Intent("open", text=link, browser=browser)
         if link := _spoken_link(rest):
             return Intent("open", text=link)
-    s = request.replace("’", "'").rstrip(" .!").strip()
+    # Keep a typed text's own apostrophes (don’t, O’Brien): only command
+    # phrases are read with straight ones. Trailing sentence . and ! are
+    # dictation punctuation on an unquoted phrase, as before.
+    is_type = request.split(None, 1)[0].lower() == "type"
+    s = (request if is_type else request.replace("’", "'")).rstrip(" .!").strip()
     if not s:
         return None
     # Trailing ?/…/; is dictation punctuation on a command, not part of it.
     # A typed text keeps every character (except the sentence end . and !
     # stripped above, as before).
-    if s.split(None, 1)[0].lower() != "type":
+    if not is_type:
         s = s.rstrip("?;…").strip()
         if not s:
             return None
@@ -749,6 +793,10 @@ def match(
                 return Intent("open", text=app)
         if recipe := _web_recipe(s, platform):
             return recipe
+    if resolve_platform(platform) == "macos":
+        plain = " ".join(unicodedata.normalize("NFC", low).split())
+        if _SCREENSHOT.match(plain):
+            return Intent("press", keys=SCREENSHOT_KEYS)
 
     if verb == "type" and rest:
         q = _quoted(rest)

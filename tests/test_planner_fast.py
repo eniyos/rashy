@@ -67,3 +67,31 @@ def test_turn_after_a_focus_moving_line_still_waits(monkeypatch):
     started = time.monotonic()
     asyncio.run(SessionBrain._fresh_focus(b, 2))
     assert time.monotonic() - started >= 0.1
+
+
+def test_planner_prompt_stays_under_6000_chars():
+    from rashy.brain.prompt import system_prompt
+
+    for platform in ("macos", "windows", "linux"):
+        prompt = system_prompt(platform=platform, app_client=True, open_browser=True, draw_visible=True)
+        assert len(prompt) <= 6000, (platform, len(prompt))
+    assert len(system_prompt(platform="macos", app_client=True)) <= 6000
+
+
+def test_context_keeps_only_recent_confirmed_feedback_and_transcript():
+    from rashy.brain.prompt import build_context
+    from rashy.types import Frame
+
+    ctx = build_context(
+        task="t",
+        frame=Frame(b"", 128, 96, 0.0),
+        turn=4,
+        max_turns=6,
+        held="none",
+        confirmed=[f"cmd {i}" for i in range(1, 10)],
+        feedback=[f"fb {i}" for i in range(1, 6)],
+        transcript=[f"turn {i}" for i in range(1, 7)],
+    )
+    assert "cmd 3" not in ctx and "cmd 4" in ctx and "cmd 9" in ctx
+    assert "fb 2" not in ctx and "fb 3" in ctx and "fb 5" in ctx
+    assert "turn 3" not in ctx and "turn 4" in ctx and "turn 6" in ctx

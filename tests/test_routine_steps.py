@@ -26,7 +26,7 @@ def command(line, *elements):
 
 
 def search():
-    recording = Recording("search for Jev", "FixtureApp")
+    recording = Recording("please find Jev on the page", "FixtureApp")
     recording.acknowledge(command('type #1 "Jev"', dict(FIELD, value="earlier query")))
     recording.acknowledge(command("press #2", BUTTON))
     return recording

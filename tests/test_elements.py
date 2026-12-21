@@ -235,13 +235,24 @@ def test_risk_question_marks_element_text_as_untrusted():
 # ----------------------------------------------------------------- server
 @asynccontextmanager
 async def client(
-    mode="background", target="FixtureApp", decider="local", script=None, monkeypatch=None, modes=None, platform=None
+    mode="background",
+    target="FixtureApp",
+    decider="local",
+    script=None,
+    monkeypatch=None,
+    modes=None,
+    platform=None,
+    consent=False,
 ):
     """`platform`: the client's OS in session.create; None leaves it out (the brain's own OS)."""
-    hub = Hub(Config(provider="fake", decider=decider, stt="fake:search"))
+    hub = Hub(Config(provider="fake", decider=decider, stt="fake:search", drive_allowed=consent or mode == "drive"))
     with socket_dir() as tmp:
         async with ws_connection(hub.websocket, tmp + "/ws") as ws:
-            create = dict(mode=mode, modes=modes or ["dry-run", "background", "drive", mode])
+            create = dict(
+                mode=mode,
+                modes=modes or ["dry-run", "background", "drive", mode],
+                drive_consent=consent or mode == "drive",
+            )
             if target:
                 create["target_app"] = target
             if platform:
@@ -410,6 +421,35 @@ def test_planner_gets_the_table_and_acts_by_id(monkeypatch):
             assert lines == ['type #1 "Jev"', "press #2", 'done "searched"']
             msgs = planner.calls[0]["messages"]
             assert "press #N" in msgs[0].content and '#2 button "Search" @105,18' in msgs[1].content
+
+    asyncio.run(run())
+
+
+def test_listed_search_field_press_type_and_return_run_in_one_turn(monkeypatch):
+    """When a search field is listed as #N, the planner can focus it, type the
+    query and submit with Return in a single turn without a confirmation."""
+    field = dict(n=1, role="AXSearchField", title="Search", id="page-search", x=4, y=10, w=80, h=16)
+    planner = FakeProvider(script=['press #1\ntype #1 "Tamil songs"\npress return\ndone "Searched Tamil songs"\n'])
+    monkeypatch.setattr("rashy.server.session.get_provider", lambda *_: planner)
+    monkeypatch.setenv("RASHY_FAKE_ANSWERS", json.dumps({"risk": 0.1, "step_done": 0.5}))
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+
+    async def run():
+        async with client(mode="drive", target="FixtureApp", decider="fake") as (ws, s):
+            s.cfg.provider = "openrouter:test/planner"
+            await send(ws, "ax.elements", **payload(field))
+            await asyncio.sleep(0.05)
+            await send(ws, "input.text.append", text="search the page for Tamil songs")
+            lines = []
+            for _ in range(4):
+                c = (await until(ws, "computer.commands"))["cmds"][0]
+                lines.append(c["line"])
+                if c["line"] == "press return":
+                    await ws.send(frame(18, "red"))
+                await send(ws, "computer.command.results", results=[dict(cmd_id=c["cmd_id"], at=1, ok=True)])
+            await until(ws, "task.updated", state="done")
+            assert lines == ["press #1", 'type #1 "Tamil songs"', "press return", 'done "Searched Tamil songs"']
+            assert len(planner.calls) == 1
 
     asyncio.run(run())
 

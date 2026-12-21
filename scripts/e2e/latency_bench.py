@@ -24,6 +24,14 @@ Usage:
     .venv/bin/python scripts/e2e/latency_bench.py --json out.json --md out.md
     .venv/bin/python scripts/e2e/latency_bench.py --ttft-ms 6000 --stream-ms 900
     .venv/bin/python scripts/e2e/latency_bench.py --case instant-open-notes --case planner-multistep-youtube
+
+Live TTFT probe (one real first-turn planner request per selected case, using
+the configured custom endpoint; no key or model text is printed):
+
+    .venv/bin/python scripts/e2e/latency_bench.py --live
+    .venv/bin/python scripts/e2e/latency_bench.py --live --case planner-multistep-youtube-bound \
+        --live-model openai/gpt-6-luna --live-reasoning-effort low
+    .venv/bin/python scripts/e2e/latency_bench.py --live-models
 """
 
 from __future__ import annotations
@@ -107,14 +115,14 @@ CASES: tuple[BenchCase, ...] = (
         "planner-multistep-youtube",
         "Open YouTube and play Tamil songs",
         script=YOUTUBE_MULTI_SCRIPT,
-        timeout_s=25.0,
+        timeout_s=75.0,
         notes="pass-4 multi-step flow (open -> click -> type/return -> click -> done)",
     ),
     BenchCase(
         "planner-multistep-youtube-bound",
         "Open YouTube, search for Tamil songs and play the top result",
         script=YOUTUBE_MULTI_SCRIPT,
-        timeout_s=25.0,
+        timeout_s=75.0,
         notes="same 5-turn flow with an utterance the instant grammar does not claim (measures per-turn overhead)",
     ),
     BenchCase(
@@ -128,8 +136,36 @@ CASES: tuple[BenchCase, ...] = (
             "click 560 232\n",
             'done "Searching Tamil songs on YouTube"\n',
         ),
-        timeout_s=25.0,
+        timeout_s=75.0,
         notes="live pass-4 task (open -> wait -> click search -> type/return -> click result -> done)",
+    ),
+    BenchCase(
+        "instant-youtube-search-brave",
+        "open YouTube in Brave and search for Tamil songs",
+        timeout_s=15.0,
+        notes="instant lane now claims the live pass-4 task: 0 planner calls, opens the YouTube search URL in brave",
+    ),
+    BenchCase(
+        "planner-multistep-youtube-guided",
+        "Open YouTube, search for Tamil songs and play the top result",
+        script=(
+            'open "https://www.youtube.com/results?search_query=Tamil+songs"\n',
+            "click 560 232\n",
+            'done "Opened the top Tamil songs result on YouTube"\n',
+        ),
+        timeout_s=75.0,
+        notes="prompt-guided 3-turn flow: open the search URL directly, click the result, done (was 5 turns)",
+    ),
+    BenchCase(
+        "planner-multistep-pass4-guided",
+        "open YouTube in Brave, search for Tamil songs and play the top result",
+        script=(
+            'open "https://www.youtube.com/results?search_query=Tamil+songs" in brave\n',
+            "click 560 232\n",
+            'done "Searching Tamil songs on YouTube"\n',
+        ),
+        timeout_s=75.0,
+        notes="prompt-guided pass-4 flow: open the search URL in the named browser, click the result, done (was 6 turns)",
     ),
 )
 
@@ -754,6 +790,276 @@ def run_case(case: BenchCase, *, ttft_ms: float = 0.0, stream_ms: float = 0.0, b
     return raw
 
 
+# ------------------------------------------------------------------ live probe
+
+
+def live_messages(case: BenchCase, browser: str = "Brave Browser"):
+    """The same first-turn planner system prompt, context and screenshot the
+    app session sends for `case`, built offline with the headless Mac."""
+    from headless_mac import DISPLAY, W, H, HeadlessMac
+
+    from rashy.brain.prompt import BACKGROUND_HINT, build_context, system_prompt
+    from rashy.config import Config
+    from rashy.types import DisplayGeometry, Frame, Message
+
+    mac = HeadlessMac(
+        front=case.front,
+        mode=case.mode,
+        running=case.running,
+        default_browser=browser,
+        start_url=case.start_url,
+        start_tabs=case.start_tabs,
+    )
+    d = DISPLAY
+    display = DisplayGeometry(
+        d["id"], d["origin"][0], d["origin"][1], d["width_pt"], d["height_pt"], scale=float(d["scale"])
+    )
+    frame = Frame(jpeg=mac.jpeg(), width=W, height=H, t=0.0, seq=1, display=display)
+    cfg = Config()
+    hints: list[str] = []
+    if case.mode == "background":
+        hints.append(BACKGROUND_HINT)
+    state = {"held": [], "frontmost_app": mac.front}
+    bundle = mac.bundle_id(mac.front)
+    if bundle:
+        state["frontmost_bundle"] = bundle
+    if case.pointer is not None:
+        state["pointer"] = {"x": case.pointer[0], "y": case.pointer[1]}
+    hints.append("Client state (untrusted): " + json.dumps(state))
+    context = build_context(
+        task=case.utterance,
+        frame=frame,
+        turn=1,
+        max_turns=cfg.turns_for(case.mode),
+        held="none",
+        confirmed=[],
+        feedback=[],
+        tasks_summary="",
+        notes=[],
+        transcript=[case.utterance],
+        cursor_px=case.pointer,
+        hints=hints,
+        dry_run=False,
+        space="pixels",
+        elements=None,
+        elements_truncated=False,
+        guide=False,
+        app_notes=None,
+    )
+    prompt = system_prompt(
+        "pixels",
+        pointer=case.pointer is not None,
+        elements=False,
+        guide=False,
+        platform="macos",
+        language="",
+        app_client=True,
+        open_browser=True,
+        draw=True,
+        draw_visible=True,
+    )
+    messages = [Message("system", prompt), Message("user", context)]
+    return messages, [frame], mac
+
+
+async def _live_probe_async(
+    case: BenchCase,
+    *,
+    model: str,
+    key: str,
+    base_url: str,
+    reasoning_effort: str = "",
+    max_tokens: int = 800,
+    timeout_s: float = 90.0,
+    browser: str = "Brave Browser",
+) -> dict:
+    from rashy.commands import LineParser, Rejected
+    from rashy.providers.openai_compatible import OpenAICompatibleProvider
+
+    messages, images, _mac = live_messages(case, browser=browser)
+    stats = payload_stats(messages, images, max_tokens)
+    provider = OpenAICompatibleProvider(model, key, base_url, vendor="custom", reasoning_effort=reasoning_effort)
+    start = time.monotonic()
+    chunks: list[str] = []
+    error = ""
+    try:
+        async with asyncio.timeout(timeout_s):
+            async for chunk in provider.stream(messages, images=images, max_tokens=max_tokens):
+                chunks.append(chunk)
+    except Exception as exc:  # never include the key, endpoint or raw prompt in the error
+        message = str(exc).replace(key, "[redacted]").replace(base_url.rstrip("/"), "<endpoint>")
+        error = f"{type(exc).__name__}: {message[:240]}"
+    wall_ms = (time.monotonic() - start) * 1000
+    timing = provider.timing
+    text = "".join(chunks)
+
+    def since(mark):
+        if mark is None:
+            return None
+        return round((mark - timing.request_start) * 1000, 1)
+
+    first = timing.first_token_at
+    done = timing.done_at
+    parser = LineParser(width=images[0].width, height=images[0].height)
+    parsed = parser.feed(text + "\n") if text else []
+    verbs: list[str] = []
+    rejected = 0
+    for item in parsed:
+        if isinstance(item, Rejected):
+            rejected += 1
+        elif hasattr(item, "verb"):
+            verbs.append(item.verb)
+    return dict(
+        case=case.id,
+        utterance=case.utterance,
+        model=model,
+        reasoning_effort=reasoning_effort,
+        ok=not error,
+        error=error,
+        ttft_ms=since(first),
+        headers_ms=since(timing.headers_at),
+        stream_ms=round((done - first) * 1000, 1) if done is not None and first is not None else None,
+        total_ms=since(done) if done is not None else round(wall_ms, 1),
+        wall_ms=round(wall_ms, 1),
+        input_tokens=timing.input_tokens,
+        output_tokens=timing.output_tokens,
+        truncated=bool(timing.truncated),
+        completion_chars=len(text),
+        lines=len(verbs),
+        rejected=rejected,
+        verbs=verbs,
+        has_done="done" in verbs,
+        has_say="say" in verbs,
+        payload=stats,
+    )
+
+
+def discover_live_endpoint() -> dict:
+    """The configured app endpoint. The running brain's key/base URL win when
+    present (the app's current credentials), then the preferences/env fallback;
+    the key is only returned in memory and never printed."""
+    import voice_matrix as vm
+
+    endpoint = vm.discover_custom_endpoint()
+    running_key, running_base = vm._key_from_running_brain()
+    key = running_key or (endpoint["key"] if endpoint else "")
+    base_url = running_base or (endpoint["base_url"] if endpoint else "")
+    model = endpoint["model"] if endpoint else ""
+    if not (key and base_url and (model or running_key)):
+        raise SystemExit(
+            "live probes need the configured custom endpoint in the app preferences and its key "
+            "(running brain, RASHY_CUSTOM_API_KEY or GMI_API_KEY); nothing is printed from the key"
+        )
+    return dict(
+        base_url=base_url,
+        model=model,
+        key=key,
+        key_source="running brain" if running_key else endpoint["key_source"],
+    )
+
+
+def run_live_probe(
+    case: BenchCase,
+    *,
+    model: str = "",
+    reasoning_effort: str = "",
+    timeout_s: float = 90.0,
+    browser: str = "Brave Browser",
+) -> dict:
+    endpoint = discover_live_endpoint()
+    if not (model or endpoint["model"]):
+        raise SystemExit("--live-model is required when the configured model is unknown")
+    return asyncio.run(
+        _live_probe_async(
+            case,
+            model=model or endpoint["model"],
+            key=endpoint["key"],
+            base_url=endpoint["base_url"],
+            reasoning_effort=reasoning_effort,
+            timeout_s=timeout_s,
+            browser=browser,
+        )
+    )
+
+
+async def _live_models_async(base_url: str, key: str) -> list[str]:
+    import httpx
+
+    url = base_url.rstrip("/") + "/models"
+    async with httpx.AsyncClient(timeout=15.0) as client:
+        resp = await client.get(url, headers={"authorization": f"Bearer {key}"})
+        resp.raise_for_status()
+        data = resp.json()
+    models = data.get("data") if isinstance(data, dict) else None
+    ids = []
+    for item in models or []:
+        if isinstance(item, dict) and isinstance(item.get("id"), str):
+            ids.append(item["id"])
+    return sorted(ids)
+
+
+def list_live_models() -> list[str]:
+    endpoint = discover_live_endpoint()
+    try:
+        return asyncio.run(_live_models_async(endpoint["base_url"], endpoint["key"]))
+    except Exception as exc:
+        message = (
+            str(exc).replace(endpoint["key"], "[redacted]").replace(endpoint["base_url"].rstrip("/"), "<endpoint>")
+        )
+        raise SystemExit(f"could not list endpoint models: {type(exc).__name__}: {message[:200]}") from None
+
+
+def render_live_table(results: list[dict]) -> str:
+    head = (
+        "| probe | model | effort | TTFT ms | headers ms | stream ms | total ms | in tok | out tok | text chars "
+        "| ~text tok | JPEG KB | wire KB | lines | verbs | done | error |"
+    )
+    sep = "|" + "---|" * 17
+    rows = []
+    for r in results:
+        p = r["payload"]
+        rows.append(
+            "| "
+            + " | ".join(
+                [
+                    r["case"],
+                    r["model"],
+                    r["reasoning_effort"] or "-",
+                    fmt(r["ttft_ms"]),
+                    fmt(r["headers_ms"]),
+                    fmt(r["stream_ms"]),
+                    fmt(r["total_ms"]),
+                    fmt(r["input_tokens"]),
+                    fmt(r["output_tokens"]),
+                    str(r["completion_chars"]),
+                    str(p["est_text_tokens"]),
+                    fmt(p["image_kb"]),
+                    fmt(p["wire_kb"]),
+                    str(r["lines"]),
+                    ",".join(r["verbs"]) or "-",
+                    "yes" if r["has_done"] else "no",
+                    r["error"] or "-",
+                ]
+            )
+            + " |"
+        )
+    return "\n".join([head, sep, *rows])
+
+
+def render_live_md(results: list[dict], *, max_prompt_chars: int | None = None) -> str:
+    lines = [
+        "# Rashy live TTFT probe",
+        "",
+        "One real first-turn planner request per case against the configured endpoint; no key or model text is printed.",
+        "",
+        render_live_table(results),
+        "",
+    ]
+    if max_prompt_chars is not None:
+        lines += [f"Planner system prompt: {max_prompt_chars} chars.", ""]
+    return "\n".join(lines)
+
+
 # ------------------------------------------------------------------ output
 
 
@@ -858,11 +1164,50 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--json", dest="json_path", default="", help="write full JSON results here")
     ap.add_argument("--md", dest="md_path", default="", help="write a markdown report here")
     ap.add_argument("--list", action="store_true", help="list case ids and exit")
+    ap.add_argument("--live", action="store_true", help="send one real planner request per case and report TTFT")
+    ap.add_argument("--live-model", default="", help="model id for --live (default: the configured app endpoint model)")
+    ap.add_argument(
+        "--live-reasoning-effort",
+        default="",
+        help="reasoning_effort to send with --live (e.g. low, none); empty omits it",
+    )
+    ap.add_argument("--live-max-calls", type=int, default=4, help="cap on real model calls in one --live run")
+    ap.add_argument("--live-timeout-s", type=float, default=90.0, help="per-call timeout for --live")
+    ap.add_argument("--live-models", action="store_true", help="list model ids from the configured endpoint and exit")
     args = ap.parse_args(argv)
     if args.list:
         for c in CASES:
             print(f"{c.id}: {c.utterance} — {c.notes}")
         return 0
+    if args.live_models:
+        for model_id in list_live_models():
+            print(model_id)
+        return 0
+    if args.live:
+        if args.case:
+            selected = [c for c in CASES if c.id in set(args.case)]
+        else:
+            selected = [next(c for c in CASES if c.id == "planner-multistep-youtube-bound")]
+        if not selected:
+            ap.error("no bench case matched --case")
+        if len(selected) > args.live_max_calls:
+            ap.error(f"--live selected {len(selected)} cases, over --live-max-calls {args.live_max_calls}")
+        results = [
+            run_live_probe(
+                case,
+                model=args.live_model,
+                reasoning_effort=args.live_reasoning_effort,
+                timeout_s=args.live_timeout_s,
+            )
+            for case in selected
+        ]
+        print("latency_bench: live TTFT probe (key and model text withheld)")
+        print(render_live_table(results))
+        if args.json_path:
+            Path(args.json_path).write_text(json.dumps(results, indent=2, default=str) + "\n", encoding="utf-8")
+        if args.md_path:
+            Path(args.md_path).write_text(render_live_md(results) + "\n", encoding="utf-8")
+        return 1 if any(not r["ok"] for r in results) else 0
     selected = [c for c in CASES if not args.case or c.id in set(args.case)]
     if not selected:
         ap.error("no bench case matched --case")

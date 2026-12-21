@@ -91,6 +91,13 @@ class FakeMac:
         Image.new("RGB", (128, 96), tuple(digest[:3])).save(buf, "JPEG")
         return buf.getvalue()
 
+    def ax_focus(self) -> dict | None:
+        """The focused AX element the way the Mac client reports it in
+        `client.state.ax_focus`; editors hold a focused text area."""
+        if self.front in ("TextEdit", "Notes"):
+            return {"role": "AXTextArea", "title": self.front}
+        return None
+
     # ------------------------------------------------------------ commands
     def _app(self, name: str) -> str | None:
         for app in APPS:

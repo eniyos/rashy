@@ -406,10 +406,13 @@ RECOVERY_HINTS = {
     "when the field is listed in the element table, or ask the user with say to switch to Drive mode.",
 }
 MAX_RECOVERIES = 2  # refusals in a row before the task stops
-FOCUS_REPORT_LAG_S = 1.2  # a client.state this long after a focus move reflects it
+FOCUS_REPORT_LAG_S = 1.2  # how long a report without `after_cmd` waits after a focus move
 # How long a planner turn waits for the client's next focus report after a
 # focus-moving line: one state timer tick (0.5 s) plus the lag above.
 FOCUS_REPORT_WAIT_S = 2.0
+# Lines that cannot move keys to another app (typing text, and lines that send
+# no keys): a focus report older than one of these still names the same app.
+KEYS_STAY_PUT = frozenset({"type", "wait", "say", "note", "point", "inspect"})
 
 STOP_REASONS = {
     "no_target_app": "no app was ready to receive input",
@@ -496,17 +499,34 @@ class SessionBrain(Brain):
     async def front_bundle(self):
         """The bundle id the client reports for the app input goes to
         (client.state `frontmost_bundle`: in Private mode the target's, only
-        while it is in front). Trusted only from a report whose focus was read
-        after the last command this session sent finished (`after_cmd` is that
-        command): an older one may name Notes while a scroll since sent keys
-        to Slack (a move or scroll does not mark focus as moved). No report
-        that fresh: None, and Return asks."""
+        while it is in front). Trusted from a report read after the last
+        command that could send keys to another app (`after_cmd` at or past
+        its command): an older report may name Notes while a click or scroll
+        since went to Slack. A line that keeps the app (`type`, `wait`, ...)
+        does not make an earlier report stale, so typing into a browser search
+        box and submitting on the next turn still knows the browser. A report
+        without `after_cmd` counts while no line that may move keys to another
+        app has run (and only past the focus lag before any focus move). No
+        report that fresh: None, and Return asks."""
         s = self.executor.s
         bundle = s.state.get("frontmost_bundle")
-        if not isinstance(bundle, str) or len(bundle) > 255 or self.client_focus() is None:
+        if not isinstance(bundle, str) or len(bundle) > 255:
             return None
         focus = s.state.get("ax_focus")
-        if not isinstance(focus, dict) or _cmd_serial(focus.get("after_cmd")) != s.serial:
+        if not isinstance(focus, dict) or not focus.get("role"):
+            return None
+        after = _cmd_serial(focus.get("after_cmd"))
+        if after > s.serial:
+            return None
+        if not after:
+            if getattr(s, "keys_moved_serial", 0):
+                return None  # an older client after a line that may change the front app
+            state_t = getattr(s, "state_t", 0.0)
+            moved_t = getattr(s, "focus_moved_t", 0.0)
+            if not getattr(s, "focus_moved_serial", 0) and state_t < moved_t + FOCUS_REPORT_LAG_S:
+                return None
+            return bundle
+        if after < getattr(s, "keys_moved_serial", 0):
             return None
         return bundle
 
@@ -528,12 +548,13 @@ class SessionBrain(Brain):
         `after_cmd` names the last command the client had run when it started
         reading focus; a focus-moving line with a later id makes the report
         stale however recently it arrived (a slow read reports old focus).
-        A report without `after_cmd` counts only before any line moved focus.
-        Also, a report counts only once it arrived FOCUS_REPORT_LAG_S after
-        that line ran."""
+        A report whose read started after the last focus-moving command ran
+        (`after_cmd` at or past that command) counts at once, however soon it
+        arrives: the Mac app reads focus after each command and sends state on
+        change, so waiting a fixed lag rejected its only report and left the
+        gate thinking focus was unknown. A report without `after_cmd` counts
+        only before any line moved focus."""
         s = self.executor.s
-        if getattr(s, "state_t", 0.0) < getattr(s, "focus_moved_t", 0.0) + FOCUS_REPORT_LAG_S:
-            return None
         f = s.state.get("ax_focus")
         if not isinstance(f, dict):
             return None
@@ -541,6 +562,8 @@ class SessionBrain(Brain):
         if after < getattr(s, "focus_moved_serial", 0) or after > s.serial:
             # Older than the last focus move, or naming a command this
             # session never sent (c_999999999999): not a report to trust.
+            return None
+        if not after and getattr(s, "state_t", 0.0) < getattr(s, "focus_moved_t", 0.0) + FOCUS_REPORT_LAG_S:
             return None
         role, title, context = (_clean_text(f.get(k)) for k in ("role", "title", "context"))
         if not role:
@@ -621,6 +644,8 @@ class SessionBrain(Brain):
             await s.emit("computer.safety.started", cmd_id=cmd_id)
         try:
             await super()._dispatch(cmd, timing, frame, assessment, plan)
+            if s.sent_cmd_id == cmd_id and cmd.verb not in KEYS_STAY_PUT:
+                s.keys_moved_serial = s.serial
         finally:
             if preview and s.sent_cmd_id != cmd_id:
                 # It showed where it would act but never went out (blocked,

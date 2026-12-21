@@ -519,7 +519,7 @@ def test_background_screenshot_shortcut_is_refused_with_clear_feedback_and_no_fa
             monkeypatch,
             script,
             mode="background",
-            task="take a screenshot",
+            task="take a screenshot and open it",
             max_turns=3,
         )
     )
@@ -549,7 +549,7 @@ def test_standalone_done_after_refused_background_screenshot_is_not_success(monk
             monkeypatch,
             script,
             mode="background",
-            task="take a screenshot",
+            task="take a screenshot and open it",
             max_turns=2,
             frame_changes=False,
         )
