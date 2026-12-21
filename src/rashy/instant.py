@@ -96,6 +96,7 @@ from .commands import MAX_TYPE_CHARS, MAX_WAIT_MS, quote
 from .commands import MAX_OPEN_CHARS as MAX_LINK_CHARS
 from .open_links import (
     MAX_SEARCH_QUERY,
+    SEARCH_HEADS,
     SITES,
     browser_link_error,
     browser_name,
@@ -150,7 +151,19 @@ _TYPE_VERBATIM = re.compile(
 )
 _TYPE_COLON = re.compile(r"^type\s*:\s*(.+)$", re.I | re.S)
 _OPEN_IN = re.compile(r"(?<!\s)\s+(?:in|with|using|on)\s+", re.I)
+_OPEN = re.compile(r"open\s+(.+)", re.I)
+_VERB = re.compile(r"^(\S+)(?:\s+(.*))?$", re.S)
 _GO_TO = re.compile(r"^(?:go\s+to|navigate\s+to|take\s+me\s+to)\s+(.+)$", re.I)
+_DOCK_FROM = re.compile(r"(?<!\S)from\s+(?:(?:the|my)\s+)?dock$", re.I)
+_LEAD_THE_MY = re.compile(r"^(?:the|my)\s+", re.I)
+_FOLDER_END = re.compile(r"(?:^|\s)folder$", re.I)
+_APP_END = re.compile(r"(?:^|\s)(?:app|application)$", re.I)
+_BROWSER_END = re.compile(r"(?:^|\s)browser$", re.I)
+_PRESS_THE = re.compile(r"^(the\s+)", re.I)
+_PRESS_KEYS = re.compile(r"\s(key|keys)$", re.I)
+_PLAY_PREFIX = re.compile(r"^play\s+", re.I)
+_NON_SPACE = re.compile(r"[^\S ]")
+_EXE_SUFFIX = re.compile(r"\.exe$")
 _NUM = {
     "a": 1,
     "an": 1,
@@ -263,6 +276,12 @@ _ALIAS_PREFIXES = tuple(sorted((k for k in _MAC_APP_ALIASES if " " in k), key=le
 # First words of curated sites: "open youtube tamil songs" asks for content,
 # not an app named "youtube tamil songs", so the planner takes it.
 _SITE_HEADS = frozenset({name.split()[0] for name in SITES} | {"calendar", "maps"})
+# First words of the web recipes and the messaging/email rungs: a phrase that
+# cannot start one skips those matchers in the instant lane.
+_WEB_HEADS = SEARCH_HEADS | {"open", "search", "google", "look", "play"}
+_COMPOSE_HEADS = frozenset(
+    "send whatsapp message email mail compose write draft telegram open imessage i sms text".split()
+)
 # Common app shortcuts, English and Spanish, by exact phrasing only: anything
 # longer ("find Jev on this page", "go back to the inbox") goes to the model.
 # Each is one key chord, so nothing is typed and no text field is involved.
@@ -385,12 +404,11 @@ def is_browser(app: str | None) -> bool:
     """True when `app` (a reported or target app name) is a known web browser."""
     if not isinstance(app, str):
         return False
-    name = re.sub(r"\.exe$", "", app.strip().lower()).strip()
+    name = _EXE_SUFFIX.sub("", app.strip().lower()).strip()
     return name in _BROWSER_NAMES or bool(_BROWSER_FAMILY.match(name))
 
 
-def _shortcut_keys(name: str, platform: str | None) -> tuple[str, ...]:
-    mac = resolve_platform(platform) == "macos"
+def _shortcut_keys(name: str, mac: bool) -> tuple[str, ...]:
     if name == "back":
         return ("cmd", "[") if mac else ("alt", "left")
     if name == "forward":
@@ -487,7 +505,8 @@ _GOOGLE_FOR = re.compile(r"^google\s+(?:search\s+)?for\s+(.+)$", re.I)
 _GOOGLE = re.compile(r"^google\s+(.+)$", re.I)
 _LOOK_UP = re.compile(r"^look\s+up\s+(.+)$", re.I)
 _BROWSER_PHRASE = re.compile(r"^(?:the|a|my)?\s*browser$", re.I)
-_QUOTES = "\"'“”‘’«»\\"
+_QUOTE = re.compile(r"[\"'“”‘’«»\\]")
+_SHORTCUT_QUOTE = re.compile(r"[\"'“”‘«»]")
 # Words that make a query look like a truncated or multi-step request rather
 # than something to search for. Those go to the planner.
 _DANGLING_END = frozenset("a an and at by for from in into of on onto or the then this to with about that it".split())
@@ -504,8 +523,8 @@ _PICK_A_TARGET = re.compile(
 )
 
 
-def _switch_target(request: str, platform: str | None) -> str | None:
-    if resolve_platform(platform) != "macos":
+def _switch_target(request: str, mac: bool) -> str | None:
+    if not mac:
         return None
     m = _SWITCH_TO.match(request.strip())
     if not m:
@@ -513,7 +532,7 @@ def _switch_target(request: str, platform: str | None) -> str | None:
     name = re.sub(r"\s+(?:app|application)$", "", m.group(1).strip(), flags=re.I)
     if not name or len(name) > MAX_OPEN_CHARS or not _OPEN_NAME.match(name) or _TASKY.search(name):
         return None
-    if alias := _app_alias(name, platform, explicit_app=False):
+    if alias := _app_alias(name, mac, explicit_app=False):
         return alias
     return _MAC_SWITCH_APPS.get(" ".join(name.lower().split()))
 
@@ -522,7 +541,7 @@ def _clean_query(text: str, *, targeted: bool = False) -> str | None:
     q = " ".join(text.split()).strip(" ,")
     if not q or len(q) > MAX_SEARCH_QUERY or not q.isprintable():
         return None
-    if any(c in q for c in _QUOTES) or not any(c.isalnum() for c in q):
+    if _QUOTE.search(q) or not any(c.isalnum() for c in q):
         return None
     if q.split()[-1].lower() in _DANGLING_END or _ANOTHER_STEP.search(q):
         return None
@@ -577,16 +596,16 @@ def _search_open(rest: str, *, default_site: str = "google", targeted: bool = Fa
     return Intent("open", text=url, browser=browser, say=say)
 
 
-def _web_recipe(s: str, platform: str | None = None) -> Intent | None:
+def _web_recipe(s: str, verb: str) -> Intent | None:
     """Deterministic web-search / play-on-YouTube commands (see the module docstring)."""
-    if any(c in s for c in _QUOTES):
+    if _QUOTE.search(s):
         return None
     # Spoken requests have single spaces; pasted or padded text with long
     # whitespace runs skips the recipes (the regexes below would backtrack).
-    if len(s) > 260 or "  " in s or not s.isprintable() or re.search(r"[^\S ]", s):
+    if len(s) > 260 or "  " in s or not s.isprintable() or _NON_SPACE.search(s):
         return None
     # open <site> [in <browser>] and search|look up|find|play <query>
-    if m := _OPEN_AND.match(s):
+    if verb == "open" and (m := _OPEN_AND.match(s)):
         site = search_site(m.group("site"))
         if site is None:
             return None
@@ -615,7 +634,7 @@ def _web_recipe(s: str, platform: str | None = None) -> Intent | None:
             say = f"Opened {engine} search results for {short}. Pick one to play."
         return Intent("open", text=url, browser=browser, say=say)
     # search [on|in] <site> for <query> [in <browser>]
-    if m := _SEARCH_SITE_FOR.match(s):
+    if verb == "search" and (m := _SEARCH_SITE_FOR.match(s)):
         site = search_site(m.group(1))
         if site is not None:
             qpart, browser = _split_browser(m.group(2))
@@ -625,7 +644,7 @@ def _web_recipe(s: str, platform: str | None = None) -> Intent | None:
             url = search_url(site, query)
             return Intent("open", text=url, browser=browser) if url else None
     # <site> search for <query> [in <browser>] ("youtube search for Tamil songs")
-    if m := _SITE_SEARCH_FOR.match(s):
+    if verb in SEARCH_HEADS and (m := _SITE_SEARCH_FOR.match(s)):
         site = search_site(m.group(1))
         if site is not None:
             qpart, browser = _split_browser(m.group(2))
@@ -635,13 +654,13 @@ def _web_recipe(s: str, platform: str | None = None) -> Intent | None:
             url = search_url(site, query)
             return Intent("open", text=url, browser=browser) if url else None
     # search [the web|online] for <query> [in <browser>] [on <site>]
-    if m := _SEARCH_FOR.match(s):
+    if verb == "search" and (m := _SEARCH_FOR.match(s)):
         return _search_open(m.group(1))
     # google [search] for <query> [in <browser>]
-    if m := _GOOGLE_FOR.match(s):
+    if verb == "google" and (m := _GOOGLE_FOR.match(s)):
         return _search_open(m.group(1))
     # google <query>; "google maps" / "google photos" open the service itself.
-    if m := _GOOGLE.match(s):
+    if verb == "google" and (m := _GOOGLE.match(s)):
         head, browser = _split_browser(m.group(1))
         low = " ".join(head.lower().split())
         if low in {"maps", "drive", "docs", "sheets", "slides", "photos", "calendar"}:
@@ -650,10 +669,10 @@ def _web_recipe(s: str, platform: str | None = None) -> Intent | None:
             return Intent("open", text=site, browser=browser)
         return _search_open(m.group(1))
     # look up <query> [in <browser>] [on <site>]
-    if m := _LOOK_UP.match(s):
+    if verb == "look" and (m := _LOOK_UP.match(s)):
         return _search_open(m.group(1))
     # play <query> on YouTube [Music] [in <browser>]
-    if re.match(r"^play\s+", s, re.I):
+    if verb == "play" and _PLAY_PREFIX.match(s):
         head, browser = _split_browser(s)
         if m := _PLAY_ON.match(head):
             site = search_site(m.group(2))
@@ -685,7 +704,33 @@ _REPEAT = re.compile(
 _EMAIL = r"[A-Za-z0-9._+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+"
 _EMAIL_FULL = re.compile(rf"^{_EMAIL}$")
 _PHONE = r"\+?[0-9(][0-9 ().-]{3,22}[0-9]"
+_PHONE_FULL = re.compile(rf"^{_PHONE}$")
+_NON_DIGITS = re.compile(r"\D")
 _TG_USER = r"[A-Za-z][A-Za-z0-9_]{4,31}"
+_WA_MESSAGE = re.compile(
+    rf"(?:send\s+(?:a\s+)?)?(?:whatsapp\s+)?message\s+(?:to\s+)?({_PHONE})\s+on\s+whatsapp"
+    r"(?:\s+(?:saying|that\s+says|with(?:\s+the\s+message)?)\s+(.+))?",
+    re.I | re.S,
+)
+_WA_DIRECT = re.compile(
+    rf"whatsapp\s+({_PHONE})(?:\s*(?::|,)\s*(.+)|\s+(?:saying|with(?:\s+the\s+message)?)\s+(.+))?",
+    re.I | re.S,
+)
+_EMAIL_DIRECT = re.compile(rf"(?:email|mail)\s+({_EMAIL})(.*)", re.I | re.S)
+_EMAIL_COMPOSE = re.compile(rf"(?:compose|write|draft)\s+(?:an?\s+)?(?:email|mail)\s+to\s+({_EMAIL})(.*)", re.I | re.S)
+_TELEGRAM = re.compile(rf"(?:open\s+)?telegram\s+(?:chat\s+with\s+|user\s+)?@?({_TG_USER})", re.I)
+_IMESSAGE = re.compile(r"(?:open\s+)?(?:imessage|i\s+message)\s+(?:to\s+)?(.+)", re.I)
+_SMS = re.compile(rf"(?:sms|text\s+message)\s+(?:to\s+)?({_PHONE})", re.I)
+_MAIL_SUBJECT_BODY = re.compile(r"subject\s+(.+?)\s+(?:body|saying)\s+(.+)", re.I | re.S)
+_MAIL_SUBJECT = re.compile(r"subject\s+(.+)", re.I | re.S)
+_MAIL_BODY = re.compile(r"(?:body|saying)\s+(.+)", re.I | re.S)
+_SECONDS_HMS = re.compile(r"(?:(\d{1,2}):)?(\d{1,2}):(\d{2})")
+_SECONDS_S = re.compile(r"(\d{1,4})\s*(?:s|sec|secs|second|seconds)")
+_SECONDS_MIN = re.compile(r"(\d{1,3})\s*(?:m|min|mins|minute|minutes)(?:\s*(\d{1,2})\s*(?:s|sec|secs|second|seconds))?")
+_SECONDS_HOUR = re.compile(
+    r"(\d{1,2})\s*(?:h|hr|hrs|hour|hours)(?:\s+(\d{1,3})\s*(?:m|min|mins|minute|minutes))?"
+    r"(?:\s+(\d{1,2})\s*(?:s|sec|secs|second|seconds))?"
+)
 # Spoken app names that should never become an app called "<head> <rest>"
 # when a deep-link phrase did not parse ("open telegram bob").
 _COMPOSE_HEAD = re.compile(r"^(?:telegram|imessage|i\s+message|sms|whatsapp|whats\s+app|email|mail|e\s+mail)\s+", re.I)
@@ -700,6 +745,31 @@ _MEDIA = re.compile(
     r"|(?P<previous>(?:previous|prev)\s+(?:song|track|music)|(?:go\s+)?back\s+(?:a|one)\s+(?:song|track))"
     r")$",
     re.I,
+)
+# First words of the macOS-only screenshot and media-key phrases.
+_MAC_HEADS = frozenset(
+    {
+        "take",
+        "grab",
+        "capture",
+        "get",
+        "make",
+        "do",
+        "screenshot",
+        "screen",
+        "pause",
+        "resume",
+        "continue",
+        "play",
+        "play/pause",
+        "toggle",
+        "next",
+        "skip",
+        "previous",
+        "prev",
+        "go",
+        "back",
+    }
 )
 _SOCIAL_PROFILES = {
     "x": (re.compile(r"[A-Za-z0-9_]{1,15}"), "https://x.com/{}"),
@@ -735,19 +805,13 @@ _PROFILE_B = re.compile(
 def _seconds(text: str) -> int | None:
     """Spoken time -> seconds: 1:30, 90s, 1 minute 30 seconds, 1 min 30 sec."""
     t = " ".join(text.strip().lower().replace(",", " ").split())
-    if m := re.fullmatch(r"(?:(\d{1,2}):)?(\d{1,2}):(\d{2})", t):
+    if m := _SECONDS_HMS.fullmatch(t):
         return int(m.group(1) or 0) * 3600 + int(m.group(2)) * 60 + int(m.group(3))
-    if m := re.fullmatch(r"(\d{1,4})\s*(?:s|sec|secs|second|seconds)", t):
+    if m := _SECONDS_S.fullmatch(t):
         return int(m.group(1))
-    if m := re.fullmatch(
-        r"(\d{1,3})\s*(?:m|min|mins|minute|minutes)(?:\s*(\d{1,2})\s*(?:s|sec|secs|second|seconds))?", t
-    ):
+    if m := _SECONDS_MIN.fullmatch(t):
         return int(m.group(1)) * 60 + int(m.group(2) or 0)
-    if m := re.fullmatch(
-        r"(\d{1,2})\s*(?:h|hr|hrs|hour|hours)(?:\s+(\d{1,3})\s*(?:m|min|mins|minute|minutes))?"
-        r"(?:\s+(\d{1,2})\s*(?:s|sec|secs|second|seconds))?",
-        t,
-    ):
+    if m := _SECONDS_HOUR.fullmatch(t):
         return int(m.group(1)) * 3600 + int(m.group(2) or 0) * 60 + int(m.group(3) or 0)
     return None
 
@@ -801,9 +865,9 @@ def _claimed_social(name: str) -> bool:
 
 def _phone_digits(text: str) -> str | None:
     number = text.strip()
-    if not re.fullmatch(_PHONE, number) or number.count("+") > 1 or ("+" in number and not number.startswith("+")):
+    if not _PHONE_FULL.fullmatch(number) or number.count("+") > 1 or ("+" in number and not number.startswith("+")):
         return None
-    digits = re.sub(r"\D", "", number)
+    digits = _NON_DIGITS.sub("", number)
     return digits if 6 <= len(digits) <= 15 else None
 
 
@@ -833,11 +897,11 @@ def _mail_intent(address: str, tail: str) -> Intent | None:
     rest = tail.strip()
     subject = body = None
     if rest:
-        if m := re.fullmatch(r"subject\s+(.+?)\s+(?:body|saying)\s+(.+)", rest, re.I | re.S):
+        if m := _MAIL_SUBJECT_BODY.fullmatch(rest):
             subject, body = m.group(1), m.group(2)
-        elif m := re.fullmatch(r"subject\s+(.+)", rest, re.I | re.S):
+        elif m := _MAIL_SUBJECT.fullmatch(rest):
             subject = m.group(1)
-        elif m := re.fullmatch(r"(?:body|saying)\s+(.+)", rest, re.I | re.S):
+        elif m := _MAIL_BODY.fullmatch(rest):
             body = m.group(1)
         else:
             return None
@@ -859,35 +923,24 @@ def _mail_intent(address: str, tail: str) -> Intent | None:
 
 
 def _compose_once(raw: str, *, mac: bool) -> Intent | None:
-    if m := re.fullmatch(
-        rf"(?:send\s+(?:a\s+)?)?(?:whatsapp\s+)?message\s+(?:to\s+)?({_PHONE})\s+on\s+whatsapp"
-        r"(?:\s+(?:saying|that\s+says|with(?:\s+the\s+message)?)\s+(.+))?",
-        raw,
-        re.I | re.S,
-    ):
+    if m := _WA_MESSAGE.fullmatch(raw):
         return _wa_intent(m.group(1), m.group(2))
-    if m := re.fullmatch(
-        rf"whatsapp\s+({_PHONE})(?:\s*(?::|,)\s*(.+)|\s+(?:saying|with(?:\s+the\s+message)?)\s+(.+))?",
-        raw,
-        re.I | re.S,
-    ):
+    if m := _WA_DIRECT.fullmatch(raw):
         return _wa_intent(m.group(1), m.group(2) if m.group(2) is not None else m.group(3))
-    if m := re.fullmatch(rf"(?:email|mail)\s+({_EMAIL})(.*)", raw, re.I | re.S):
+    if m := _EMAIL_DIRECT.fullmatch(raw):
         return _mail_intent(m.group(1), m.group(2))
-    if m := re.fullmatch(
-        rf"(?:compose|write|draft)\s+(?:an?\s+)?(?:email|mail)\s+to\s+({_EMAIL})(.*)", raw, re.I | re.S
-    ):
+    if m := _EMAIL_COMPOSE.fullmatch(raw):
         return _mail_intent(m.group(1), m.group(2))
     if not mac:
         return None
-    if m := re.fullmatch(rf"(?:open\s+)?telegram\s+(?:chat\s+with\s+|user\s+)?@?({_TG_USER})", raw, re.I):
+    if m := _TELEGRAM.fullmatch(raw):
         return Intent("open", text=f"tg://resolve?domain={m.group(1)}")
-    if m := re.fullmatch(r"(?:open\s+)?(?:imessage|i\s+message)\s+(?:to\s+)?(.+)", raw, re.I):
+    if m := _IMESSAGE.fullmatch(raw):
         address = m.group(1).strip()
         if digits := _phone_digits(address):
             return Intent("open", text=f"imessage://+{digits}")
         return Intent("open", text=f"imessage://{address}") if _EMAIL_FULL.fullmatch(address) else None
-    if m := re.fullmatch(rf"(?:sms|text\s+message)\s+(?:to\s+)?({_PHONE})", raw, re.I):
+    if m := _SMS.fullmatch(raw):
         if digits := _phone_digits(m.group(1)):
             return Intent("open", text=f"sms:+{digits}")
         return None
@@ -937,14 +990,14 @@ def _quoted(s: str) -> str | None:
     return None
 
 
-def _app_alias(name: str, platform: str | None, *, explicit_app: bool) -> str | None:
+def _app_alias(name: str, mac: bool, *, explicit_app: bool) -> str | None:
     """The installed app name for how a macOS user says it, or None.
 
     Only macOS: the Mac client resolves apps by exact bundle identity. The
     alias table is not applied on Windows or Linux, where app names are the
     client's own.
     """
-    if resolve_platform(platform) != "macos":
+    if not mac:
         return None
     key = " ".join(name.lower().split())
     if key == "home" and not explicit_app:
@@ -956,10 +1009,16 @@ def _names_content(name: str) -> bool:
     """True when `name` starts like a site or app alias but carries extra
     words ("youtube tamil songs", "apple music tamil"): a content request the
     planner should handle, not an app that happens to have that name."""
-    words = name.lower().split()
-    if len(words) > 1 and words[0] in _SITE_HEADS:
+    low = " ".join(name.lower().split())
+    if low in _MAC_APP_ALIASES:
+        return False  # an exact app alias ("Music"), not a content request
+    words = low.split()
+    if len(words) == 1:
+        return False
+    if browser_name(name):
+        return False  # an exact browser name ("Google Chrome"), not a content request
+    if words[0] in _SITE_HEADS:
         return True
-    low = " ".join(words)
     return any(low.startswith(alias + " ") for alias in _ALIAS_PREFIXES)
 
 
@@ -1022,24 +1081,45 @@ def match(
             return None
     # Deterministic rungs: messaging/email deep links and social URLs. Each
     # produces one ordinary `open` line (or none: the model decides); site
-    # searches run through the web recipes below.
-    if intent := _compose_intent(request, mac=resolve_platform(platform) == "macos"):
-        return intent
-    if intent := _social_intent(request):
-        return intent
-    if match_open := re.fullmatch(r"open\s+(.+)", request, re.I):
-        rest = match_open[1].strip()
-        if target := _OPEN_IN.search(rest):
-            name, app_name = rest[: target.start()].strip(), rest[target.end() :].strip(" .!?,")
-            if browser := browser_name(_quoted(app_name) or app_name):
-                if link := _spoken_link(name):
-                    return Intent("open", text=link, browser=browser)
-        if link := _spoken_link(rest):
-            return Intent("open", text=link)
+    # searches run through the web recipes below. The head gate skips each
+    # matcher for phrases whose first word cannot start it.
+    mac = resolve_platform(platform) == "macos"
+    rlow = request.lower()
+    head = rlow.split(None, 1)[0]
+    if head in _COMPOSE_HEADS and (
+        head != "open"
+        or "telegram" in rlow
+        or "imessage" in rlow
+        or "i message" in rlow
+        or "sms" in rlow
+        or "text message" in rlow
+    ):
+        if intent := _compose_intent(request, mac=mac):
+            return intent
+    if head == "open":
+        if (
+            "'" in request
+            or "’" in request
+            or "profile" in rlow
+            or "account" in rlow
+            or "page" in rlow
+            or "channel" in rlow
+            or "youtu" in rlow
+        ) and (intent := _social_intent(request)):
+            return intent
+        if match_open := _OPEN.fullmatch(request):
+            rest = match_open[1].strip()
+            if target := _OPEN_IN.search(rest):
+                name, app_name = rest[: target.start()].strip(), rest[target.end() :].strip(" .!?,")
+                if browser := browser_name(_quoted(app_name) or app_name):
+                    if link := _spoken_link(name):
+                        return Intent("open", text=link, browser=browser)
+            if link := _spoken_link(rest):
+                return Intent("open", text=link)
     # Keep a typed text's own apostrophes (don’t, O’Brien): only command
     # phrases are read with straight ones. Trailing sentence . and ! are
     # dictation punctuation on an unquoted phrase, as before.
-    is_type = request.split(None, 1)[0].lower() == "type"
+    is_type = head == "type"
     s = (request if is_type else request.replace("’", "'")).rstrip(" .!").strip()
     if not s:
         return None
@@ -1053,7 +1133,7 @@ def match(
     # Split the verb on any whitespace run, not just a literal space: pasted
     # or dictated text may carry a tab or nonbreaking space after the verb
     # ("press\tcmd+t"), which must not send the command to the model (#422).
-    verb_match = re.match(r"^(\S+)(?:\s+(.*))?$", s, re.S)
+    verb_match = _VERB.match(s)
     if verb_match is None:
         return None
     verb = verb_match.group(1).lower()
@@ -1061,7 +1141,7 @@ def match(
     low = (verb + (" " + rest if rest else "")).lower()
 
     # Quoted words are text to act on, never a shortcut ("search 'undo'").
-    if not any(q in s for q in "\"'“”‘«»"):
+    if not _SHORTCUT_QUOTE.search(s):
         # Dictation and some keyboards send decomposed accents ("atra" plus a
         # combining acute), which the phrases below never match. Normalise
         # only this copy: the text that gets typed must stay as it was sent.
@@ -1071,15 +1151,16 @@ def match(
                 # Not here, and not as anything else either: "open the find
                 # bar" must not become `open "find bar"`.
                 return None
-            return Intent("press", keys=_shortcut_keys(m.lastgroup, platform))
+            return Intent("press", keys=_shortcut_keys(m.lastgroup, mac))
 
-    if not any(c in s for c in _QUOTES):
-        if resolve_platform(platform) == "macos" and mode == "drive":
-            if app := _switch_target(s, platform):
+    if not _QUOTE.search(s):
+        if mac and mode == "drive":
+            if app := _switch_target(s, mac):
                 return Intent("open", text=app)
-        if recipe := _web_recipe(s, platform):
-            return recipe
-    if resolve_platform(platform) == "macos":
+        if verb in _WEB_HEADS:
+            if recipe := _web_recipe(s, verb):
+                return recipe
+    if mac and verb in _MAC_HEADS:
         plain = " ".join(unicodedata.normalize("NFC", low).split())
         if _SCREENSHOT.match(plain):
             return Intent("press", keys=SCREENSHOT_KEYS)
@@ -1102,27 +1183,28 @@ def match(
 
     if verb == "open" and rest:
         name = rest.rstrip(",").strip()
-        name = re.sub(r"(?<!\S)from\s+(?:(?:the|my)\s+)?dock$", "", name, flags=re.I).strip()
-        name = re.sub(r"^(?:the|my)\s+", "", name, flags=re.I).strip()
-        explicit_folder = bool(re.search(r"(?:^|\s)folder$", name, re.I))
+        name = _DOCK_FROM.sub("", name).strip()
+        name = _LEAD_THE_MY.sub("", name).strip()
+        explicit_folder = bool(_FOLDER_END.search(name))
         if not explicit_folder:
             if link := site_url(name):
                 return Intent("open", text=link)
-            if alias := _app_alias(name, platform, explicit_app=False):
+            if alias := _app_alias(name, mac, explicit_app=False):
                 return Intent("open", text=alias)
-        explicit_app = bool(re.search(r"(?:^|\s)(?:app|application)$", name, re.I))
+        checked_name = name
+        explicit_app = bool(_APP_END.search(name))
         if explicit_app:
-            name = re.sub(r"(?:^|\s)(?:app|application)$", "", name, flags=re.I).strip()
-        if not explicit_folder and re.search(r"(?:^|\s)folder$", name, re.I):
+            name = _APP_END.sub("", name).strip()
+        if not explicit_folder and _FOLDER_END.search(name):
             explicit_folder = True
-        if re.search(r"(?:^|\s)browser$", name, re.I):
-            stem = re.sub(r"(?:^|\s)browser$", "", name, flags=re.I).strip()
+        if _BROWSER_END.search(name):
+            stem = _BROWSER_END.sub("", name).strip()
             # Only drop the word "browser" when what remains names a browser:
             # "Tor Browser" and "Mullvad Browser" are full app names.
             if stem and browser_name(stem) and stem.lower() != name.lower():
                 name = stem
         if explicit_folder:
-            name = re.sub(r"(?:^|\s)folder$", "", name, flags=re.I).strip()
+            name = _FOLDER_END.sub("", name).strip()
         if (
             not name
             or len(name) > MAX_OPEN_CHARS
@@ -1135,10 +1217,11 @@ def match(
         ):
             return None
         if not explicit_folder:
-            if link := site_url(name):
-                return Intent("open", text=link)
-            if alias := _app_alias(name, platform, explicit_app=explicit_app):
-                return Intent("open", text=alias)
+            if name != checked_name:
+                if link := site_url(name):
+                    return Intent("open", text=link)
+                if alias := _app_alias(name, mac, explicit_app=explicit_app):
+                    return Intent("open", text=alias)
             if _names_content(name) or _COMPOSE_HEAD.match(name) or _claimed_social(name):
                 return None
             return Intent("open", text=name)
@@ -1205,7 +1288,7 @@ def match(
 
     m = _ZOOM.match(low)
     if m:
-        shortcut = "cmd" if resolve_platform(platform) == "macos" else "control"  # ctrl on Windows and Linux
+        shortcut = "cmd" if mac else "control"  # ctrl on Windows and Linux
         return Intent("press", keys=(shortcut, "=") if m.group(1) == "in" else (shortcut, "-"))
 
     if go := _GO_TO.match(s):
@@ -1220,8 +1303,8 @@ def match(
         return None
 
     if verb == "press" and rest:
-        chord = re.sub(r"^(the\s+)", "", rest, flags=re.I)
-        chord = re.sub(r"\s(key|keys)$", "", chord, flags=re.I).strip()
+        chord = _PRESS_THE.sub("", rest)
+        chord = _PRESS_KEYS.sub("", chord).strip()
         words = chord.replace("+", " ").split()
         if not words or len(words) > 5:
             return None

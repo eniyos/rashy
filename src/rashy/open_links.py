@@ -129,6 +129,13 @@ def search_site(name: str) -> str | None:
     return key if key in SEARCH_URLS else None
 
 
+# First words of every searchable site spelling: the instant matcher skips its
+# web recipes for a phrase whose verb cannot start one.
+SEARCH_HEADS = frozenset(
+    name.split()[0] for name in (*SEARCH_URLS, *_SEARCH_ALIASES, *_SPOKEN_SITES) if search_site(name)
+)
+
+
 def search_url(site: str, query: str) -> str | None:
     """The site search URL for `query`, or None when the site/query is unsafe or too long."""
     key = search_site(site)
