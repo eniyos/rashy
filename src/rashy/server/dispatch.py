@@ -396,6 +396,14 @@ RECOVERY_HINTS = {
     "background_focus": "focusing that element would bring its app to the front, which Background mode never "
     "does. Click it by its position, or type into it with type #N; if it really needs focus, say so with say "
     "and ask the user to switch to Drive mode.",
+    "background_pointer": "Background mode cannot click, scroll, drag or hold the pointer at a screen position "
+    "without moving the real pointer. Nothing was sent: use an element line (press #N, type #N), or ask the user "
+    "with say to switch to Drive mode.",
+    "background_app_hidden": "the app opened in Background is behind another window, so a click or scroll at that "
+    "point would hit the front app. Do not click through the front app: use element lines (press #N, type #N), "
+    "or ask the user with say to bring the app forward or switch to Drive mode.",
+    "type_unverified": "the focused field did not show the typed text. Click the field and try again, use type #N "
+    "when the field is listed in the element table, or ask the user with say to switch to Drive mode.",
 }
 MAX_RECOVERIES = 2  # refusals in a row before the task stops
 FOCUS_REPORT_LAG_S = 1.2  # a client.state this long after a focus move reflects it
@@ -421,6 +429,12 @@ STOP_REASONS = {
     "open_browser_not_found": "the requested browser is not installed",
     "stale_target": "the screen changed before the action could run",
     "bad_command": "the app refused that command as written",
+    "background_pointer": "Background mode cannot send raw mouse input; use element lines or Drive mode",
+    "background_app_hidden": "the app opened in Background stayed behind another window; bring it forward or use "
+    "Drive mode",
+    "type_unverified": "the typed text could not be confirmed in the field; click the field or use Drive mode",
+    "no_post_access": "macOS has not allowed Rashy to post events (Accessibility); allow it in System Settings > "
+    "Privacy & Security",
 }
 
 

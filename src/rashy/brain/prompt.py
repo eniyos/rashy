@@ -170,8 +170,10 @@ BACKGROUND_HINT = (
     'Mission Control) and screenshot shortcuts do nothing: open an app with open "Name", and click inside a window '
     "before typing or pressing keys there. An app or link you open stays behind the window in front in this mode "
     "(it never comes to the front), and keys go to that app all the same: never open it again to bring it forward. "
-    "If the next step needs a visible window hidden behind another app, use say to ask the user to bring it forward; "
-    "do not click a covered target. For a screenshot, ask the user to switch to Drive mode or take it themselves."
+    "If the next step needs a visible window hidden behind another app, do not click a covered target: coordinate "
+    "clicks, scrolls and drags on another app are refused (background_app_hidden). Use say to ask the user to "
+    "bring it forward or switch to Drive mode, or use element lines (click #N, type #N) when the app's elements "
+    "are listed. For a screenshot, ask the user to switch to Drive mode or take it themselves."
 )
 
 GRID_NOTE = "coordinates are on a 0-1000 grid over the attached screenshot: 0 0 is top-left, 1000 1000 bottom-right"

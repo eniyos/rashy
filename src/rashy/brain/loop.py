@@ -108,7 +108,10 @@ REFUSED_STUCK = "every line was refused"
 BACKGROUND_OPENED = (
     "{line} ran. In Background mode the app opens but stays behind the window in front, so the screenshot "
     "may still show another app in front: that is expected. Keys and typing now go to it. Do not open it "
-    "again to bring it forward; carry on with the task, or write done if opening it was the task."
+    "again to bring it forward. Coordinate clicks, double-clicks, scrolls, drags and mouse holds on another app "
+    "are refused (background_app_hidden) because the pointer would hit the front window: use element lines "
+    "(click #N on a control, type #N in a field) when they are listed, or ask the user with say to bring the app "
+    "forward or switch to Drive mode. Carry on with the task, or write done if opening it was the task."
 )
 # Told after a link opened in Background mode: the browser stays behind the
 # front window too, so the next screenshot may not show the page. Kept apart
@@ -117,8 +120,9 @@ BACKGROUND_OPENED = (
 BACKGROUND_OPENED_LINK = (
     "{line} ran. In Background mode a link opens without bringing the browser to the front, so the "
     "screenshot may still show the app in front of it: that is expected. Do not open the link again; "
-    "if the page is not visible, wait and look, or use say to ask the user to bring the browser forward "
-    "when you need to see or click the page."
+    "if the page is not visible, wait and look. Coordinate clicks, scrolls and drags on another app are "
+    "refused (background_app_hidden): use element lines (click #N, type #N) when they are listed, or use say "
+    "to ask the user to bring the browser forward or switch to Drive mode when you need to see or click the page."
 )
 # A repeated `open` of the same link this soon after it ran is skipped: the
 # model reopened YouTube twice when the first page was still loading.
@@ -1008,6 +1012,19 @@ class Brain:
             out.append(f)
         return out
 
+    def _risk_context(self) -> str:
+        """The Task/Recent context for the safety decider. Client error
+        details are kept to their code: refusal prose such as "nothing was
+        sent" describes what did not run, and the offline checker would read
+        its risky word (`sent`) as risk on the next line."""
+        recent = []
+        for line in self.confirmed[-4:]:
+            head, sep, err = line.rpartition(" (error: ")
+            if sep:
+                line = f"{head}{sep}{err.split(':', 1)[0].rstrip(')')})"
+            recent.append(line)
+        return f"Task: {self.task}\nRecent: {'; '.join(recent)}"
+
     def _plan(self, cmd: Command) -> dict:
         """What the safety gate needs about where a line lands, as
         `gate.assess` keywords. Call once per command in command order: it
@@ -1517,7 +1534,7 @@ class Brain:
             self._done_summary = cmd.args["text"] or "done"
 
         if assessment is None:
-            context = f"Task: {self.task}\nRecent: {'; '.join(self.confirmed[-4:])}"
+            context = self._risk_context()
             plan = self._plan(cmd)
             assessment = asyncio.ensure_future(self.gate.assess(cmd, frame, context, **plan))
         mouse = cmd.verb in ("hold", "release") and cmd.args.get("key") == "mouse"
@@ -1585,7 +1602,7 @@ class Brain:
             # and the user if it asks), then send it without the flag.
             self.print(f"  {cmd.raw}: AX focus failed, checking it the normal way")
             self._log("fast_path_fallback", line=cmd.raw)
-            context = f"Task: {self.task}\nRecent: {'; '.join(self.confirmed[-4:])}"
+            context = self._risk_context()
             again = await self.gate.assess(cmd, frame, context, allow_fast=False, **(plan or {}))
             verdict = await self._finalize(cmd, again)
             timing.extra["verdict"] = verdict.action
@@ -2041,7 +2058,7 @@ class Brain:
                     line_done_t=now,
                 )
                 self.print(f"cmd {turn}.{n_cmds}  {p.raw}")
-                context = f"Task: {self.task}\nRecent: {'; '.join(self.confirmed[-4:])}"
+                context = self._risk_context()
                 plan = self._plan(p)
                 assessment = asyncio.create_task(self.gate.assess(p, frame, context, **plan))
                 assessments.append(assessment)
