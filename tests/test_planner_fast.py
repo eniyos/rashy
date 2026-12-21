@@ -1,72 +1,66 @@
-"""Planner per-turn overhead: a fresh task's first planner turn must not wait
-for a focus report when no line has moved focus yet; after a focus-moving
-line (in this task or an earlier one on the session) the wait is kept."""
+"""Planner per-turn overhead: a turn never blocks waiting for a client report.
+
+The Mac client reads AX focus after the last command result and publishes
+client.state at once (ClientSession.finish -> startFocusRead -> publishState);
+the brain trusts any report whose after_cmd covers the last focus move and
+starts the next turn right away. These tests pin that: with no report at all,
+the turn after a click or a named open still starts at once.
+"""
 
 from __future__ import annotations
 
 import asyncio
 import time
 
-from rashy.server import dispatch as dispatch_mod
-from rashy.server.dispatch import SessionBrain
+import pytest
+
+from brain_host import as_brain_host
+from test_planner_playback import session_flow
 
 
-class _Session:
-    state_t = time.monotonic()
-    state: dict = {}
-    serial = 0
-    focus_moved_serial = 0
+@pytest.fixture(autouse=True)
+def _mac(monkeypatch):
+    as_brain_host(monkeypatch, "macos")
 
 
-class _Exec:
-    def __init__(self, s):
-        self.s = s
-        self.killswitch = None
-
-
-class _Brain:
-    def __init__(self, s):
-        self.cfg = type("C", (), {"dry_run": False})()
-        self._focus = None
-        self._focus_moved_turn = 0
-        self._focus_moved_t = 0.0
-        self.executor = _Exec(s)
-
-    def _stopping(self):
-        return False
-
-    def client_focus(self):
-        return None
-
-
-def test_first_planner_turn_in_a_fresh_session_does_not_wait_for_a_focus_report(monkeypatch):
-    monkeypatch.setattr(dispatch_mod, "FOCUS_REPORT_WAIT_S", 2.0)
-    b = _Brain(_Session())
+def test_turn_after_a_click_does_not_wait_for_a_focus_report(monkeypatch):
+    script = ["click 40 20\n", "wait 50\n", 'done "Clicked the search box"\n']
     started = time.monotonic()
-    asyncio.run(SessionBrain._fresh_focus(b, 1))
-    assert time.monotonic() - started < 0.2
+    flow, final, planner = asyncio.run(
+        session_flow(
+            monkeypatch,
+            script,
+            task="Click the search box on the YouTube page",
+            focus_after={},  # the client never reports focus
+        )
+    )
+    elapsed = time.monotonic() - started
+    assert flow.lines == ["click 40 20", "wait 50", 'done "Clicked the search box"']
+    assert final["state"] == "done"
+    assert flow.of("error") == []
+    assert len(planner.calls) == 3
+    # The old blocking wait held this flow 2.0 s before its second turn.
+    assert elapsed < 0.8, elapsed
 
 
-def test_first_planner_turn_after_an_earlier_focus_move_still_waits(monkeypatch):
-    monkeypatch.setattr(dispatch_mod, "FOCUS_REPORT_WAIT_S", 0.15)
-    s = _Session()
-    s.focus_moved_t = time.monotonic()
-    b = _Brain(s)
+def test_turn_after_a_named_open_does_not_wait_for_a_front_report(monkeypatch):
+    script = ['open "https://www.youtube.com" in brave\n', "wait 50\n", 'done "Opened YouTube in Brave"\n']
     started = time.monotonic()
-    asyncio.run(SessionBrain._fresh_focus(b, 1))
-    assert time.monotonic() - started >= 0.1
-
-
-def test_turn_after_a_focus_moving_line_still_waits(monkeypatch):
-    monkeypatch.setattr(dispatch_mod, "FOCUS_REPORT_WAIT_S", 0.15)
-    s = _Session()
-    s.focus_moved_t = time.monotonic()
-    b = _Brain(s)
-    b._focus_moved_turn = 1
-    b._focus_moved_t = time.monotonic()
-    started = time.monotonic()
-    asyncio.run(SessionBrain._fresh_focus(b, 2))
-    assert time.monotonic() - started >= 0.1
+    flow, final, planner = asyncio.run(
+        session_flow(
+            monkeypatch,
+            script,
+            task="Open YouTube in Brave, then wait briefly and report that it is loaded",
+            focus_after={},  # the client never reports a new front app
+        )
+    )
+    elapsed = time.monotonic() - started
+    assert flow.lines == ['open "https://www.youtube.com" in brave', "wait 50", 'done "Opened YouTube in Brave"']
+    assert final["state"] == "done"
+    assert flow.of("error") == []
+    assert len(planner.calls) == 3
+    # The old blocking wait held this flow 1.0 s before its second turn.
+    assert elapsed < 0.7, elapsed
 
 
 def test_planner_prompt_stays_under_10000_chars():

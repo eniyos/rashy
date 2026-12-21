@@ -28,7 +28,6 @@ from rashy.brain.loop import (
 )
 from rashy.brain.prompt import BACKGROUND_HINT, NO_ELEMENTS_NOTE, system_prompt
 from rashy.decide.fake import FakeDecider
-from rashy.server import dispatch as dispatch_mod
 
 from brain_host import as_brain_host
 from test_brain import make
@@ -399,7 +398,6 @@ def test_search_task_continues_after_the_nudged_say_and_completes(monkeypatch):
         'type "Tamil songs"\nclick 90 20\n',
         'done "Searched YouTube for Tamil songs; results are showing."\n',
     ]
-    monkeypatch.setattr(dispatch_mod, "FOCUS_REPORT_WAIT_S", 1.0)
     flow, final, planner = asyncio.run(
         session_flow(
             monkeypatch,

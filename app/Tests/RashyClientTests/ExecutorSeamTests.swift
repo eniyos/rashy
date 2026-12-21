@@ -44,22 +44,31 @@ import Testing
                                        info: [windowRow(pid: target, id: 5, layer: 24, x: 0, y: 0, w: 10, h: 10)]) == nil)
     }
 
-    @Test func posterWithoutPermissionFailsInsteadOfClaimingClick() {
-        let poster = CGEventPoster(canPost: { false })
-        #expect(throws: PostError.noPostAccess) {
-            try poster.post(OSEvent(.mouseDown, x: 10, y: 10), to: .system)
-        }
-        #expect(throws: PostError.noPostAccess) {
-            try poster.post(OSEvent(.unicode, text: "x"), to: .process(ProcessInfo.processInfo.processIdentifier))
-        }
-        try? poster.post(OSEvent(.sleep, ms: 0), to: .system)
+    @Test func posterDoesNotPreflightEveryEvent() throws {
+        // CGPreflightPostEventAccess costs ~14-17 ms per call on this Mac: a
+        // per-event check added ~41-50 ms to a Drive click. The Drive session
+        // refuses to start without the grant (DrivePostEventTests); posting
+        // itself never calls canPost.
+        var checks = 0
+        let poster = CGEventPoster(canPost: { checks += 1; return false })
+        try poster.post(OSEvent(.unicode, text: "x"), to: .process(999_999))
+        try poster.post(OSEvent(.sleep, ms: 0), to: .system)
+        #expect(checks == 0)
         #expect(PostError.noPostAccess.description.hasPrefix("no_post_access:"))
+    }
 
+    @Test func driveClickPostsMoveDownUpBackToBackWithoutWaiting() {
+        let poster = RecordingPoster()
         let ex = Executor(mode: .drive, poster: poster)
         ex.frontmostPID = { 42 }
+        var pointLookups = 0
+        var sleeps = 0
+        ex.pidAtPoint = { _ in pointLookups += 1; return 42 }
+        ex.activationSleep = { _ in sleeps += 1 }
         let out = ex.execute(.click(x: 10, y: 50, button: .left, count: 1), mapping: mapping())
-        #expect(!out.ok && out.error?.hasPrefix("no_post_access") == true)
-        #expect(out.via == "none" && ex.postedCount == 0)
+        #expect(out.ok && out.via == "hid-events")
+        #expect(poster.log.map(\.0.kind) == [.mouseMove, .mouseDown, .mouseUp])
+        #expect(pointLookups == 0 && sleeps == 0)
     }
 
     // MARK: - Background pointer honesty
@@ -182,31 +191,17 @@ import Testing
         #expect(pressed?.ok == true && pressed?.via == "ax-press" && pressCalled)
     }
 
-    @Test func focusAXPollsUntilTheAppReportsFocus() {
+    @Test func focusAXUsesTheSingleSetWithoutPolling() {
         let ex = Executor(mode: .background, poster: RecordingPoster())
         let node = AXNode.application(pid: ProcessInfo.processInfo.processIdentifier)
-        var checks = 0
-        ex.setAXFocused = { _ in true }
-        ex.isAXFocused = { _ in
-            checks += 1
-            return checks >= 3
-        }
-        ex.axFocusWait = 0.02
-        var sleeps = 0
-        ex.axFocusSleep = { _ in sleeps += 1 }
+        var sets = 0
+        ex.setAXFocused = { _ in sets += 1; return true }
         #expect(ex.focusAX(node))
-        #expect(sleeps == 2 && checks == 3)
+        #expect(sets == 1)
 
-        ex.isAXFocused = { _ in false }
-        ex.axFocusWait = 0.02
-        sleeps = 0
+        ex.setAXFocused = { _ in sets += 1; return false }
         #expect(!ex.focusAX(node))
-        #expect(sleeps == 2)
-
-        ex.axFocusWait = 0
-        #expect(!ex.focusAX(node))
-        ex.setAXFocused = { _ in false }
-        #expect(!ex.focusAX(node))
+        #expect(sets == 2)
     }
 
     @Test func backgroundFocusAndTextElementPressAreRefusedHonestly() {
@@ -415,9 +410,10 @@ import Testing
         #expect(poster.log.contains { $0.0.kind == .keyDown })
     }
 
-    @Test func driveClickAndOpenWaitForTheAppToComeForward() {
+    @Test func driveClickReturnsAtOnceAndTheNextKeyLineWaitsForTheClickedApp() {
         var front: pid_t = 999
         var slept = 0
+        var sawFrontAtKeyPost = false
         let poster = RecordingPoster()
         let ex = Executor(mode: .drive, poster: poster)
         ex.frontmostPID = { front }
@@ -429,7 +425,13 @@ import Testing
             front = 42
         }
         #expect(ex.execute(.click(x: 10, y: 50, button: .left, count: 1), mapping: mapping()).ok)
+        #expect(slept == 0 && front == 999 && poster.log.count == 3)
+
+        // The next whole-screen key line waits for the clicked app, once.
+        #expect(ex.execute(.press(keys: ["a"]), mapping: mapping()).ok)
         #expect(slept == 1 && front == 42)
+        sawFrontAtKeyPost = poster.log.contains { $0.0.kind == .keyDown }
+        #expect(sawFrontAtKeyPost)
 
         // Non-regular apps (Spotlight, Dock, menus) are not awaited.
         var dockSleeps = 0
@@ -440,6 +442,8 @@ import Testing
         dock.activationWait = 0.05
         dock.activationSleep = { _ in dockSleeps += 1 }
         #expect(dock.execute(.click(x: 10, y: 50, button: .left, count: 1), mapping: mapping()).ok)
+        #expect(dockSleeps == 0)
+        #expect(dock.execute(.press(keys: ["a"]), mapping: mapping()).ok)
         #expect(dockSleeps == 0)
 
         // Drive open waits for the opened app to be frontmost and reports it.

@@ -757,7 +757,6 @@ class Brain:
     _named_target: tuple[str, str] | None = None
     _target_opened = False
     _target_opened_t = 0.0
-    _target_opened_turn = 0
     _target_opened_serial = 0
 
     def __init__(
@@ -835,7 +834,6 @@ class Brain:
         self._hold_points: dict[int, tuple[int, int] | None] = {}  # id(hold mouse line) -> where it presses
         self._held_at: tuple[int, int] | None = None  # where the held mouse button went down
         self._focus_moved_t = 0.0  # monotonic time the last focus-moving line ran
-        self._focus_moved_turn = 0  # planner turn that ran the last focus-moving line
         self._releasing = False  # letting go of a held mouse button as a run ends: the stop checks let it through
         self._moving_back = False  # the let-go move back is out and has not finished
         self.decider = decider
@@ -911,7 +909,6 @@ class Brain:
         self._named_target: tuple[str, str] | None = None
         self._target_opened = False
         self._target_opened_t = 0.0
-        self._target_opened_turn = 0
         self._target_opened_serial = 0
         self.said: list[str] = []  # say lines, in order (guide answers, follow-up context)
         # Verbs this turn ran (refused and denied lines included): a turn of
@@ -1518,17 +1515,6 @@ class Brain:
     def client_focus(self) -> dict | None:
         """The element with keyboard focus as the client last reported it
         (client.state `ax_focus`), as an element dict; None here."""
-        return None
-
-    async def _fresh_focus(self, turn: int) -> None:
-        """Wait (bounded) for the client's next focus report after a line that
-        moved focus, so the next turn plans and gates with current focus."""
-        return None
-
-    async def _fresh_front(self, turn: int) -> None:
-        """Wait (bounded) for the client's next state report after a line
-        that opened the app or browser the user named, so the next turn's
-        context and target check see whether it came to the front."""
         return None
 
     def _front_reported_after(self, t: float) -> bool:
@@ -2214,7 +2200,6 @@ class Brain:
         timing.dispatched_t = res.posted_t if res.posted_t is not None else self.clock.now()
         if may_move_focus(cmd, res.error, self._posted_to_client(timing)):
             self._note_focus_moved()
-            self._focus_moved_turn = timing.turn
         if res.error is None:
             await self._retarget(cmd)
         if mouse and res.error is None:
@@ -2281,7 +2266,6 @@ class Brain:
             if self._named_target is not None and self._open_reaches_target(cmd):
                 self._target_opened = True
                 self._target_opened_t = time.monotonic()
-                self._target_opened_turn = timing.turn
                 cmd_id = timing.extra.get("cmd_id")
                 if isinstance(cmd_id, str) and cmd_id.startswith("c_") and cmd_id[2:].isdigit():
                     self._target_opened_serial = int(cmd_id[2:])
@@ -2511,8 +2495,6 @@ class Brain:
 
     async def _turn(self, turn: int) -> tuple[int, bool]:
         """Run one planner turn. Returns (#commands, stopped_early)."""
-        await self._fresh_focus(turn)
-        await self._fresh_front(turn)
         if self._stopping():
             return 0, True
         frames = self.ring.latest(self.cfg.frames_per_turn)
@@ -3332,7 +3314,6 @@ class Brain:
         self._named_target = named_target(task)
         self._target_opened = False
         self._target_opened_t = 0.0
-        self._target_opened_turn = 0
         self._target_opened_serial = 0
         start = self.clock.now()
         if self.tasks.active() is None:

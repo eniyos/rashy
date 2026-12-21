@@ -3,9 +3,9 @@
 Each test drives a fake Mac app client over the websocket: the planner is a
 scripted provider, the safety decider answers low risk (0.10) and neutral
 step_done (0.50), and every confirmation is refused, so a flow that asks
-cannot complete. Focus reports are sent asynchronously shortly after the
-command ran (after_cmd), like the Mac client's next client.state; the
-production focus lag stays 1.2 s.
+cannot complete. Focus reports are sent right after the command result and
+frame (after_cmd), like the Mac client's post-command focus read; the
+production focus lag stays 1.2 s for reports without after_cmd.
 """
 
 from __future__ import annotations
@@ -43,7 +43,7 @@ class Flow:
         session,
         *,
         focus_after=None,
-        delay=0.15,
+        delay=0.0,
         initial_focus=None,
         initial_app="Finder",
         initial_bundle="com.apple.finder",
@@ -66,12 +66,13 @@ class Flow:
         await send(self.ws, "media.frame.meta", seq=self.seq, display=7)
 
     async def report_focus(self, cmd_id, focus):
-        await asyncio.sleep(self.delay)
+        if self.delay:
+            await asyncio.sleep(self.delay)
         await send(
             self.ws,
             "client.state",
             held=[],
-            frontmost_app=self.initial_app if self.initial_bundle == "com.apple.finder" else "Brave",
+            frontmost_app=self.initial_app,
             frontmost_bundle=self.initial_bundle,
             pointer={"x": 40, "y": 20},
             ax_focus=dict(focus, after_cmd=cmd_id),
@@ -111,9 +112,9 @@ class Flow:
                         )
                         await self.frame(next(colors, "white"))
                         if c["line"] in self.focus_after and self.focus_after[c["line"]] is not None:
-                            self.tasks.append(
-                                asyncio.create_task(self.report_focus(c["cmd_id"], self.focus_after[c["line"]]))
-                            )
+                            # Like the Mac app: the focus read starts when the last command
+                            # finishes and its report is published at once (no 0.5 s tick).
+                            await self.report_focus(c["cmd_id"], self.focus_after[c["line"]])
                 elif kind == "confirm.request":
                     self.confirmations.append(data["summary"])
                     await send(self.ws, "confirm.reply", confirm_id=data["confirm_id"], approved=False)
@@ -139,7 +140,7 @@ async def flow_session(
     initial_focus=None,
     initial_app="Finder",
     initial_bundle="com.apple.finder",
-    delay=0.15,
+    delay=0.0,
 ):
     monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
     monkeypatch.setenv("RASHY_FAKE_ANSWERS", json.dumps({"risk": 0.4, "step_done": 0.5}))
@@ -240,7 +241,6 @@ def test_same_turn_type_and_return_submits_a_browser_search(monkeypatch):
 
 
 def test_unknown_focus_after_click_still_asks_and_never_types(monkeypatch):
-    monkeypatch.setattr(dispatch_mod, "FOCUS_REPORT_WAIT_S", 0.3)
     script = ["click 40 20\n", 'type "Tamil songs"\n']
     flow, final, _ = run_flow(
         monkeypatch,
@@ -261,7 +261,7 @@ def test_separate_type_and_return_turns_in_notes_need_no_confirmation(monkeypatc
     """Notes is focused already (a legacy report without after_cmd), the
     planner types on one turn and presses Return on the next: typing keeps
     the app, so the earlier report's Notes bundle still lets Return start a
-    new line while the newer focus report is still on its way."""
+    new line."""
     script = ['type "milk"\n', "press return\n", 'type "eggs"\n', 'done "Wrote the list in Notes"\n']
     flow, final, planner = run_flow(
         monkeypatch,

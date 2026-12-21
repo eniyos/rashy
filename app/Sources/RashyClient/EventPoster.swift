@@ -39,9 +39,9 @@ public final class CGEventPoster: EventPoster {
     let source: CGEventSource?
     /// Last position we sent to each target, used for button events without coordinates.
     var lastPoint: [PostTarget: CGPoint] = [:]
-    /// Whether macOS lets this process post events right now. Posting without
-    /// the grant is silently dropped by the system, so every post checks it
-    /// and fails honestly instead of claiming the input landed.
+    /// Whether macOS lets this process post events right now. Status only:
+    /// the Drive session refuses to start without it; posting does not check
+    /// it per event (a preflight costs ~14-17 ms).
     public var canPost: () -> Bool
 
     public init(canPost: @escaping () -> Bool = { CGPreflightPostEventAccess() }) {
@@ -128,7 +128,6 @@ public final class CGEventPoster: EventPoster {
     private var downStrokes: [String: KeyStroke] = [:]
 
     public func post(_ e: OSEvent, to target: PostTarget) throws {
-        if e.kind != .sleep, !canPost() { throw PostError.noPostAccess }
         let point = (e.x != nil && e.y != nil) ? CGPoint(x: e.x!, y: e.y!) : currentPoint(target)
         switch e.kind {
         case .sleep:

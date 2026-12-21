@@ -53,7 +53,7 @@ _SAY = (
 )
 _CLICK = (
     "- Click: scale px<->pt = shot_px/display_pt, re-check on display change; box centre, never edge/off-screen; "
-    "inspect zoom 2-3x small/crowded; focus app first; move-then-click ~100 ms; no click during "
+    "inspect zoom 2-3x small/crowded; focus app first; no click during "
     "spinners/transitions; scroll into view + re-locate; re-observe after window/display moves; after-click "
     'proof: screen changed ("I clicked" not success), else press escape, re-observe, change method; wrong '
     "click -> undo (Escape/back), re-observe; retry 1 re-locate+re-click, 2 switch rung, "
