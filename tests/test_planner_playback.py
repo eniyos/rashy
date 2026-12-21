@@ -41,7 +41,7 @@ def _mac(monkeypatch):
 class Flow:
     """A fake app client that acks commands, pushes frames and reports focus."""
 
-    def __init__(self, ws, session, *, focus_after=None, delay=0.15, frame_changes=True, reply=None):
+    def __init__(self, ws, session, *, focus_after=None, delay=0.0, frame_changes=True, reply=None):
         self.ws, self.s = ws, session
         self.focus_after = focus_after or {}
         self.delay = delay
@@ -59,7 +59,8 @@ class Flow:
         await send(self.ws, "media.frame.meta", seq=self.seq, display=7)
 
     async def report_focus(self, cmd_id, focus):
-        await asyncio.sleep(self.delay)
+        if self.delay:
+            await asyncio.sleep(self.delay)
         await send(
             self.ws,
             "client.state",
@@ -90,9 +91,9 @@ class Flow:
                         await send(self.ws, "computer.command.results", results=[result])
                         await self.frame(next(colors, "white") if self.frame_changes else "white")
                         if c["line"] in self.focus_after:
-                            self.tasks.append(
-                                asyncio.create_task(self.report_focus(c["cmd_id"], self.focus_after[c["line"]]))
-                            )
+                            # Like the Mac app: the focus read starts when the last command
+                            # finishes and its report is published at once (no 0.5 s tick).
+                            await self.report_focus(c["cmd_id"], self.focus_after[c["line"]])
                 elif kind == "confirm.request":
                     self.confirmations.append(data["summary"])
                     await send(self.ws, "confirm.reply", confirm_id=data["confirm_id"], approved=False)
@@ -149,9 +150,10 @@ def test_playback_flow_opens_searches_selects_and_verifies_without_confirmations
     wait -> verify -> done, with the offline decider and no element table
     (full-screen Drive, as in the user's RASH-27 runs).
 
-    The client reports the search field's focus shortly after the click, like
-    the Mac app's next client.state. Without the brain waiting for that report
-    the multi-word query asks the user to confirm unknown focus."""
+    The client reports the search field's focus as soon as the click's result
+    and frame go out, like the Mac app's post-command focus read
+    (ClientSession.finish -> startFocusRead -> publishState). The brain does
+    not wait for it: the report is already there when the next turn starts."""
     script = [
         'open "https://www.youtube.com" in brave\n',
         "click 40 20\n",
@@ -160,7 +162,6 @@ def test_playback_flow_opens_searches_selects_and_verifies_without_confirmations
         "wait 500\n",
         'done "Playing Tamil songs on YouTube"\n',
     ]
-    monkeypatch.setattr(dispatch_mod, "FOCUS_REPORT_WAIT_S", 1.0)
     flow = None
     try:
         flow, final, planner = asyncio.run(
@@ -201,7 +202,6 @@ def test_playback_flow_opens_searches_selects_and_verifies_without_confirmations
 def test_unknown_focus_still_asks_and_never_types_a_spaced_query(monkeypatch):
     """Safety unchanged: with no fresh focus report, a multi-word query asks;
     the user declines, nothing is typed and the stop names the reason."""
-    monkeypatch.setattr(dispatch_mod, "FOCUS_REPORT_WAIT_S", 0.2)
     script = ["click 40 20\n", 'type "Tamil songs"\n']
     flow, final, _ = asyncio.run(
         session_flow(

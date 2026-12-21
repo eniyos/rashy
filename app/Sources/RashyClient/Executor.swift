@@ -65,6 +65,10 @@ public final class Executor {
     /// whatever the pointer was dragged onto.
     var lastPoint: CGPoint?
     public private(set) var pressedAt: CGPoint?
+    /// Global point of the last posted Drive mouseDown whose app has not been
+    /// waited for yet; the next whole-screen key line waits for that app to
+    /// come forward before posting keys.
+    var pendingClickPoint: CGPoint?
     /// Our own pid, never targeted.
     let ownPID = ProcessInfo.processInfo.processIdentifier
     /// Where the last pid-targeted command went (keyboard follows the last click).
@@ -206,7 +210,8 @@ public final class Executor {
     static let targetChanged = "target_changed: the shared app left the front while typing; stopped and released held keys"
     /// How long drive mode waits for the target to come forward after a click.
     public var frontmostWait: Double = 0.5
-    /// How long whole-screen Drive waits for a clicked app to activate.
+    /// How long whole-screen Drive waits for a clicked app to activate before
+    /// the next key line, and for an opened app to come forward.
     public var activationWait: Double = 0.5
     var activationSleep: (useconds_t) -> Void = { usleep($0) }
     /// App owning the topmost visible window under a global point. Replaceable in tests.
@@ -218,24 +223,8 @@ public final class Executor {
     /// falling back to key events (which would otherwise insert a duplicate copy).
     public var axTypeSettleTimeout: Double = 0.2
     var axTypeSleep: (useconds_t) -> Void = { usleep($0) }
-    /// How long AX focus is polled before a background click counts as focused.
-    public var axFocusWait: Double = 0.15
-    var axFocusSleep: (useconds_t) -> Void = { usleep($0) }
     /// Sets AX keyboard focus. Replaceable in tests.
     var setAXFocused: (AXNode) -> Bool = { $0.set(kAXFocusedAttribute, kCFBooleanTrue) }
-    /// Whether the app reports that focus actually moved to this element. Replaceable in tests.
-    var isAXFocused: (AXNode) -> Bool = { node in
-        if (node.attr(kAXFocusedAttribute) as? Bool) == true { return true }
-        guard let focused = AXNode.application(pid: node.pid).focused else { return false }
-        var current: AXNode? = focused
-        for _ in 0..<8 {
-            guard let c = current else { break }
-            if CFEqual(c.element, node.element) { return true }
-            if c.role == "AXApplication" || c.role == "AXWindow" { break }
-            current = c.parent
-        }
-        return false
-    }
     /// Testable source of the focused text field for `type`. nil = read AX.
     var focusedTextFieldProvider: ((AXNode) -> AXTextField?)?
     /// AX hit test under a point for a Background click. Replaceable in tests.
@@ -388,14 +377,18 @@ public final class Executor {
                     }
                     keyGuard = { [unowned self] in self.frontmostPID() == target.pid && self.targetAlive(target) }
                     keyPID = target.pid
+                    pendingClickPoint = nil
                 }
                 // A release goes where its key went down.
                 keysTo = keyPID.map { .process($0) }
             }
-            // Whole-screen Drive: HID keys go to whatever is frontmost. With
-            // Rashy itself (or nothing) in front they would type into Rashy or
-            // vanish; fail instead of reporting keys typed.
+            // Whole-screen Drive: HID keys go to whatever is frontmost. A click
+            // just before may still be bringing its app forward: wait for that
+            // app only when keys follow, never on the click itself. With Rashy
+            // itself (or nothing) in front keys would type into Rashy or vanish;
+            // fail instead of reporting keys typed.
             if keysTo == nil, planned.contains(where: { $0.kind == .keyDown || $0.kind == .unicode }) {
+                waitForClickedApp()
                 guard let front = frontmostPID(), front != ownPID else {
                     releaseAll()
                     return ExecOutcome(ok: false, error: Self.noFrontApp, via: "none", planned: planned, cursor: cursor)
@@ -417,13 +410,10 @@ public final class Executor {
                                    planned: planned, cursor: cursor)
             }
             // A HID click brings the clicked regular app forward a moment
-            // later; wait so keys sent right after land in that app, not the
-            // one that was frontmost before the click.
+            // later; the click returns at once and the next key line waits
+            // for that app before keys go out (waitForClickedApp).
             if let down = planned.first(where: { $0.kind == .mouseDown }), let x = down.x, let y = down.y {
-                let p = CGPoint(x: x, y: y)
-                if let pid = pidAtPoint(p), pid != frontmostPID(), isRegularApp(pid) {
-                    _ = waitActivation(pid)
-                }
+                pendingClickPoint = CGPoint(x: x, y: y)
             }
             // Keys posted to the shared app's process are not HID events.
             let via = planned.isEmpty ? "noop"
@@ -639,16 +629,10 @@ public final class Executor {
         return ExecOutcome(ok: true, via: planned.isEmpty ? "noop" : "pid-events", postedAt: t, observed: observed, planned: planned, cursor: cursor)
     }
 
+    /// Sets AX focus once and trusts the set, like Freefall (no poll: an
+    /// asynchronous AX tree would stall the click up to the poll bound).
     func focusAX(_ node: AXNode) -> Bool {
-        guard setAXFocused(node) else { return false }
-        if isAXFocused(node) { return true }
-        let stepUs: useconds_t = 10_000
-        let maxPolls = max(0, Int((axFocusWait * 1000 / 10).rounded()))
-        for _ in 0..<maxPolls {
-            axFocusSleep(stepUs)
-            if isAXFocused(node) { return true }
-        }
-        return false
+        setAXFocused(node)
     }
 
     struct AXClickTarget {
@@ -1171,6 +1155,7 @@ public final class Executor {
             return nil
         }()
         if let err = performOpen(target, activate) { return fail(err) }
+        pendingClickPoint = nil
         if activate, let pid = runningBefore { _ = activateApp(pid) }
         // Background opens without bringing the app forward, so nothing says
         // where the next keys go: a `press cmd+l` straight after `open
@@ -1556,8 +1541,19 @@ public final class Executor {
         }
     }
 
-    /// Wait for an app to finish coming to the front after a Drive click or
-    /// `open`; bounded by `activationWait` (never fails the command).
+    /// Wait for the app under the last Drive click to come forward: resolved
+    /// only when a key line follows, never on the click itself.
+    func waitForClickedApp() {
+        guard let p = pendingClickPoint else { return }
+        pendingClickPoint = nil
+        if let pid = pidAtPoint(p), pid != frontmostPID(), isRegularApp(pid) {
+            _ = waitActivation(pid)
+        }
+    }
+
+    /// Wait for an app to finish coming to the front before a key line after
+    /// a Drive click, or after `open`; bounded by `activationWait` (never
+    /// fails the command).
     func waitActivation(_ pid: pid_t) -> Bool {
         if frontmostPID() == pid { return true }
         let deadline = Date().addingTimeInterval(activationWait)

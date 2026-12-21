@@ -110,7 +110,6 @@ def test_click_accuracy_rules():
         "box centre, never edge/off-screen",
         "inspect zoom 2-3x small/crowded",
         "focus app first",
-        "move-then-click ~100 ms",
         "no click during spinners/transitions",
         "scroll into view + re-locate",
         "re-observe after window/display moves",
@@ -119,6 +118,8 @@ def test_click_accuracy_rules():
         "retry 1 re-locate+re-click, 2 switch rung, 3 forbidden -> stop, say failed+evidence.",
     ):
         assert needle in prompt, needle
+    # The client posts move, down and up back to back (EventPlan): no hover pause.
+    assert "move-then-click" not in prompt
 
 
 def test_app_launching_order_and_verification():
