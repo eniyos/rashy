@@ -936,6 +936,8 @@ class Brain:
         self._executed_steps: list[dict] = []  # successful actions, for playbooks
         self._screen_changed = False  # a successful action was followed by a changed frame
         self._send_context: SendContext | None = None  # explicit-send verification for this turn
+        self._send_assess_key: tuple[object, object] | None = None  # assess callable already introspected
+        self._send_assess_ok = False  # that assess() accepts send_context
 
     # ------------------------------------------------------------------ utils
     def _log(self, type_: str, **fields) -> None:
@@ -1649,12 +1651,20 @@ class Brain:
 
     def _assess_takes_send_context(self) -> bool:
         """Keep older monkeypatched assess() signatures working: only pass the
-        explicit-send context when the gate's assess() accepts it."""
+        explicit-send context when the gate's assess() accepts it. The
+        signature is read once per assess callable, not once per line."""
+        assess = self.gate.assess
+        key = (getattr(assess, "__self__", None), getattr(assess, "__func__", None) or assess)
+        cached = self._send_assess_key
+        if cached is not None and cached[0] is key[0] and cached[1] is key[1]:
+            return self._send_assess_ok
         try:
-            params = inspect.signature(self.gate.assess).parameters.values()
+            params = inspect.signature(assess).parameters.values()
+            ok = any(p.name == "send_context" or p.kind == inspect.Parameter.VAR_KEYWORD for p in params)
         except (TypeError, ValueError):
-            return False
-        return any(p.name == "send_context" or p.kind == inspect.Parameter.VAR_KEYWORD for p in params)
+            ok = False
+        self._send_assess_key, self._send_assess_ok = key, ok
+        return ok
 
     async def _let_go_before_exit(self, why: str) -> None:
         """A run is ending (done, early done, max turns, timeout, an
@@ -2051,8 +2061,9 @@ class Brain:
                 )
             self._finish_timing(timing)
             return
-        if cmd.verb == "open" and (key := link_key(cmd.args["text"])) and key in self._opened_links:
-            if timing.turn - self._opened_links[key] <= DUPLICATE_OPEN_TURNS:
+        open_key = link_key(cmd.args["text"]) if cmd.verb == "open" else None
+        if open_key and open_key in self._opened_links:
+            if timing.turn - self._opened_links[open_key] <= DUPLICATE_OPEN_TURNS:
                 self._not_run(cmd)
                 if assessment is not None:
                     assessment.cancel()
@@ -2218,8 +2229,10 @@ class Brain:
                 self._last_mutating_cmd, self._changes_at_mutation = cmd, changes0
                 self._seq_at_mutation = seq0
                 self._last_posted_client_t = res.posted_client_t
-                step = {"verb": cmd.verb, "action": action_label(cmd), "rung": rung_of(cmd)}
-                timing.extra["step"] = step
+                step = timing.extra.get("step")
+                if not isinstance(step, dict):
+                    step = {"verb": cmd.verb, "action": action_label(cmd), "rung": rung_of(cmd)}
+                    timing.extra["step"] = step
                 self._executed_steps.append(step)
                 if self._last_step_info is not None:
                     self._last_step_info = {**step, "ok": True}
@@ -2252,11 +2265,10 @@ class Brain:
             self.tasks.note_for(note_task_id, cmd.args["text"])
         if cmd.verb == "open" and res.error is None:
             # A URL names a resource, not the browser or mail app that handles it.
-            key = link_key(cmd.args["text"])
             browser = cmd.args.get("browser")
-            if key is not None:
+            if open_key is not None:
                 self._opened = None
-                self._opened_links[key] = timing.turn
+                self._opened_links[open_key] = timing.turn
                 if browser:
                     # Drive opens the link in the named browser and brings it
                     # front: done must wait until that browser is in front.
