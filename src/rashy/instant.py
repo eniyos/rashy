@@ -17,6 +17,9 @@
                                   (ctrl+f, alt+left, alt+right, ctrl+r, ctrl+t, ctrl+z off macOS)
                                   all but undo only in a known browser (is_browser)
     press <key chord>          -> press <chord>
+    take a screenshot | screenshot | screenshot this
+    take a screenshot of the screen (whole-screen variants only)
+                               -> press cmd+shift+3 (macOS; refused in Background)
     click | double click | right click   -> at the pointer
     type <text>                -> type "<text>"
     wait 2 seconds | wait a second | wait 500 ms -> wait MS (up to 10 s)
@@ -28,8 +31,9 @@ Leading wake words and politeness ("Hey Rashy, ...", "Hey Siri ...", "please",
 "can you ..."), dictation sentence punctuation, spoken site spellings
 ("you tube"), common app aliases ("open Apple Music", "open chrome" on macOS)
 and "open X from the dock" are understood. Genuinely multi-step requests
-("open YouTube and play Tamil songs"), playback, volume and screenshot
-requests, and unknown names stay with the model.
+("open YouTube and play Tamil songs", "take a screenshot and open it"),
+playback, volume, window/region screenshot requests, and unknown names stay
+with the model.
 
 A match becomes ordinary command lines. The session runs them through the
 safety gate and its mode (dry-run, background, drive) exactly like lines a
@@ -230,6 +234,22 @@ _SHORTCUT_PHRASES = {
     "undo": r"undo(?:\s+(?:that|it|this))?|deshac(?:er|e)(?:\s+eso)?",
 }
 _SHORTCUT = re.compile("^(?:" + "|".join(f"(?P<{name}>{rx})" for name, rx in _SHORTCUT_PHRASES.items()) + ")$", re.I)
+# Whole-screen screenshot requests: the same macOS chord the planner writes
+# (`press cmd+shift+3`). Only exact single-step requests for the whole screen
+# match; "take a screenshot of this window" (a different target), a region, a
+# timer, or anything with a second step ("... and ...") stays with the model.
+_SCREEN_CAPTURE = r"screen\s*shot"
+_SCREEN_TARGET = r"(?:(?:the|my|this|your)\s+)?(?:(?:whole|entire|full)\s+)?(?:screen|display)"
+_SCREENSHOT = re.compile(
+    r"^(?:"
+    rf"(?:take|grab|capture|get|make|do)\s+(?:(?:me|us)\s+)?(?:a\s+|an\s+)?{_SCREEN_CAPTURE}(?:\s+of\s+{_SCREEN_TARGET})?"
+    rf"|{_SCREEN_CAPTURE}(?:\s+(?:this|it|that))?"
+    rf"|{_SCREEN_CAPTURE}\s+(?:of\s+)?{_SCREEN_TARGET}"
+    rf"|capture\s+{_SCREEN_TARGET}"
+    r")(?:\s+(?:now|right\s+now))?$",
+    re.I,
+)
+SCREENSHOT_KEYS = ("cmd", "shift", "3")
 # These keys mean something else outside a browser: cmd+r is Run in Xcode and
 # Reply in Mail, cmd+[ outdents in code editors, cmd+t opens the Fonts panel
 # in Mail, cmd+f finds in the source, not on a page. They run locally only
@@ -444,6 +464,11 @@ def match(
                 # bar" must not become `open "find bar"`.
                 return None
             return Intent("press", keys=_shortcut_keys(m.lastgroup, platform))
+
+    if resolve_platform(platform) == "macos":
+        plain = " ".join(unicodedata.normalize("NFC", low).split())
+        if _SCREENSHOT.match(plain):
+            return Intent("press", keys=SCREENSHOT_KEYS)
 
     if verb == "type" and rest:
         q = _quoted(rest)

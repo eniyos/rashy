@@ -136,6 +136,9 @@ BACKGROUND_SCREENSHOT = (
     "work. Ask the user with say to switch to Drive mode or take the screenshot themselves; do not try the "
     "shortcut again. The rest of that turn was skipped."
 )
+# What an instant screenshot request says when the chord is refused: the
+# instant lane surfaces the timing's error as "“<task>” did not run: <why>".
+SCREENSHOT_NEEDS_DRIVE = "{mode} mode cannot take screenshots; switch to Drive mode or take the screenshot yourself"
 # Told when a done claims success before any action has run and the verifier is
 # neutral (the offline local checker answers 0.5): nothing was done or shown to
 # verify, so the claim is refused and the planner is asked to act instead.
@@ -1011,6 +1014,8 @@ class Brain:
                     return
                 if self.cfg.private_drive:
                     self.confirmed.append(f"{cmd.as_written} (refused: private mode)")
+                    if screenshot_shortcut(cmd, self.cfg.platform):
+                        timing.extra["error"] = SCREENSHOT_NEEDS_DRIVE.format(mode="Private")
                     if resolve_platform(self.cfg.platform) == "macos":
                         why = (
                             "in Private mode keys go only to the shared app, so system shortcuts (app search, "
@@ -1035,6 +1040,7 @@ class Brain:
                 )
                 if screenshot_shortcut(cmd, self.cfg.platform):
                     self.feedback.append(BACKGROUND_SCREENSHOT.format(line=cmd.as_written))
+                    timing.extra["error"] = SCREENSHOT_NEEDS_DRIVE.format(mode="Background")
                     self.print(f"  REFUSED {cmd.raw}: background mode (screenshots need Drive)")
                     self._log("background_refused", line=cmd.raw, reason="screenshot")
                     self._finish_timing(timing)
