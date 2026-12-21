@@ -68,7 +68,7 @@ struct OverlayRootView: View {
     var body: some View {
         let pose = model.pose
         let tip = local(pose.tip)
-        let center = CursorSprite.center(for: model.state, hotspotAt: tip)
+        let center = CursorSprite.center(for: model.state, hotspotAt: tip, character: model.character)
         let onThisScreen = CGRect(origin: .zero, size: size).insetBy(dx: -60, dy: -60).contains(tip)
         ZStack(alignment: .topLeading) {
             Color.clear
@@ -94,7 +94,7 @@ struct OverlayRootView: View {
             }
             if model.visible && onThisScreen {
                 BuddyView(state: model.state, micLevel: model.micLevel, time: pose.time, breath: pose.breath,
-                          burst: model.burstStart.map { pose.time - $0 })
+                          burst: model.burstStart.map { pose.time - $0 }, character: model.character)
                     .scaleEffect(pose.scale, anchor: .center)
                     .rotationEffect(.degrees(pose.tilt), anchor: .center)
                     .position(x: center.x + pose.shake, y: center.y)

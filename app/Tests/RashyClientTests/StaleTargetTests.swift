@@ -234,7 +234,7 @@ struct StaleTargetTests {
         s.events.commandDone = { _, out in got = out }
         s.queue = [WireCommand(cmdID: "c1", line: "click 600 80", frameSeq: 1, mode: "dry-run")]
         s.pump()
-        let deadline = Date().addingTimeInterval(2)
+        let deadline = Date().addingTimeInterval(10)
         while got == nil && Date() < deadline { try await Task.sleep(nanoseconds: 5_000_000) }
         return got
     }

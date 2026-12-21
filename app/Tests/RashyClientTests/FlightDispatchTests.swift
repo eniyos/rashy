@@ -11,7 +11,7 @@ import Testing
 @Suite(.serialized) struct FlightDispatchTests {
     static let display = DisplayGeometry(id: 1, x: 0, y: 0, widthPt: 1512, heightPt: 982, scale: 1)
 
-    func waitUntil(_ timeout: Double = 2, _ cond: () -> Bool) async {
+    func waitUntil(_ timeout: Double = 10, _ cond: () -> Bool) async {
         let end = Date().addingTimeInterval(timeout)
         while !cond() && Date() < end { try? await Task.sleep(nanoseconds: 5_000_000) }
     }

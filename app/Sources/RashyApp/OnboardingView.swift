@@ -735,7 +735,7 @@ struct OnboardingView: View {
             case .agent, .voice: EmptyView()
             case .share: EmptyView()
             case .permissions: PermissionsArt(granted: grants)
-            case .practice: PracticeStage(phase: guide)
+            case .practice: PracticeStage(phase: guide, character: state.companionCharacter)
             }
         }
     }

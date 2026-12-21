@@ -21,21 +21,24 @@ public struct DropShape: Shape {
 }
 
 /// The companion body with its state effects: the 32 × 32 pixel-art cursor
-/// chosen for `state`, plus voice rings, the done burst and a soft state glow.
-/// The sprite's ANI hotspot is the logical tip (see `CursorSprite`).
+/// chosen for `state` from `character`, plus voice rings, the done burst and
+/// a soft state glow. The sprite's hotspot is the logical tip (see `CursorSprite`).
 public struct BuddyView: View {
     public let state: BuddyState
     public var micLevel: Double = 0
     public var time: Double = 0
     public var breath: Double = 0
     public var burst: Double? = nil  // seconds since a done burst started
+    public var character: CursorCharacter = .luffy
 
-    public init(state: BuddyState, micLevel: Double = 0, time: Double = 0, breath: Double = 0, burst: Double? = nil) {
+    public init(state: BuddyState, micLevel: Double = 0, time: Double = 0, breath: Double = 0, burst: Double? = nil,
+                character: CursorCharacter = .luffy) {
         self.state = state
         self.micLevel = micLevel
         self.time = time
         self.breath = breath
         self.burst = burst
+        self.character = character
     }
 
     var glow: (Color, CGFloat, CGFloat) {
@@ -74,7 +77,7 @@ public struct BuddyView: View {
                     .opacity(0.5 * (1 - b / 0.6))
                     .position(x: mid, y: mid)
             }
-            CursorSpriteView(state: state, time: time, reduceMotion: reduce)
+            CursorSpriteView(state: state, time: time, reduceMotion: reduce, character: character)
         }
         .frame(width: CursorSprite.canvas.width, height: CursorSprite.canvas.height)
         .compositingGroup()

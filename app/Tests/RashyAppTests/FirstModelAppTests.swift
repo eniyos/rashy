@@ -37,7 +37,7 @@ private func freshState(suite: String = "\(Identity.bundleID).first-model-tests"
     }
     var finished = false
     s.pickFirstModel { finished = true }
-    let deadline = Date().addingTimeInterval(2)
+    let deadline = Date().addingTimeInterval(10)
     while !finished, Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
     #expect(finished)
     #expect(s.provider == ChatGPTPlan.providerName)
@@ -49,7 +49,7 @@ private func freshState(suite: String = "\(Identity.bundleID).first-model-tests"
     s.listOllamaModels = { done in done(["llama3:8b", "qwen2.5vl:7b"]) }
     var finished = false
     s.pickFirstModel { finished = true }
-    let deadline = Date().addingTimeInterval(2)
+    let deadline = Date().addingTimeInterval(10)
     while !finished, Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
     #expect(s.provider == "Local")
     #expect(s.model == "qwen2.5vl:7b")

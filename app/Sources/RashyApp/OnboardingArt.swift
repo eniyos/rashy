@@ -152,6 +152,7 @@ struct PermissionsArt: View {
 /// The practice directory with the companion doing the search (first try).
 struct PracticeStage: View {
     let phase: GuidePhase
+    var character: CursorCharacter = .luffy
 
     // Stage coordinates (720 x 168): the card's search field and button
     // (header 14 + 17, gap 10, field 28 high).
@@ -233,10 +234,10 @@ struct PracticeStage: View {
             }
             // The sprite's ANI hotspot sits on the target. 2× keeps every
             // source pixel a whole 2×2-point block (4×4 at 2× PNG).
-            let hot = CursorSprite.hotspot(for: buddy)
+            let hot = CursorSprite.hotspot(for: buddy, character: character)
             let s: CGFloat = 2
             let side = CursorSprite.canvas.width / 2
-            BuddyView(state: buddy).scaleEffect(s)
+            BuddyView(state: buddy, character: character).scaleEffect(s)
                 .frame(width: CursorSprite.canvas.width, height: CursorSprite.canvas.height)
                 .offset(x: target.x + (side - hot.x) * s - side, y: target.y + (side - hot.y) * s - side)
             if phase.running && phase != .asked {

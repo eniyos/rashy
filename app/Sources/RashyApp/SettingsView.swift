@@ -2,14 +2,15 @@ import RashyClient
 import RashyCore
 import SwiftUI
 
-/// Settings: 700 x 520, sidebar + grouped forms.
+/// Settings: 700 x 520, sidebar + grouped forms and the Companion marketplace.
 struct SettingsView: View {
     enum Pane: String, CaseIterable, Identifiable {
-        case general = "General", voice = "Voice", models = "Models", safety = "Safety", shortcuts = "Shortcuts", privacy = "Privacy", about = "About"
+        case general = "General", companion = "Companion", voice = "Voice", models = "Models", safety = "Safety", shortcuts = "Shortcuts", privacy = "Privacy", about = "About"
         var id: String { rawValue }
         var icon: (symbol: String, fill: Color, ink: Color) {
             switch self {
             case .general: return ("gearshape.fill", P.ink2, P.surface)
+            case .companion: return ("sparkles", P.hold, P.onAlert)
             case .voice: return ("mic.fill", P.canopy, P.onAction)
             case .models: return ("cpu", P.canopy, P.onAction)
             case .safety: return ("shield.fill", P.hold, P.onAlert)
@@ -22,6 +23,7 @@ struct SettingsView: View {
 
     @ObservedObject var state: AppState
     @ViewState var pane: Pane? = .general
+    var companionScrollToBottom = false
     @StateObject var mic = MicrophonePermission()
     @StateObject var appNotes = AppNotesModel()
     @ViewState var noteApp = ""
@@ -52,6 +54,7 @@ struct SettingsView: View {
             Group {
                 switch pane ?? .general {
                 case .general: general
+                case .companion: CompanionMarketplaceView(state: state, scrollToBottom: companionScrollToBottom)
                 case .models: models
                 case .safety: safety
                 case .privacy: privacy
@@ -67,7 +70,8 @@ struct SettingsView: View {
             .safeAreaInset(edge: .top, spacing: 0) {
                 Text((pane ?? .general).rawValue).font(T.title).foregroundStyle(P.ink)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 20).padding(.top, 14)
+                    .padding(.horizontal, 20).padding(.top, 14).padding(.bottom, 4)
+                    .background(P.surface)
             }
         }
         .tint(P.canopy)
@@ -746,3 +750,4 @@ struct SettingsView: View {
         }
     }
 }
+

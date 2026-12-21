@@ -91,6 +91,8 @@ public final class BuddyModel: ObservableObject {
     public static let guideInkSeconds = 6.0
 
     @Published public var state: BuddyState = .idle
+    /// Companion character picked in Settings (Lufy by default).
+    @Published public var character: CursorCharacter = .luffy
     @Published public var labelText: String = ""
     @Published public private(set) var pose = Pose()
     @Published public var bubble: Bubble?

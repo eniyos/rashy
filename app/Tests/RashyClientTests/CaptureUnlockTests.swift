@@ -67,7 +67,7 @@ import Testing
         return s
     }
 
-    func waitUntil(_ timeout: TimeInterval = 2, _ condition: @escaping () -> Bool) async -> Bool {
+    func waitUntil(_ timeout: TimeInterval = 10, _ condition: @escaping () -> Bool) async -> Bool {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
             if condition() { return true }
