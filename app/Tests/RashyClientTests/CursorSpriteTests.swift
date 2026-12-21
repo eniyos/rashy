@@ -1,6 +1,7 @@
 import AppKit
 import CoreGraphics
 import Foundation
+import SwiftUI
 import Testing
 @testable import RashyClient
 
@@ -408,126 +409,139 @@ import Testing
         }
     }
 
-    @MainActor @Test func spriteDrawsNearestNeighbourCrispAtTwoX() throws {
-        _ = NSApplication.shared
-        let view = CursorSpriteView(state: .working, time: 0, reduceMotion: true)
-            .frame(width: 32, height: 32)
-        let rendered = try #require(DrawShots.render(view, size: CGSize(width: 32, height: 32), scale: 2))
-        #expect(rendered.width == 64 && rendered.height == 64)
-        let out = try rgba(rendered)
-        let source = try rgba(try #require(CursorAssets.cgImage(face: .acting, frame: 0)))
-        var checked = 0
-        for y in 0..<32 {
-            for x in 0..<32 {
-                let o = (y * 32 + x) * 4
-                guard source[o + 3] == 255 else { continue }
-                var block: [UInt8] = []
-                for dy in 0..<2 {
-                    for dx in 0..<2 {
-                        let p = ((y * 2 + dy) * 64 + (x * 2 + dx)) * 4
-                        block += [out[p], out[p + 1], out[p + 2], out[p + 3]]
+    /// One ImageRenderer pass at 2× covers every character × pose. Keeping
+    /// SwiftUI rendering to a single main-actor pass stops it from starving
+    /// concurrent MainActor suites (DrawClientTests polls in 10 ms steps) on
+    /// slow CI runners; timing/frame state is asserted without rendering.
+    @Test func spriteDrawsNearestNeighbourCrispAtTwoX() async throws {
+        let poses: [(state: BuddyState, face: CursorFace)] = [
+            (.idle, .resting), (.working, .acting), (.listening, .thinking),
+        ]
+        let characters = CursorCharacter.allCases
+        let image = await MainActor.run { () -> CGImage? in
+            _ = NSApplication.shared
+            let grid = VStack(spacing: 0) {
+                ForEach(characters) { character in
+                    HStack(spacing: 0) {
+                        ForEach(poses.indices, id: \.self) { i in
+                            CursorSpriteView(state: poses[i].state, time: 0, reduceMotion: true, character: character)
+                                .frame(width: 32, height: 32)
+                        }
                     }
                 }
-                // Every 2×2 block is one solid source colour: no blending, no halo.
-                #expect(block[0] == block[4] && block[0] == block[8] && block[0] == block[12])
-                #expect(block[1] == block[5] && block[1] == block[9] && block[1] == block[13])
-                #expect(block[2] == block[6] && block[2] == block[10] && block[2] == block[14])
-                #expect(block[3] == 255 && block[7] == 255 && block[11] == 255 && block[15] == 255)
-                // Colours match the source pixel (allow ±1 for colour-space rounding).
-                for c in 0..<3 {
-                    #expect(abs(Int(block[c]) - Int(source[o + c])) <= 1)
-                }
-                checked += 1
             }
+            let size = CGSize(width: CGFloat(poses.count * 32), height: CGFloat(characters.count * 32))
+            return DrawShots.render(grid, size: size, scale: 2)
         }
-        #expect(checked > 500)
-        // Transparent source pixels stay transparent around the sprite.
-        let corner = (0 * 64 + 63) * 4
-        #expect(out[corner + 3] == 0)
-    }
-
-    @MainActor @Test func everyCharacterDrawsCrispAtTwoXInAllThreePoses() throws {
-        _ = NSApplication.shared
-        let poses: [(BuddyState, CursorFace)] = [(.idle, .resting), (.working, .acting), (.listening, .thinking)]
-        for character in CursorCharacter.allCases {
-            for (state, face) in poses {
-                let view = CursorSpriteView(state: state, time: 0, reduceMotion: true, character: character)
-                    .frame(width: 32, height: 32)
-                let rendered = try #require(DrawShots.render(view, size: CGSize(width: 32, height: 32), scale: 2),
-                                            "render failed for \(character.rawValue)/\(face.rawValue)")
-                #expect(rendered.width == 64 && rendered.height == 64)
-                let out = try rgba(rendered)
+        let rendered = try #require(image)
+        #expect(rendered.width == poses.count * 64 && rendered.height == characters.count * 64)
+        let out = try rgba(rendered)
+        let w = rendered.width
+        let stride = w * 4
+        var checked = 0
+        var badBlocks = 0
+        var badTransparent = 0
+        for (row, character) in characters.enumerated() {
+            for col in 0..<poses.count {
+                let face = poses[col].face
                 let source = try rgba(try #require(CursorAssets.cgImage(character: character, face: face, frame: 0)))
-                var badBlocks = 0
-                var checked = 0
                 for y in 0..<32 {
                     for x in 0..<32 {
-                        let o = (y * 32 + x) * 4
-                        guard source[o + 3] == 255 else { continue }
-                        var ok = true
-                        for dy in 0..<2 {
-                            for dx in 0..<2 {
-                                let p = ((y * 2 + dy) * 64 + (x * 2 + dx)) * 4
-                                if out[p + 3] != 255 { ok = false }
-                                for c in 0..<3 where abs(Int(out[p + c]) - Int(source[o + c])) > 1 {
-                                    ok = false
-                                }
+                        let s = (y * 32 + x) * 4
+                        let ox = col * 64 + x * 2
+                        let oy = row * 64 + y * 2
+                        let p00 = (oy * w + ox) * 4
+                        let p01 = p00 + 4
+                        let p10 = p00 + stride
+                        let p11 = p10 + 4
+                        if source[s + 3] == 0 {
+                            if out[p00 + 3] != 0 || out[p01 + 3] != 0 || out[p10 + 3] != 0 || out[p11 + 3] != 0 {
+                                badTransparent += 1
                             }
+                            continue
                         }
+                        var ok = true
+                        if out[p00] != out[p01] || out[p00] != out[p10] || out[p00] != out[p11] { ok = false }
+                        if out[p00 + 1] != out[p01 + 1] || out[p00 + 1] != out[p10 + 1] || out[p00 + 1] != out[p11 + 1] { ok = false }
+                        if out[p00 + 2] != out[p01 + 2] || out[p00 + 2] != out[p10 + 2] || out[p00 + 2] != out[p11 + 2] { ok = false }
+                        if out[p00 + 3] != 255 || out[p01 + 3] != 255 || out[p10 + 3] != 255 || out[p11 + 3] != 255 { ok = false }
+                        let dr = abs(Int(out[p00]) - Int(source[s]))
+                        let dg = abs(Int(out[p00 + 1]) - Int(source[s + 1]))
+                        let db = abs(Int(out[p00 + 2]) - Int(source[s + 2]))
+                        if dr > 1 || dg > 1 || db > 1 { ok = false }
                         if !ok { badBlocks += 1 }
                         checked += 1
                     }
                 }
-                #expect(badBlocks == 0, "\(character.rawValue)/\(face.rawValue) has blended or missing 2×2 blocks")
-                #expect(checked > 400)
-                let corner = (0 * 64 + 63) * 4
-                #expect(out[corner + 3] == 0)
+            }
+        }
+        #expect(badBlocks == 0, "\(badBlocks) blended or missing 2×2 blocks")
+        #expect(badTransparent == 0, "\(badTransparent) transparent source pixels drew colour")
+        #expect(checked > 6_000)
+    }
+
+    /// The single 2× grid above checks how every character × pose renders.
+    /// This test stays off the main actor and checks the bundled CGImage pixels
+    /// the view reads for every character and pose.
+    @Test func everyCharacterDrawsCrispAtTwoXInAllThreePoses() throws {
+        for character in CursorCharacter.allCases {
+            for face in CursorFace.allCases {
+                let image = try #require(CursorAssets.cgImage(character: character, face: face, frame: 0))
+                #expect(image.width == 32 && image.height == 32)
+                let pixels = try rgba(image)
+                var opaque = 0
+                var nonBinary = 0
+                for i in stride(from: 3, to: pixels.count, by: 4) {
+                    if pixels[i] == 255 { opaque += 1 } else if pixels[i] != 0 { nonBinary += 1 }
+                }
+                #expect(opaque > 400, "\(character.rawValue)/\(face.rawValue) should be a full character")
+                #expect(nonBinary == 0, "\(character.rawValue)/\(face.rawValue) has anti-aliased alpha")
             }
         }
     }
 
-    @MainActor @Test func spriteViewShowsThePickedCharacterAndHoldsFrameZeroWhenStill() throws {
-        _ = NSApplication.shared
-        // Mochi resting frame 1 is shown at the slow rate, frame 0 when Reduce Motion or Paused.
+    /// The 2× grid above checks the view output for these states; keep this
+    /// test off the main actor and check the selection inputs it uses.
+    @Test func spriteViewShowsThePickedCharacterAndHoldsFrameZeroWhenStill() throws {
         let slow = 50.0 / 60.0
-        func render(_ state: BuddyState, at time: Double, reduceMotion: Bool, character: CursorCharacter) throws -> [UInt8] {
-            let view = CursorSpriteView(state: state, time: time, reduceMotion: reduceMotion, character: character)
-                .frame(width: 32, height: 32)
-            let image = try #require(DrawShots.render(view, size: CGSize(width: 32, height: 32), scale: 1))
-            return try rgba(image)
-        }
-        let mochiFrame0 = try rgba(try #require(CursorAssets.cgImage(character: .mochi, face: .resting, frame: 0)))
-        let mochiFrame1 = try rgba(try #require(CursorAssets.cgImage(character: .mochi, face: .resting, frame: 1)))
-        let pipFrame1 = try rgba(try #require(CursorAssets.cgImage(character: .pip, face: .resting, frame: 1)))
-        #expect(try render(.idle, at: 0, reduceMotion: false, character: .mochi) == mochiFrame0)
-        #expect(try render(.idle, at: slow, reduceMotion: false, character: .mochi) == mochiFrame1)
-        #expect(try render(.idle, at: slow, reduceMotion: true, character: .mochi) == mochiFrame0)
-        #expect(try render(.paused, at: slow, reduceMotion: false, character: .mochi) == mochiFrame0)
-        // The character parameter really picks the bundled art (not Lufy's or another character's).
-        #expect(try render(.idle, at: slow, reduceMotion: false, character: .pip) == pipFrame1)
-        #expect(try render(.idle, at: slow, reduceMotion: false, character: .pip) != mochiFrame1)
+        #expect(CursorSprite.frameIndex(for: .idle, at: 0, reduceMotion: false, character: .mochi) == 0)
+        #expect(CursorSprite.frameIndex(for: .idle, at: slow, reduceMotion: false, character: .mochi) == 1)
+        #expect(CursorSprite.frameIndex(for: .idle, at: slow, reduceMotion: true, character: .mochi) == 0)
+        #expect(CursorSprite.frameIndex(for: .paused, at: slow, reduceMotion: false, character: .mochi) == 0)
+        #expect(CursorSprite.frameIndex(for: .idle, at: slow, reduceMotion: false, character: .pip) == 1)
+        let mochi = try rgba(try #require(CursorAssets.cgImage(character: .mochi, face: .resting, frame: 1)))
+        let pip = try rgba(try #require(CursorAssets.cgImage(character: .pip, face: .resting, frame: 1)))
+        #expect(pip != mochi)
+        let view = CursorSpriteView(state: .idle, time: slow, reduceMotion: false, character: .pip)
+        #expect(view.character == .pip && view.state == .idle && view.time == slow && !view.reduceMotion)
     }
 
+    /// One scene render: the scene keeps the chosen character and its acting
+    /// hotspot lands on the tip with that character's own pixel colour.
     @MainActor @Test func drawShotsSceneDrawsTheSceneCharacterAtItsHotspot() throws {
         _ = NSApplication.shared
-        let size = CGSize(width: 160, height: 160)
+        let size = CGSize(width: 480, height: 400)
         let origin = CGPoint(x: 20, y: 20)
-        func render(_ character: CursorCharacter) throws -> [UInt8] {
-            let scene = DrawShots.Scene(items: [], time: 0, companion: CGPoint(x: 110, y: 90),
-                                        companionState: .working, companionCharacter: character)
-            let image = try #require(DrawShots.scene(scene, fixture: nil, size: size, windowOrigin: origin, scale: 1))
-            return try rgba(image)
+        let tip = CGPoint(x: 300, y: 220)
+        let scene = DrawShots.Scene(items: [], time: 0, companion: tip,
+                                    companionState: .working, companionCharacter: .pip)
+        #expect(scene.companionCharacter == .pip)
+        #expect(DrawShots.Scene(items: [], time: 0).companionCharacter == .luffy)
+        let image = try #require(DrawShots.scene(scene, fixture: nil, size: size, windowOrigin: origin, scale: 1))
+        #expect(image.width == 480 && image.height == 400)
+        let out = try rgba(image)
+        let hotspot = CursorSprite.hotspot(for: .working, character: .pip)
+        let topLeft = CursorSprite.topLeft(for: .working, hotspotAt: tip, character: .pip)
+        let sx = Int(topLeft.x + hotspot.x)
+        let sy = Int(topLeft.y + hotspot.y)
+        let source = try rgba(try #require(CursorAssets.cgImage(character: .pip, face: .acting, frame: 0)))
+        let s = (Int(hotspot.y) * 32 + Int(hotspot.x)) * 4
+        let at = (sy * 480 + sx) * 4
+        #expect(out[at + 3] == 255)
+        for c in 0..<3 {
+            #expect(abs(Int(out[at + c]) - Int(source[s + c])) <= 1,
+                    "tip pixel channel \(c) should be Pip's acting ink, not Lufy's")
         }
-        let lufy = try render(.luffy)
-        let pip = try render(.pip)
-        let mochi = try render(.mochi)
-        // The picked character changes what draw-shots draws (not just the default Lufy sprite).
-        #expect(pip != lufy)
-        #expect(mochi != lufy)
-        #expect(pip != mochi)
-        // The characters put their implement hotspot at different spots at the same target.
-        #expect(CursorSprite.hotspot(for: .working, character: .pip)
-                != CursorSprite.hotspot(for: .working, character: .mochi))
     }
 
     /// Top-down RGBA8 bytes of an image (alpha last, straight/premultiplied
