@@ -134,7 +134,7 @@ def test_headless_mac_refuses_background_pointer_actions_honestly():
 
     front = HeadlessMac(front="Safari", mode="background", running=("Safari",), start_url="https://example.com/article")
     for line in ("click 700 420", "scroll 700 420 0 360"):
-        ok, err, observed = mac.run(line)
+        ok, err, observed = front.run(line)
         assert not ok and err.startswith("background_pointer:") and "Drive mode" in err, (line, err)
         assert observed["via"] == "none"
     assert front.clicks == [] and front.scrolls == []
