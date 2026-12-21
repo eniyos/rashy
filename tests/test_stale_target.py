@@ -92,7 +92,12 @@ def test_a_different_approach_after_one_stale_drop_finishes_the_task(monkeypatch
             ['done "Opened YouTube"'],
         ],
     )
-    lines, events, final = asyncio.run(task_flow("drive", "Open YouTube and play Tamil songs", stale_clicks))
+    # "Open YouTube and play Tamil songs" is now claimed by the deterministic
+    # instant lane (RASH-50/56); this planner-bound task exercises the same
+    # stale-drop recovery without the instant shortcut.
+    lines, events, final = asyncio.run(
+        task_flow("drive", "click the search box and open the first result", stale_clicks)
+    )
     assert lines == ["click 40 30", 'open "https://www.youtube.com" in brave', 'done "Opened YouTube"']
     assert len(seen) == 3
     assert final["state"] == "done"

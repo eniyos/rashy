@@ -217,6 +217,32 @@ _KNOWN_APP_RE = re.compile(
     + r")\b",
     re.I,
 )
+_AMBIGUOUS_APP_WORDS = frozenset(
+    {
+        "books",
+        "calendar",
+        "clock",
+        "contacts",
+        "dictionary",
+        "files",
+        "freeform",
+        "home",
+        "maps",
+        "music",
+        "news",
+        "notes",
+        "numbers",
+        "pages",
+        "photos",
+        "podcasts",
+        "preview",
+        "reminders",
+        "shortcuts",
+        "stocks",
+        "tv",
+        "weather",
+    }
+)
 _NOT_AN_APP = frozenset(
     {
         "a",
@@ -315,7 +341,13 @@ def named_target(task: str) -> tuple[str, str] | None:
         if key and key not in _NOT_AN_APP and browser_name(name) is None:
             apps.setdefault(key, display)
     for m in _KNOWN_APP_RE.findall(task):
-        display = _KNOWN_DISPLAY.get(" ".join(m.lower().split()), m)
+        key = " ".join(m.lower().split())
+        # Common nouns that are also app names ("open the pages", "in notes")
+        # only name an app when capitalized ("open Pages", "in Notes"); a
+        # lowercase generic noun is not a target the user named.
+        if key in _AMBIGUOUS_APP_WORDS and not m[:1].isupper():
+            continue
+        display = _KNOWN_DISPLAY.get(key, m)
         apps.setdefault(_norm_app(display), display)
     if len(apps) != 1:
         return None

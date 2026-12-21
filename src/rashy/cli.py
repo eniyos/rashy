@@ -1854,6 +1854,10 @@ def cmd_serve(args):
         f"brain listening on ws://{args.host}:{args.port}/v1/session (provider={cfg.provider} decider={cfg.decider})",
         flush=True,
     )
+    # App sessions persist tasks, reports, failures and playbooks in the same
+    # tasks.sqlite the CLI uses (RASH-57 / Wave 13). Direct Session() and
+    # server.serve() callers in tests stay in memory unless they opt in.
+    cfg.persist_tasks = True
     try:
         asyncio.run(serve(args.host, args.port, cfg))
     except OSError as exc:

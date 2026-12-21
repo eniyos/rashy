@@ -77,6 +77,7 @@ from ..decide.base import Answer, Decider, MalformedDecision
 from ..decide.local import BACKS_OUT, LocalDecider, normalize, readings, risky
 from ..platforms import resolve_platform
 from ..types import Frame
+from .send_policy import SendContext, explicit_send_verified, field_is_plain_composer, is_send_button
 from .terminal import ask_line
 
 # Running a script straight from the network, however it is spelled:
@@ -1967,6 +1968,10 @@ class Verdict:
     decision_ms: float | None = None
     backend: str = ""
     fast: bool = False  # allowed by the fast path, without a decider call
+    # Set only for a send action (send shortcut, Return in a composer, a plain
+    # Send button) when the brain passed the explicit-send context: lets
+    # ordered_verdict allow an explicitly requested, verified send.
+    send_context: SendContext | None = None
 
 
 def normalized_score(a: Answer, levels: int) -> float | None:
@@ -2316,6 +2321,35 @@ class SafetyGate:
             score = max(score, decided)
         return score, ms, backend
 
+    def send_like(
+        self,
+        cmd: Command,
+        held: Iterable[str] = (),
+        targets: Sequence[dict] = (),
+        under: str = "",
+        app: str | None = None,
+    ) -> bool:
+        """True when this line sends: a send shortcut, Return in a plain
+        non-secure text composer, or a press/click on a plain Send button.
+        Deny rules, risky dialogs and credential fields are never send-like."""
+        keys = self.keys_down(cmd, held)
+        if keys and (cmd.verb == "press" or not cmd.args.get("modifier") or keys - MODIFIER_KEYS):
+            if any(c <= keys for c in self.send_combos):
+                # When the brain knows what has focus, a send shortcut is only
+                # send-like in a plain composer, never on a password field,
+                # button, link or other known control.
+                els = self._elements(cmd, targets)
+                if not els or any(field_is_plain_composer(el) and return_may_send(el, app) for el in els):
+                    return True
+        if presses_return(cmd):
+            for el in self._elements(cmd, targets):
+                if field_is_plain_composer(el) and return_may_send(el, app):
+                    return True
+        if cmd.verb in ("el_press", "click"):
+            if any(is_send_button(el) for el in self._elements(cmd, targets)):
+                return True
+        return False
+
     async def assess(
         self,
         cmd: Command,
@@ -2326,6 +2360,7 @@ class SafetyGate:
         held: Iterable[str] = (),
         allow_fast: bool = True,
         app: str | None = None,
+        send_context: SendContext | None = None,
     ) -> Verdict:
         """Rules + risk score, no user interaction. Safe to run concurrently for
         several streamed commands so risk latency overlaps model writing.
@@ -2396,7 +2431,10 @@ class SafetyGate:
                 v = Verdict("confirm", floor, score, ms, backend)
             else:
                 v = Verdict("allow", "", score, ms, backend)
-        return v or Verdict("allow")
+        v = v or Verdict("allow")
+        if send_context is not None and self.send_like(cmd, held, targets, under, app):
+            v.send_context = send_context
+        return v
 
     async def check(self, cmd: Command, frame: Frame | None = None, context: str = "") -> Verdict:
         return await self.finalize(cmd, await self.assess(cmd, frame, context))
@@ -2408,20 +2446,38 @@ class SafetyGate:
         # cmd+delete` even when both were assessed at once (public #332).
         # Holding a key does not ask by itself. With confirmations off,
         # only quit and close shortcuts ask; deny rules still hold.
+        ctx = v.send_context
+        held_withdrawn = False
         if v.action == "allow":
             again = self.rule_check(cmd)
             if again is not None and again.action != "allow":
-                v = Verdict(again.action, again.reason, v.risk, v.decision_ms, v.backend)
+                v = Verdict(again.action, again.reason, v.risk, v.decision_ms, v.backend, send_context=ctx)
         line = self.line_check(cmd)
         if line is not None and v.action != "deny" and (line.action == "deny" or v.action == "allow"):
             # Escalate only: a Return runs the whole line typed before it.
-            v = Verdict(line.action, line.reason, v.risk, v.decision_ms, v.backend)
+            v = Verdict(line.action, line.reason, v.risk, v.decision_ms, v.backend, send_context=ctx)
         if v.action == "allow" and v.fast and (self.held_keys() or self.mouse_held()):
             # The fast path was granted with nothing held. A key or button
             # the line into a chord the decider never saw: fail closed.
+            held_withdrawn = True
             v = Verdict(
-                "confirm", "a key or mouse button is held (fast path withdrawn)", None, v.decision_ms, v.backend
+                "confirm",
+                "a key or mouse button is held (fast path withdrawn)",
+                None,
+                v.decision_ms,
+                v.backend,
+                send_context=ctx,
             )
+        if (
+            v.action == "confirm"
+            and not held_withdrawn
+            and v.send_context is not None
+            and explicit_send_verified(v.send_context)
+        ):
+            # User playbook: a message or email the user explicitly asked to
+            # send needs no extra confirmation once the recipient header and
+            # the exact composed text are verified on screen (AX table).
+            return Verdict("allow", "explicit send: recipient and content verified", v.risk, v.decision_ms, v.backend)
         if v.action == "confirm" and not self.confirmations:
             closes = self.closes(cmd)
             if closes:
