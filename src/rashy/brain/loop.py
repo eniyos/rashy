@@ -586,6 +586,8 @@ class Brain:
         self._no_change_pending = False  # the last judged action showed no visible change and none came since
         self._changes_at_mutation: int | None = None  # the ring's change count before that command
         self._seq_at_mutation: int | None = None  # the ring's newest frame seq before that command
+        # ring (changes, seq) before the last refused or failed line
+        self._failed_mark: tuple[int | None, int | None] | None = None
         self._opened_links: dict[str, int] = {}  # link key -> turn it was opened in this run
         self._watchers: list[asyncio.Task] = []  # app-response clocks, outlive their turn
         self._hold: asyncio.Event | None = None  # set = the next turn's commands may run
@@ -803,9 +805,7 @@ class Brain:
             # it happened (e.g. a Background screenshot) must not pass unless
             # the screen changed since the refusal.
             self._no_change_pending = True
-            self._changes_at_mutation = getattr(self.ring, "changes", None)
-            self._seq_at_mutation = getattr(self.ring, "seq", None)
-            self._last_posted_client_t = None
+            self._failed_mark = (getattr(self.ring, "changes", None), getattr(self.ring, "seq", None))
         if not self.cfg.guide:
             # Background: never a `done` from a turn whose plan could not run.
             if self._refused_turn:
@@ -1660,11 +1660,10 @@ class Brain:
                 # A mutating line that did not run (client refusal or failure)
                 # is not progress: a later standalone `done` with nothing
                 # visible since must not pass as verified success. A screen
-                # change after it (e.g. a stale_target replan) clears it.
+                # change after it (e.g. a stale_target replan) clears it. The
+                # last successful action's tracking is left untouched (#263).
                 self._no_change_pending = True
-                self._changes_at_mutation = changes0
-                self._seq_at_mutation = seq0
-                self._last_posted_client_t = res.posted_client_t
+                self._failed_mark = (changes0, seq0)
         status = "ok" if res.error is None else f"error: {res.error}"
         if self.cfg.dry_run and res.events:
             status = "ok, simulated"
@@ -2356,8 +2355,9 @@ class Brain:
                 self._last_dispatch_t, self.cfg.app_response_timeout_s, client_t=self._last_dispatch_client_t
             )
             moved = self._moved_since_mutation(self._last_posted_client_t)
-            if changed is not None or moved:
+            if changed is not None or moved or self._moved_since_failure():
                 self._no_change_pending = False
+                self._failed_mark = None
             elif self._last_mutating_cmd is not None:
                 cmd = self._last_mutating_cmd
                 if cmd.verb == "press" and "return" in cmd.args.get("keys", []):
@@ -2378,6 +2378,7 @@ class Brain:
                     # An acknowledged open is progress even when the frame does
                     # not change (Background never brings the app forward).
                     self._no_change_pending = False
+                    self._failed_mark = None
                     if not self.cfg.background:
                         # Opening is an acknowledgement from the app, not a screen
                         # effect to judge done by: a page may still be loading or
@@ -2433,6 +2434,31 @@ class Brain:
             cap = f.meta.get("captured")
             if not isinstance(cap, (int, float)) or isinstance(cap, bool) or cap >= client_t:
                 return True
+        return False
+
+    def _moved_since_failure(self) -> bool:
+        """A changed frame arrived after the last refused or failed mutating
+        line (the ring mark was taken before it was dispatched). A frame the
+        client stamped as captured before the last successful action posted
+        cannot show progress after either one (#263)."""
+        mark = self._failed_mark
+        if mark is None:
+            return False
+        c0, s0 = mark
+        changes = getattr(self.ring, "changes", 0)
+        if c0 is None or changes <= c0:
+            return False
+        if s0 is None:
+            return True
+        newer = [f for f in self.ring.latest(1 << 16) if f.changed and f.seq > s0]
+        if len(newer) < changes - c0:
+            return True  # some fell out of the ring: their capture time is unknown
+        limit = self._last_posted_client_t
+        for f in newer:
+            cap = f.meta.get("captured")
+            if limit is not None and isinstance(cap, (int, float)) and not isinstance(cap, bool) and cap < limit:
+                continue
+            return True
         return False
 
     async def _app_state(self, frame: Frame) -> str:
@@ -2798,8 +2824,9 @@ class Brain:
                     )
                     break
                 if self.cfg.verify_done and not self.cfg.dry_run and self._no_change_pending:
-                    if self._moved_since_mutation(self._last_posted_client_t):
+                    if self._moved_since_mutation(self._last_posted_client_t) or self._moved_since_failure():
                         self._no_change_pending = False
+                        self._failed_mark = None
                     elif p is None or p <= NEUTRAL_STEP_DONE:
                         # A click/Return that changed nothing, then a standalone
                         # done while the offline checker answers neutral 0.5
