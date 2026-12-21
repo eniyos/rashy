@@ -86,6 +86,87 @@ import Testing
         #expect(!refused.ok && refused.error == Executor.guideRefusal && guide.postedCount == 0)
     }
 
+    // MARK: volume keys
+
+    @Test func volumeKeyEventsCarryTheSystemDefinedKeyType() throws {
+        let keys: [(String, Int32)] = [("volumeup", 0), ("volumedown", 1), ("mute", 7)]
+        #expect(Executor.volumeKeyTypes == Dictionary(uniqueKeysWithValues: keys))
+        for (key, keyType) in keys {
+            let down = try #require(Executor.volumeKeyEvent(key, down: true))
+            #expect(down.type == .systemDefined && down.subtype.rawValue == 8)
+            #expect(down.data1 == (Int(keyType) << 16) | 0xA00 && down.data2 == -1)
+            let cgDown = try #require(down.cgEvent)
+            #expect(cgDown.type.rawValue == 14 && cgDown.type != .keyDown && cgDown.type != .keyUp)
+            let up = try #require(Executor.volumeKeyEvent(key, down: false))
+            #expect(up.type == .systemDefined && up.subtype.rawValue == 8)
+            #expect(up.data1 == (Int(keyType) << 16) | 0xB00 && up.data2 == -1)
+            let cgUp = try #require(up.cgEvent)
+            #expect(cgUp.type.rawValue == 14 && cgUp.type != .keyDown && cgUp.type != .keyUp)
+        }
+        #expect(Executor.volumeKeyEvent("brightnessup", down: true) == nil)
+        #expect(Executor.volumeKeyEvent("play", down: true) == nil)
+        // The shared key map and the media mapping stay unchanged.
+        #expect(Keys.codes["volumeup"] == 72 && Keys.codes["volumedown"] == 73 && Keys.codes["mute"] == 74)
+        #expect(Executor.mediaKeyTypes == ["play": 16, "pause": 16, "playpause": 16, "next": 17, "previous": 18])
+        #expect(CommandParser.parse("media volumeup")?.command == nil)
+    }
+
+    @Test func pressVolumeKeysPostSystemDefinedEventsNotKeyboardEvents() throws {
+        let poster = RecordingPoster()
+        let names = ["volumeup", "volumedown", "mute"]
+        for key in names {
+            let parsed = try #require(CommandParser.parse("press \(key)")?.command)
+            #expect(parsed == .press(keys: [key]))
+        }
+
+        let dry = Executor(mode: .dryRun, poster: poster)
+        dry.postVolumeKey = { _ in Issue.record("dry-run must not post"); return nil }
+        let dryOut = dry.execute(try #require(CommandParser.parse("press volumeup")?.command), mapping: nil)
+        #expect(dryOut.ok && dryOut.via == "dry-run" && dryOut.observed["press"] == "volumeup" && dry.postedCount == 0)
+        #expect(poster.log.isEmpty)
+
+        for mode in [InputMode.background, .drive] {
+            let poster = RecordingPoster()
+            let e = Executor(mode: mode, poster: poster)
+            e.frontmostPID = { nil }  // a volume key is global: no front app needed
+            var posted: [String] = []
+            e.postVolumeKey = { posted.append($0); return nil }
+            for key in names {
+                let out = e.execute(.press(keys: [key]), mapping: nil)
+                #expect(out.ok && out.via == "hid-events" && out.observed["press"] == key, "\(mode) \(key)")
+            }
+            #expect(posted == names && e.postedCount == 3)
+            #expect(poster.log.isEmpty)  // no CGEvent keyboard event with keycode 72/73/74
+
+            let failing = Executor(mode: mode, poster: poster)
+            failing.frontmostPID = { 42 }
+            failing.postVolumeKey = { _ in "no_post_access: test" }
+            let bad = failing.execute(.press(keys: ["mute"]), mapping: nil)
+            #expect(!bad.ok && bad.error == "no_post_access: test" && failing.postedCount == 0)
+        }
+
+        // Ordinary press keys keep posting keyboard events.
+        let ordinary = Executor(mode: .drive, poster: poster)
+        ordinary.frontmostPID = { 42 }
+        #expect(ordinary.execute(.press(keys: ["a"]), mapping: nil).ok)
+        #expect(poster.log.contains { $0.0.kind == .keyDown && $0.0.key == "a" })
+
+        // Held keys stay held across a volume key press and release normally.
+        let held = Executor(mode: .drive, poster: RecordingPoster())
+        held.frontmostPID = { 42 }
+        held.postVolumeKey = { _ in nil }
+        #expect(held.execute(.hold(key: "shift"), mapping: nil).ok)
+        #expect(held.execute(.press(keys: ["volumeup"]), mapping: nil).ok)
+        #expect(held.held.keys == ["shift"])
+        #expect(held.execute(.release(key: "all"), mapping: nil).ok && held.held.isEmpty)
+
+        let guidePoster = RecordingPoster()
+        let guide = Executor(mode: .guide, poster: guidePoster)
+        guide.postVolumeKey = { _ in Issue.record("Guide must not post a volume key"); return nil }
+        let refused = guide.execute(.press(keys: ["volumeup"]), mapping: nil)
+        #expect(!refused.ok && refused.error == Executor.guideRefusal && guide.postedCount == 0 && guidePoster.log.isEmpty)
+    }
+
     // MARK: links
 
     @Test func messagingSchemesAreAllowedAndEverythingElseStaysRefused() throws {
