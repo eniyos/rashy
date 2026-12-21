@@ -231,19 +231,48 @@ public enum Disclosure {
 
     /// The first-run screen, shown once before any frame is sent. With
     /// `voiceLocal`, speech becomes text on this Mac and the voice is not sent.
-    /// With memory on (the default) it also says what memory sends.
-    public static func firstRun(recipients: [String], voiceLocal: Bool = false, memoryOn: Bool = false) -> String {
-        guard !recipients.isEmpty else {
-            let base = "Rashy reads your screen, your voice and the text of the app you are using on this Mac only, while it is running."
-            return memoryOn ? base + " " + memoryLocal : base
+    /// With memory on (the default) it also says what memory sends. With
+    /// `externalDictation`, the enabled Wispr Flow disclosure is appended.
+    public static func firstRun(recipients: [String], voiceLocal: Bool = false, memoryOn: Bool = false,
+                                externalDictation: String? = nil) -> String {
+        let base: String
+        if recipients.isEmpty {
+            base = "Rashy reads your screen, your voice and the text of the app you are using on this Mac only, while it is running."
+                + (memoryOn ? " " + memoryLocal : "")
+        } else {
+            let voice = voiceLocal
+                ? "Rashy sends your screen and the text of the app you are using to \(list(recipients)), while it is running. Your voice stays on this Mac."
+                : "Rashy sends your screen, your voice and the text of the app you are using to \(list(recipients)), while it is running."
+            base = voice + (memoryOn ? " " + memorySent : "")
         }
-        let base = voiceLocal
-            ? "Rashy sends your screen and the text of the app you are using to \(list(recipients)), while it is running. Your voice stays on this Mac."
-            : "Rashy sends your screen, your voice and the text of the app you are using to \(list(recipients)), while it is running."
-        return memoryOn ? base + " " + memorySent : base
+        guard let externalDictation, !externalDictation.isEmpty else { return base }
+        return base + " " + externalDictation
     }
 
     static let voiceStays = "; your voice stays on this Mac"
+
+    /// Scopes Rashy's own voice claims ("sends your voice", "voice stays on
+    /// this Mac") to Rashy's push-to-talk and Live, next to the external
+    /// dictation setting. Wispr Flow is not a Rashy recipient: Rashy sends
+    /// nothing to it, and its row is disclosed separately.
+    public static let pushToTalkScope =
+        "These settings apply to Rashy's own push-to-talk shortcut and Live. Dictation with Wispr Flow (below) is recorded and sent to Wispr Flow, not to Rashy."
+
+    /// The plain row for settings and privacy tables: Wispr Flow gets the
+    /// voice; Rashy receives only the finished text.
+    public static let externalDictationRow =
+        "Wispr Flow (external dictation, if enabled): your voice goes to Wispr Flow while you dictate. Rashy receives only the finished text."
+
+    /// The full disclosure shown inline at the Wispr Flow toggle and on the
+    /// first-run screen when external dictation is on. `recipients` are
+    /// Rashy's own recipients: the finished text goes to them as the user's
+    /// request. Wispr Flow is deliberately not one of them.
+    public static func externalDictation(recipients: [String], provider: String = "Wispr Flow") -> String {
+        let tail = recipients.isEmpty
+            ? "Rashy receives only the finished text and keeps it on this Mac."
+            : "Rashy receives only the finished text and sends it to \(list(recipients)) as your request."
+        return "Dictation with \(provider): your voice is recorded and sent to \(provider)'s servers to become text, under \(provider)'s privacy settings (Settings → Data and Privacy in \(provider): model improvement and dictation cloud storage). " + tail
+    }
 
     /// Push to talk's last speech path (RashyClient/OnDeviceSpeech.swift),
     /// shown under the first-run text: it sends nothing, so it adds no company.
@@ -277,11 +306,11 @@ public enum Disclosure {
     /// Turning Live on later asks again with it named (`Consent`).
     public static func firstRun(provider: String, model: String?, liveProvider: String, liveOn: Bool,
                                 openAIKey: Bool, localBaseURL: String? = nil, voiceLocal: Bool = false,
-                                memoryOn: Bool = false, decider: String? = nil) -> String {
+                                memoryOn: Bool = false, decider: String? = nil, externalDictation: String? = nil) -> String {
         firstRun(recipients: recipients(provider: provider, model: model, liveProvider: liveOn ? liveProvider : nil,
                                         openAIKey: openAIKey, localBaseURL: localBaseURL, voiceLocal: voiceLocal,
                                         decider: decider),
-                 voiceLocal: voiceLocal, memoryOn: memoryOn)
+                 voiceLocal: voiceLocal, memoryOn: memoryOn, externalDictation: externalDictation)
     }
 
     /// What the user agreed to: the set of companies named in the disclosure

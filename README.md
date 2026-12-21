@@ -357,7 +357,7 @@ While Rashy runs, it streams your screen to the model you pick, like other scree
 | | Whole screen (default) | Private mode (one app) |
 |---|---|---|
 | **Screen frames** | Every window on the display you use | That app's windows only, the rest black |
-| **Voice** | While you hold the talk key, or always while Live is on | Same |
+| **Voice** | While you hold the talk key, or always while Live is on (Rashy's own push-to-talk and Live) | Same |
 | **Accessibility text** | The app being acted on; never password fields | That app only; never password fields |
  
 | Who gets it | What | How often |
@@ -366,6 +366,9 @@ While Rashy runs, it streams your screen to the model you pick, like other scree
 | Live model (Google by default, or OpenAI) | Voice and screen | While Live is on, about 1 frame a second while you talk |
 | DeepSeek, if it is your model, with no OpenAI key and no on-device speech model | Push-to-talk audio | Per push to talk |
 | OpenAI, if its key is saved | Push-to-talk audio (unless on-device STT is selected); the action and frame for the safety check | Per push to talk; per click or typed text |
+| Wispr Flow (external dictation, only if you turn it on in Settings > Voice) | Voice while you hold the dictation key; Rashy receives only the finished text and sends it to your model as your request | Per dictation |
+
+The voice rows above describe Rashy's own push-to-talk shortcut and Live. **External dictation is off by default.** If you turn on Settings > Voice > Dictate with Wispr Flow, one hold shortcut (⌃⌘D by default) opens Rashy's capture field and triggers Wispr Flow; your voice is recorded and sent to Wispr Flow's servers to become text, under Wispr Flow's privacy settings (model improvement and dictation cloud storage in Wispr Flow's own Settings). Rashy receives only the finished text and sends it to your model as your request; Rashy's own microphone stays closed. Wispr Flow is not one of Rashy's recipients: Rashy sends nothing to it. There is still no Rashy telemetry.
  
 A local model keeps everything on your Mac. Switch between whole screen and Private mode in Settings > Privacy. Private mode never falls back to sharing your whole display. Windows and Linux previews name every hosted service and send nothing until you agree (`rashy-client --text`, or `--yes`); consent is kept in `~/.rashy/client-consent.json`.
  
@@ -521,7 +524,7 @@ Every ad-hoc build gets a new signature, and macOS ties Screen Recording, Access
 |---|---|
 | Screen Recording | Frames for the model |
 | Accessibility | Pressing buttons, focusing fields, inserting text, posting input, noticing when you touch the mouse or keyboard |
-| Microphone | Push to talk, open only while the talk key is held |
+| Microphone | Push to talk, open only while the talk key is held (Wispr Flow uses its own microphone permission for external dictation) |
 | Input Monitoring | Only if macOS refuses the listen-only input tap without it |
  
 If capture cannot start, the overlay says why. A headless client for scripts and CI shares the same stack:
