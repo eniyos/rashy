@@ -253,6 +253,17 @@ def test_mac_app_aliases_do_not_rewrite_names_on_other_platforms(platform):
     assert instant.match("open Apple Music", platform=platform).text == "Apple Music"
 
 
+@pytest.mark.parametrize("platform", ["windows", "linux"])
+@pytest.mark.parametrize("name", ["Google Chrome", "Google Chrome Canary"])
+def test_site_head_app_names_are_not_content_requests(platform, name):
+    # A full app/browser name opens instantly on every platform; only extra
+    # words after the site head ("Google Chrome beta") go to the planner.
+    got = instant.match(f"open {name}", platform=platform)
+    assert got is not None and got.kind == "open" and got.text == name
+    assert instant.match("open Google Chrome beta", platform=platform) is None
+    assert instant.match("open YouTube tamil songs", platform=platform) is None
+
+
 @pytest.mark.parametrize(
     "text",
     [
