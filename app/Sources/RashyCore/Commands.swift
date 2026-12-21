@@ -12,6 +12,7 @@ import Foundation
 ///                                                         ax.elements table)
 ///     open "Safari" | open "Downloads"   (open an app or a folder, see OpenTarget)
 ///     open "https://example.com" in brave (open an HTTP(S) link in a specific browser)
+///     media play|pause|playpause|next|previous  (system media keys, macOS)
 ///     point X Y ["label"] | point #N ["label"]           (show, never act)
 ///     circle X Y R    arrow X1 Y1 X2 Y2    highlight X Y W H    clear
 ///     box, ellipse, line, stroke, step, label, card, text, pen, marker,
@@ -51,6 +52,9 @@ public enum Command: Equatable, Sendable {
     /// Open (or bring forward) an app, or open a folder, by name. No OS events,
     /// but it acts: refused in Guide.
     case open(target: String, browser: WebBrowser? = nil)
+    /// A system media key (play/pause/next/previous). Transport only, but it
+    /// acts on whatever is playing: refused in Guide.
+    case media(action: String)
     /// Copy that part of the screenshot to the clipboard as a picture. The
     /// brain cuts it from the frame and sends it with the command; the client
     /// only writes the clipboard. No OS events, but it acts: refused in Guide.
@@ -113,6 +117,7 @@ public enum Command: Equatable, Sendable {
         case .typeElement: return "type"
         case .focusElement: return "focus"
         case .open: return "open"
+        case .media: return "media"
         case .copyRegion: return "copy"
         case .pointAt, .pointElement: return "point"
         case .draw(let d): return d.shape.rawValue
@@ -121,7 +126,10 @@ public enum Command: Equatable, Sendable {
     }
 
     /// Commands that change the outside world.
-    public var isMutating: Bool { ["click", "double", "drag", "type", "press", "hold", "scroll", "focus", "open", "copy"].contains(verb) }
+    public var isMutating: Bool { ["click", "double", "drag", "type", "press", "hold", "scroll", "focus", "open", "copy", "media"].contains(verb) }
+
+    /// Media-key actions `media <action>` accepts (mirrors rashy/commands.py).
+    public static let mediaActions = ["play", "pause", "playpause", "next", "previous"]
 
     /// The screenshot point a pointer command acts on (first point for drag).
     public var point: (x: Int, y: Int)? {
@@ -153,7 +161,7 @@ public enum CommandParser {
     static let inkVerbs: Set<String> = DrawParser.verbs
     static let verbs: Set<String> = Set([
         "move", "click", "double", "drag", "scroll", "type", "press", "hold", "release",
-        "wait", "inspect", "say", "done", "task", "note", "focus", "open", "point", "ink", "copy",
+        "wait", "inspect", "say", "done", "task", "note", "focus", "open", "point", "ink", "copy", "media",
     ]).union(inkVerbs)
     public static let maxElementID = 100_000
     public static let maxOpenChars = 200
@@ -426,6 +434,13 @@ public enum CommandParser {
             if verb == "release", first.lowercased() == "all" { return ok(.release(key: "all")) }
             guard let key = Keys.normalize(first) else { return bad("unknown key '\(first)'") }
             return ok(verb == "hold" ? .hold(key: key) : .release(key: key))
+        case "media":
+            let action = rest.trimmingCharacters(in: .whitespaces).lowercased()
+            guard Command.mediaActions.contains(action) else {
+                return verbWord.first?.isUppercase == true ? nil
+                    : bad("media needs one of: \(Command.mediaActions.joined(separator: ", "))")
+            }
+            return ok(.media(action: action))
         case "wait":
             guard let v = nums(tokens, 1) else { return bad("wait needs MS") }
             if !(0...maxWaitMs).contains(v[0]) { return bad("wait must be 0-\(maxWaitMs) ms") }

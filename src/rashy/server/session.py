@@ -12,6 +12,7 @@ from collections import deque
 from contextlib import AsyncExitStack, contextmanager, suppress
 from dataclasses import asdict, replace
 from io import BytesIO
+from pathlib import Path
 
 from PIL import Image
 
@@ -278,7 +279,15 @@ class Session:
         self._validated_jpeg: tuple[bytes, int, int] | None = None
         # task_ids: the brain's counter, shared by every session (Hub), so an
         # id is never reused after a reconnect (public #1039).
-        self.tasks = TaskStore(next_id=task_ids)
+        # The app's serving process persists tasks, reports, failures and
+        # playbooks in the same tasks.sqlite the CLI uses (schema migrations
+        # are CREATE TABLE IF NOT EXISTS, so older files keep working). Tests
+        # and direct Session() callers stay in memory unless persist_tasks is
+        # set, so they never touch the user's real task database.
+        data_dir = str(getattr(cfg, "data_dir", "") or "").strip()
+        persist = bool(getattr(cfg, "persist_tasks", False) and data_dir)
+        tasks_path = Path(data_dir).expanduser() / "tasks.sqlite" if persist else ":memory:"
+        self.tasks = TaskStore(tasks_path, session=self.id if persist else "", next_id=task_ids)
         self.mode = "dry-run"
         self.modes = {"dry-run"}
         self.consent = False
@@ -1171,7 +1180,12 @@ class Session:
             front = self.state.get("frontmost_app")
             app = self.target_app or (front if isinstance(front, str) else None)
             intent = instant.match(
-                text, last_scroll=self.last_scroll, now=self.clock.now(), platform=self.platform, app=app
+                text,
+                last_scroll=self.last_scroll,
+                now=self.clock.now(),
+                platform=self.platform,
+                app=app,
+                mode=mode or self.mode,
             )
             if intent is not None:
                 if intent.kind == "type" and self.state_t and self._typing_focus() is None:
@@ -1505,7 +1519,9 @@ class Session:
                     failed[0].extra.get("error")
                     if failed and failed[0].extra.get("error")
                     else (
-                        "guide_mode"
+                        "confirmation was not granted"
+                        if failed and failed[0].extra.get("not_confirmed")
+                        else "guide_mode"
                         if failed and b.cfg.guide
                         else "blocked by the safety gate"
                         if failed

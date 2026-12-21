@@ -13,8 +13,18 @@ from .. import draw
 from ..act.quartz import DryRunBackend
 from ..act.executor import Executor, ExecResult
 from ..brain.loop import STOPPED_BEFORE_SEND, Brain
+from ..brain.prompt import named_target_matches
 from ..clock import ActionTiming
-from ..commands import COORD_VERBS, ELEMENT_REF_VERBS, GUIDE_VERBS, MUTATING, Command, describe_command, parse_line
+from ..commands import (
+    COORD_VERBS,
+    ELEMENT_REF_VERBS,
+    GUIDE_VERBS,
+    MUTATING,
+    Command,
+    describe_command,
+    element_name,
+    parse_line,
+)
 from ..open_links import BROWSER_OPEN_CAPABILITY
 from ..elements import _clean_text
 from ..platforms import resolve_platform
@@ -108,6 +118,59 @@ def stale(cmd, frame, latest, now):
             return im.crop(box).tobytes()
 
     return pixels(frame) != pixels(latest)
+
+
+# How many stale_target refusals (nothing was posted for any of them) are
+# recovered before the task stops honestly: a second refusal on the same
+# target, or three in a row across targets with no action succeeding in
+# between. Without this a planner retries the same click with small jitter on
+# an animating screen until max_turns.
+STALE_TARGET_SAME_LIMIT = 2
+STALE_TARGET_STREAK_LIMIT = 3
+STALE_TARGET_RADIUS = 48  # frame pixels: points this close are the same target
+STALE_TARGET_HINT = (
+    "the screen changed around that target since your screenshot. Do not repeat the same line: "
+    "plan from the new screenshot and try a different approach — an element line (press #N, "
+    "click #N, type #N), the keyboard, or the fresh coordinates when the screen moved — or say "
+    "what is blocking you."
+)
+STALE_TARGET_NOTES = {
+    "click": "the screen kept changing where I needed to click",
+    "double": "the screen kept changing where I needed to click",
+    "el_press": "the screen kept changing where I needed to click",
+    "drag": "the screen kept changing where I needed to drag",
+    "scroll": "the screen kept changing where I needed to scroll",
+    "type": "the screen kept changing where I needed to type",
+    "el_type": "the screen kept changing where I needed to type",
+    "el_focus": "the screen kept changing where I needed to type",
+    "move": "the screen kept changing where I needed to point",
+}
+STALE_TARGET_NOTE = "the screen kept changing around the target"
+
+
+def stale_target_key(cmd, frame):
+    """What a stale_target refusal aimed at, for grouping repeated attempts:
+    ("el", #N, role, name) for an element line, ("pt", x, y) for a
+    coordinate line, None otherwise."""
+    if cmd.verb in ELEMENT_REF_VERBS:
+        el = cmd.args.get("element")
+        if isinstance(el, dict):
+            return ("el", cmd.args.get("el"), str(el.get("role") or ""), element_name(el))
+        return None
+    p = target(cmd, frame)
+    if p and isinstance(p.get("x"), (int, float)) and isinstance(p.get("y"), (int, float)):
+        return ("pt", p["x"], p["y"])
+    return None
+
+
+def same_stale_target(a, b, radius=STALE_TARGET_RADIUS):
+    """True when two stale_target keys name the same target (coordinate
+    jitter within `radius` frame pixels counts as the same point)."""
+    if a is None or b is None or a[0] != b[0]:
+        return False
+    if a[0] == "el":
+        return a == b
+    return math.hypot(a[1] - b[1], a[2] - b[2]) <= radius
 
 
 def _reported_name(name: str) -> str:
@@ -410,6 +473,10 @@ FOCUS_REPORT_LAG_S = 1.2  # how long a report without `after_cmd` waits after a 
 # How long a planner turn waits for the client's next focus report after a
 # focus-moving line: one state timer tick (0.5 s) plus the lag above.
 FOCUS_REPORT_WAIT_S = 2.0
+# How long a planner turn waits for the client's next state report after a
+# line that opened the app or browser the user named: one state timer tick
+# plus slack to see whether it actually came to the front.
+FRONT_REPORT_WAIT_S = 1.0
 # Lines that cannot move keys to another app (typing text, and lines that send
 # no keys): a focus report older than one of these still names the same app.
 KEYS_STAY_PUT = frozenset({"type", "wait", "say", "note", "point", "inspect"})
@@ -468,10 +535,16 @@ def client_to_session(at, frame):
 class SessionBrain(Brain):
     recording: Recording | None = None
     _recoveries = 0
+    _stale_streak = 0
+    _stale_same = 0
+    _stale_target = None
     stops_on_refused_line = False  # _dispatch below stops or recovers on each line
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self._stale_streak = 0  # stale_target refusals since the last action that succeeded
+        self._stale_same = 0  # of those, how many aimed at the same target as the last one
+        self._stale_target = None  # stale_target_key of the last refusal
         if isinstance(self.executor, WireSink):
             self.executor.stopping = self._stopping
             self.executor.releasing = lambda: self._releasing
@@ -482,10 +555,10 @@ class SessionBrain(Brain):
         name = self.executor.s.state.get("frontmost_app")
         return name if isinstance(name, str) else None
 
-    def notes_app(self):
+    def notes_app(self, front=None):
         """The target app when the session has one (input goes only there),
         else the app the client reports in front."""
-        return self.executor.s.target_app or self.frontmost_app()
+        return self.executor.s.target_app or (front if front is not None else self.frontmost_app())
 
     def clicks_keep_app(self):
         """Keys go to the target's process whatever a click hits: Background
@@ -584,6 +657,12 @@ class SessionBrain(Brain):
         s = self.executor.s
         if self.cfg.dry_run or self._focus is not None or self._focus_moved_turn != turn - 1:
             return
+        if self._focus_moved_turn <= 0 and not getattr(s, "focus_moved_t", 0.0):
+            # No focus-moving line has run in this session yet (the initial
+            # turn of a fresh task): there is no report to wait for. Before,
+            # `_focus_moved_turn` started at 0, equal to turn - 1, so every
+            # first planner turn waited for the next client.state tick.
+            return
         if getattr(s, "state_t", 0.0) <= 0.0 or self._stopping():
             return
         if self.client_focus() is not None:
@@ -605,6 +684,48 @@ class SessionBrain(Brain):
             elif s.state_t >= self._focus_moved_t + FOCUS_REPORT_LAG_S:
                 return  # a fresh report with no focusable element
 
+    def _front_reported_after(self, t: float) -> bool:
+        """True when the client reported state after the target-open line:
+        either its state arrived after `t`, or its focus report names a
+        command at or past the open's command id."""
+        s = self.executor.s
+        if getattr(s, "state_t", 0.0) > t:
+            return True
+        focus = s.state.get("ax_focus")
+        if not isinstance(focus, dict):
+            return False
+        return _cmd_serial(focus.get("after_cmd")) >= getattr(self, "_target_opened_serial", 0) > 0
+
+    async def _fresh_front(self, turn: int):
+        """After a line that opened the app or browser the user named, give
+        the client a bounded moment to report its new front app, so the next
+        turn checks it came to the front before acting in it. Skips when the
+        latest report already names the target, when the client sends no
+        state, and in modes where `open` does not bring the app front."""
+        target = self._named_target
+        if (
+            target is None
+            or not self._target_opened
+            or self._target_opened_turn != turn - 1
+            or self.cfg.dry_run
+            or self.cfg.background
+            or self.cfg.guide
+            or self.cfg.private_drive
+            or self._stopping()
+        ):
+            return
+        s = self.executor.s
+        if getattr(s, "state_t", 0.0) <= 0.0 or self._front_reported_after(self._target_opened_t):
+            return
+        if named_target_matches(target, self.frontmost_app()):
+            return
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + FRONT_REPORT_WAIT_S
+        while loop.time() < deadline and not self._stopping():
+            await asyncio.sleep(0.05)
+            if self._front_reported_after(self._target_opened_t):
+                return
+
     async def _dispatch(self, cmd, timing, frame, assessment=None, plan=None):
         if cmd.verb == "point" or self.refuses(cmd):
             # Not sent to the client: the pointer lane returns lines, and each
@@ -623,10 +744,14 @@ class SessionBrain(Brain):
             return  # past this turn's mouse-drawing limit: no command id, the run goes on next turn
         if self.refuses_long_type(cmd, timing, assessment):
             return  # too long for Windows Drive: no command id, the model splits it next turn
+        if (why := self._off_target(cmd)) is not None:
+            self._refuse_off_target(cmd, timing, assessment, why)
+            return  # not the app the user named: no command id, feedback tells the planner
         if not s.local:
             self.executor.held.keys = list(s.state.get("held", []))
         s.serial += 1
         s.cmd_id = f"c_{s.serial:012d}"
+        timing.extra["cmd_id"] = s.cmd_id
         # Where the line will act, so the overlay can fly there while the gate
         # decides (feedback only: nothing is posted before the gate allows it,
         # and a denied or stopped line never reaches the client).
@@ -647,7 +772,6 @@ class SessionBrain(Brain):
                 # takes the overlay back instead of leaving it on that target.
                 with suppress(Exception):
                     await s.emit("computer.safety.finished", cmd_id=cmd_id, withdrawn=True)
-        timing.extra["cmd_id"] = s.cmd_id
         await self.report(timing)
         if timing.extra.get("repeat_skipped") or timing.extra.get("skipped"):
             # The repeat guard skipped it, or a stop landed while it was gated
@@ -677,10 +801,16 @@ class SessionBrain(Brain):
                 if not await s.ring.wait_for(lambda f: f.seq > frame.seq, 5):
                     self.killswitch.trigger("no fresh frame")
                 else:
-                    self.feedback.append(
-                        f"{cmd.raw} did not run (stale_target): the screen changed since your screenshot. "
-                        "Plan again from the new screenshot."
-                    )
+                    key = stale_target_key(cmd, frame)
+                    same = same_stale_target(self._stale_target, key)
+                    self._stale_same = self._stale_same + 1 if same else 1
+                    self._stale_target = key
+                    self._stale_streak += 1
+                    if self._stale_same >= STALE_TARGET_SAME_LIMIT or self._stale_streak >= STALE_TARGET_STREAK_LIMIT:
+                        self._log("stale_target_stop", line=cmd.raw, streak=self._stale_streak, same=self._stale_same)
+                        self.killswitch.trigger(STALE_TARGET_NOTES.get(cmd.verb, STALE_TARGET_NOTE))
+                    else:
+                        self.feedback.append(f"{cmd.raw} did not run (stale_target): {STALE_TARGET_HINT}")
             elif (hint := recoverable(error, s.mode)) and self._recoveries < MAX_RECOVERIES:
                 # The client refused the line and posted nothing: tell the
                 # planner why and let it try another way on the next turn.
@@ -693,6 +823,9 @@ class SessionBrain(Brain):
             await s.publish_tasks()
         elif cmd.verb in MUTATING:
             self._recoveries = 0
+            self._stale_streak = 0
+            self._stale_same = 0
+            self._stale_target = None
             if self.recording is not None and timing.extra.get("verdict") in ("allow", "confirm"):
                 hit = None
                 if cmd.verb in COORD_VERBS:
@@ -783,6 +916,9 @@ class SessionBrain(Brain):
         if any(not isinstance(c, Command) or "\n" in line or "\r" in line for c, line in zip(commands, lines)):
             raise ValueError("invalid command batch")
         self.task = "Direct commands"
+        self._named_target = None
+        self._target_opened = False
+        self._target_opened_serial = 0
         # Keys an earlier act holds down turn these lines into chords, as in a turn.
         self._planned_held = set(self.gate.held)
         with self.acting():

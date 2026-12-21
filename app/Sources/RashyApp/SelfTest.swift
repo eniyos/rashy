@@ -44,6 +44,8 @@ enum SelfTest {
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
         let state = AppState.shared
+        // The brain persists task memory in its data folder: keep the dry run's out of the user's.
+        state.brain.baseEnvironment["RASHY_DATA_DIR"] = out.appendingPathComponent("data", isDirectory: true).path
         state.brainKeys = { _ in [:] }
         state.savedKeyAccounts = { [] }
         state.quietSessions = true

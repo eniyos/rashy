@@ -1191,12 +1191,16 @@ public final class ClientSession {
             ?? DisplayGeometry(id: CGMainDisplayID(), x: 0, y: 0, widthPt: 1440, heightPt: 900, scale: 2)
         let map = Displays.mapping(for: display)
         guard let jpeg = Self.grayJPEG(width: map.shotW, height: map.shotH) else { return }
+        // The placeholder never changes: one constant luma fingerprint keeps
+        // its clicks as fresh as they are on a still screen.
+        let luma = FrameLuma(width: map.shotW, height: map.shotH, cols: FrameGate.cols, rows: FrameGate.rows,
+                             values: [UInt8](repeating: 216, count: FrameGate.cols * FrameGate.rows))
         var seq: UInt32 = 0
         let tick = { [weak self] in
             guard let self, !self.stopped else { return }
             seq &+= 1
             self.sendFrame(CapturedFrame(jpeg: jpeg, seq: seq, ts: self.clock.now(), width: map.shotW, height: map.shotH,
-                                         display: display))
+                                         display: display, luma: luma))
         }
         tick()
         blankTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { _ in tick() }
@@ -1222,7 +1226,7 @@ public final class ClientSession {
         if framesHeld != nil { heldFrames(nil, since: 0) }
         connection.send(media: MediaFrame(kind: .jpeg, ts: f.ts, seq: f.seq, payload: f.jpeg))
         send(EventType.mediaFrameMeta, f.meta)
-        history.record(seq: f.seq, ts: f.ts, changedRect: f.changedRect)
+        history.record(seq: f.seq, ts: f.ts, changedRect: f.changedRect, luma: f.luma)
         frames[f.seq] = f.mapping
         if frames.count > 64, let oldest = frames.keys.min() { frames[oldest] = nil }
         latest = f.mapping

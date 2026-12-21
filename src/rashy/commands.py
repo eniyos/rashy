@@ -6,6 +6,7 @@ One command per line; a line is executed as soon as its newline arrives.
     drag X1 Y1 X2 Y2    scroll X Y DX DY                        type "text"
     press KEY[+KEY]     hold KEY | release KEY                  wait MS
     hold mouse [left|right|middle] | release mouse
+    media play|pause|playpause|next|previous   (system media keys, macOS)
     inspect X Y W H     say "short spoken reply"                done "summary"
     task add "..." | task activate ID | task done ID | note "..."
     point "Click the Apply button"   (hand one mouse step to the pointer lane)
@@ -66,6 +67,7 @@ VERBS = {
     "open",
     "ink",
     "copy",
+    "media",
 } | INK_VERBS
 VERB_ALIASES = {
     "doubleclick": "double",
@@ -86,7 +88,8 @@ VERB_ALIASES = {
 # Element commands (internal verbs; the wire line is `press #N`, `type #N "..."`,
 # `focus #N`). They act on an accessibility element by its id in the table.
 ELEMENT_VERBS = {"el_press", "el_type", "el_focus"}
-MUTATING = {"click", "double", "drag", "type", "press", "hold", "scroll", "open", "copy"} | ELEMENT_VERBS
+MUTATING = {"click", "double", "drag", "type", "press", "hold", "scroll", "open", "copy", "media"} | ELEMENT_VERBS
+MEDIA_ACTIONS = ("play", "pause", "playpause", "next", "previous")
 POINTER = {"move", "click", "double", "drag", "scroll", "inspect"}
 # Mouse drawing in one turn, enforced by the brain where lines run (not only
 # said in the prompt): at most this many strokes (a `drag` line, or a `hold
@@ -562,6 +565,14 @@ def parse_line(
         if not in_bounds(v[0], v[1]):
             return bad("copy region starts outside screenshot")
         return Command("copy", {"x": v[0], "y": v[1], "w": v[2], "h": v[3]}, raw, index)
+
+    if verb == "media":
+        action = rest.strip().lower()
+        if action in MEDIA_ACTIONS:
+            return Command("media", {"action": action}, raw, index)
+        if verb_word[0].isupper():
+            return None  # "Media controls ..." is prose, not a command
+        return bad(f"media needs one of: {', '.join(MEDIA_ACTIONS)}")
 
     if verb == "press":
         if not tokens:

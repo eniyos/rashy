@@ -36,8 +36,20 @@ enum ApplicationNames {
 
     static func matches(_ query: String, url: URL) -> Bool { match(query, url: url) != nil }
 
-    /// Spoken names whose bundle is published under a different name.
-    static let aliases: [String: String] = ["apple music": "com.apple.Music"]
+    /// Spoken names that resolve by exact bundle identifier (bundle-id aware
+    /// `open` for known apps whose filename or display name differs).
+    static let aliases: [String: String] = [
+        "apple music": "com.apple.Music",
+        "zoom": "us.zoom.xos",
+        "whatsapp": "net.whatsapp.WhatsApp",
+        "telegram": "ru.keepcoder.Telegram",
+        "discord": "com.hnc.Discord",
+        "visual studio code": "com.microsoft.VSCode",
+        "spotify": "com.spotify.client",
+        "slack": "com.tinyspeck.slackmacgap",
+        "vlc": "org.videolan.vlc",
+        "obsidian": "md.obsidian",
+    ]
 
     /// Fallback when the ordinary filename and running-app lookups miss.
     /// A localized name never wins over another app's identity: when any

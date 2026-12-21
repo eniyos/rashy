@@ -10,6 +10,8 @@ newest frame, held modifiers and confirmed commands.
 from __future__ import annotations
 
 import asyncio
+import inspect
+import json
 import re
 import sys
 import time
@@ -57,11 +59,24 @@ from ..safety.gate import (
 )
 from ..safety.acting import acting
 from ..safety.killswitch import KillSwitch
+from ..safety.send_policy import SendContext, parse_send_intent, snapshot_elements
 from ..tasks import TaskStore
 from ..telemetry import Telemetry
 from ..types import Frame
 from ..platforms import resolve_platform
-from .prompt import build_context, strip_wake, system_prompt
+from .failures import FailureStore, classify_cause, scrub
+from .playbooks import PlaybookStore
+from .prompt import (
+    build_context,
+    named_site_url,
+    named_target,
+    named_target_matches,
+    plain_note,
+    strip_wake,
+    system_prompt,
+    target_display,
+)
+from .report import STEP_VERBS, action_label, build_report, format_report, rung_of
 from .stream_guard import StreamGuard
 
 DEICTIC = re.compile(r"\b(this|that|these|those|here|there|it)\b", re.I)
@@ -104,6 +119,26 @@ RETARGET_POLL_S = 0.05
 # cannot change and more turns only repeat the refusal.
 REFUSED_TURNS_LIMIT = 3
 REFUSED_STUCK = "every line was refused"
+# Client refusals that server/dispatch.py recovers from with its own
+# MAX_RECOVERIES budget and specific stop reason. They are not counted toward
+# the retry ladder's identical-action block: the dispatch layer already gives
+# the planner the refusal's recovery hint and stops on the third refusal.
+CLIENT_REFUSAL_CODES = frozenset(
+    {
+        "no_target_app",
+        "open_not_found",
+        "off_target_app",
+        "open_invalid_url",
+        "open_browser_not_found",
+        "open_browser_requires_web_link",
+        "element_disabled",
+        "off_target_element",
+        "background_focus",
+        "background_pointer",
+        "background_app_hidden",
+        "type_unverified",
+    }
+)
 # Told after an app opened in Background mode (the client said `open: app`).
 BACKGROUND_OPENED = (
     "{line} ran. In Background mode the app opens but stays behind the window in front, so the screenshot "
@@ -402,6 +437,58 @@ def moves_focus(cmd: Command) -> bool:
     return v == "press" and not set(a["keys"]) <= MODIFIER_KEYS
 
 
+# Client refusals that post no input. The line reached the client (so its
+# command id is known to it) but nothing was clicked, typed or pressed: focus
+# did not move, and an earlier focus report still names the field.
+FOCUS_STAYS_PUT = frozenset(
+    {
+        "stale_target",
+        "target_changed",
+        "no_frame_mapping",
+        "mode_unavailable",
+        "no_target_app",
+        "off_target_app",
+        "off_target_window",
+        "off_target_element",
+        "element_disabled",
+        "background_focus",
+        "background_pointer",
+        "background_app_hidden",
+        "no_post_access",
+        "ax_focus_failed",
+        "bad_command",
+        "denied",
+        "draw_paused",
+        "draw_secure_field",
+        "draw_limit",
+    }
+)
+
+
+# Actions that act on whatever app is in front: refused in Drive when the
+# user named another app or browser and that one is not in front yet.
+TARGET_GUARDED_VERBS = (MUTATING - {"open", "copy"}) | {"release"}
+
+
+def may_move_focus(cmd: Command, error: str | None, posted: bool) -> bool:
+    """True when a focus-moving line may have moved keyboard focus.
+
+    `posted` is False when the line never reached the client (refused here,
+    dropped as stale on the brain side, stopped before posting, or cancelled):
+    the client can only name command ids it received in a focus report, so
+    such a line must not invalidate its last report. A client refusal that
+    posts no input (`stale_target`, `background_pointer`, ...) did not move
+    focus either. An unknown failure or timeout still counts as moved: the
+    input may have reached the OS."""
+    if not moves_focus(cmd) or not posted:
+        return False
+    if error is None:
+        return True
+    if error == TARGET_NOT_IN_FRONT:
+        return False
+    return error.split(":", 1)[0].strip() not in FOCUS_STAYS_PUT
+
+
 def keeps_app(
     cmd: Command, hit: dict | None, focus: dict | None, held: frozenset[str], clicks_keep_app: bool = False
 ) -> bool:
@@ -496,6 +583,15 @@ class BrainConfig:
     # the system, reach another app or copy the whole screen. Refused here
     # like Background's, with the rest of that turn.
     private_drive: bool = False
+    # Playbook retry ladder: the same action+target may fail twice in a row
+    # (attempt 1, retry 1); a third identical attempt is blocked and ends the
+    # run as stuck with the latest screenshot as evidence (retry 3 is
+    # forbidden). A different method (another target, element #N, keyboard)
+    # is always allowed.
+    max_identical_failures: int = 2
+    # Hard cap on consecutive failed or no-visible-change actions: reaching it
+    # stops the run honestly instead of spinning to max_turns.
+    max_failed_actions: int = 8
 
 
 # macOS chords loginwindow handles even when posted to one app's process
@@ -609,6 +705,12 @@ class RunResult:
     # call itself failed (bad key, rate limit, network, a reply that could not
     # be read); "" for any other failure.
     failed_model: str = ""
+    # Structured end-of-task report: result, steps (action + rung), evidence,
+    # unverified/issues. See brain/report.py.
+    report: dict = field(default_factory=dict)
+
+    def report_text(self) -> str:
+        return format_report(self.report) if self.report else ""
 
 
 class Printer:
@@ -652,6 +754,11 @@ class Brain:
     # at the previous app. The server's brain stops or recovers on each line
     # in its own _dispatch.
     stops_on_refused_line = True
+    _named_target: tuple[str, str] | None = None
+    _target_opened = False
+    _target_opened_t = 0.0
+    _target_opened_turn = 0
+    _target_opened_serial = 0
 
     def __init__(
         self,
@@ -798,6 +905,14 @@ class Brain:
         self._stroke_points = 0
         self._stroke_capped = False
         self._opened: str | None = None  # name of the last `open "..."` that ran
+        # The browser or app the user named in this task, and whether a line
+        # in this task has opened it. Actions in another app in front are
+        # refused until it is opened (or already is the reported front app).
+        self._named_target: tuple[str, str] | None = None
+        self._target_opened = False
+        self._target_opened_t = 0.0
+        self._target_opened_turn = 0
+        self._target_opened_serial = 0
         self.said: list[str] = []  # say lines, in order (guide answers, follow-up context)
         # Verbs this turn ran (refused and denied lines included): a turn of
         # only say (and note/task) lines is a question to the user.
@@ -814,11 +929,220 @@ class Brain:
         # right after an action: a video, a ticker, an animated ad.
         self._changing_areas: list[list[int]] = []
         self._repeat_blocked: list[str] = []  # display lines for the stuck result
+        # Retry ladder / loop guard / hard caps (user playbook 2026-12-21).
+        self._fail_key: str | None = None  # action+target of the last failed action
+        self._fail_key_count = 0  # consecutive failures of that same action+target
+        self._failed_streak = 0  # consecutive failed or no-change actions in this task
+        self._settle_failed = False  # a failure was recorded in the current settle window
+        self._last_failure: dict | None = None  # safe record for failure capture
+        self._last_step_info: dict | None = None  # last action line attempted (for capture)
+        self._executed_steps: list[dict] = []  # successful actions, for playbooks
+        self._screen_changed = False  # a successful action was followed by a changed frame
+        self._send_context: SendContext | None = None  # explicit-send verification for this turn
 
     # ------------------------------------------------------------------ utils
     def _log(self, type_: str, **fields) -> None:
         if self.telemetry:
             self.telemetry.event(type_, **fields)
+
+    # ------------------------------------------- retry ladder / loop guard
+    def _action_key(self, cmd: Command) -> str:
+        """Identity of an action+target for the retry ladder and loop guard.
+        Kept in memory only: for typing it includes the text, never printed."""
+        v, a = cmd.verb, cmd.args
+        if v == "open":
+            text = str(a.get("text") or "")
+            return "open:" + (link_key(text) or text.strip().lower())
+        if v in ("el_press", "el_focus", "el_type"):
+            el = a.get("element") or {}
+            ident = f"{el.get('role') or ''}:{element_name(el) or '#' + str(a.get('el'))}"
+            return f"{v}:{ident}:{a.get('text', '')}" if v == "el_type" else f"{v}:{ident}"
+        if v in ("click", "double", "move"):
+            return f"{v}:{a.get('x')},{a.get('y')}:{a.get('button', 'left')}"
+        if v == "drag":
+            return f"drag:{a.get('x1')},{a.get('y1')},{a.get('x2')},{a.get('y2')}:{a.get('button', 'left')}"
+        if v == "scroll":
+            return f"scroll:{a.get('x')},{a.get('y')}:{a.get('dx')},{a.get('dy')}"
+        if v in ("press", "hold", "release"):
+            keys = a.get("keys") or [a.get("key")]
+            return f"{v}:" + "+".join(str(k) for k in keys)
+        return f"{v}:{cmd.as_written.strip()}"
+
+    def _step_blocked(self, cmd: Command) -> bool:
+        """True when this action+target already failed max_identical_failures
+        times in a row: the next identical attempt (retry 3) is forbidden."""
+        return (
+            self._fail_key is not None
+            and self._fail_key_count >= self.cfg.max_identical_failures
+            and self._action_key(cmd) == self._fail_key
+        )
+
+    def _reset_action_failures(self) -> None:
+        self._fail_key = None
+        self._fail_key_count = 0
+        self._failed_streak = 0
+
+    def _record_action_failure(self, cmd: Command, signal: str, *, retry_block: bool = True) -> None:
+        """Count one failed or no-change action; warn at the retry limit."""
+        label = action_label(cmd)
+        rung = rung_of(cmd)
+        self._failed_streak += 1
+        self._settle_failed = True
+        self._last_failure = {
+            "verb": cmd.verb,
+            "action": label,
+            "rung": rung,
+            "signal": scrub(signal, 160),
+        }
+        if not retry_block:
+            self._fail_key, self._fail_key_count = None, 0
+            self._log(
+                "action_failure",
+                verb=cmd.verb,
+                rung=rung,
+                same_target_failures=0,
+                consecutive_failures=self._failed_streak,
+                client_refusal=True,
+            )
+            return
+        key = self._action_key(cmd)
+        if key == self._fail_key:
+            self._fail_key_count += 1
+        else:
+            self._fail_key, self._fail_key_count = key, 1
+        if self._fail_key_count == self.cfg.max_identical_failures:
+            self.feedback.append(
+                f"That was failed attempt {self._fail_key_count} at {label} (no progress). Do not repeat it: "
+                "change method and move down the ladder (use a clickable element like press #N or type #N, the "
+                "keyboard, or another control); a third identical attempt will be stopped with the current "
+                "screenshot as evidence. If a dialog or menu opened, press escape to dismiss it and re-observe first."
+            )
+        self._log(
+            "action_failure",
+            verb=cmd.verb,
+            rung=rung,
+            same_target_failures=self._fail_key_count,
+            consecutive_failures=self._failed_streak,
+        )
+
+    def _build_send_context(self) -> SendContext | None:
+        """Explicit-send verification data for this turn's safety gate: the
+        user's parsed send instruction (if any) plus the accessibility table
+        snapshot the model planned on."""
+        utterance = self.transcript[-1] if self.transcript else self.task
+        if not isinstance(utterance, str) or not utterance.strip():
+            utterance = self.task
+        intent = parse_send_intent(utterance)
+        if intent is None:
+            return None
+        return SendContext(intent=intent, elements=snapshot_elements(self.table))
+
+    # --------------------------------------------- failure capture / playbooks
+    def _playbook_verified(self, result: RunResult) -> bool:
+        return (
+            not self.cfg.dry_run
+            and not self.cfg.guide
+            and result.status == "done"
+            and result.verified_p is not None
+            and result.verified_p >= self.cfg.done_threshold
+        )
+
+    async def _current_app_name(self) -> str:
+        try:
+            name = self.frontmost_app()
+        except Exception:
+            name = None
+        if name:
+            return str(name)[:80]
+        try:
+            bundle = await self.front_bundle()
+        except Exception:
+            bundle = None
+        return str(bundle or "")[:80]
+
+    def _add_playbook_hints(self, task: str) -> None:
+        """Offer known-good methods for this app and task type first."""
+        if self.cfg.guide or self.cfg.dry_run:
+            return
+        try:
+            app = self.frontmost_app() or ""
+            for hint in PlaybookStore(self.tasks).hint_for(app, task):
+                if hint not in self.hints:
+                    self.hints.append(hint)
+                    self.private_hints.append(hint)
+        except Exception as exc:
+            self._log("playbook_hint_error", error=type(exc).__name__)
+
+    def _capture_failure(self, result: RunResult, task_id: int | None, app: str) -> None:
+        step = self._last_step_info or {}
+        info = self._last_failure or {}
+        same = bool(info and step and info.get("action") == step.get("action") and info.get("verb") == step.get("verb"))
+        action = str(step.get("action") or info.get("action") or "")
+        rung = str(step.get("rung") or info.get("rung") or "")
+        verb = str(step.get("verb") or info.get("verb") or "")
+        error = result.error or ""
+        actual = error or result.summary or result.status
+        signal = str(info.get("signal") or "") if same or not step else ""
+        signals = " ".join(filter(None, [error, result.summary if result.status != "done" else "", signal]))
+        cause = classify_cause(
+            status=result.status,
+            error=error,
+            signals=signals,
+            last_verb=verb,
+            action_ran=bool(self._executed_steps or step),
+        )
+        expected = self._done_summary or "task completed as asked"
+        FailureStore(self.tasks).record(
+            {
+                "task_id": task_id,
+                "task": self.task,
+                "app": app,
+                "action": action,
+                "rung": rung,
+                "expected": expected,
+                "actual": actual,
+                "cause": cause,
+            }
+        )
+        self._log("failure_captured", cause=cause, rung=rung, status=result.status)
+
+    def _store_outcome(self, result: RunResult, app: str = "") -> None:
+        """Persist the structured report, capture failures, remember verified
+        methods. Local only; a store error must never fail the task."""
+        task_id = self.note_task_id
+        try:
+            active = self.tasks.active()
+            if active is not None:
+                task_id = active.id
+        except Exception:
+            active = None
+        try:
+            if result.report:
+                self.tasks.save_report(task_id, result.status, json.dumps(result.report, ensure_ascii=False))
+                self.tasks.log("task_report", format_report(result.report), task_id)
+        except Exception as exc:
+            self._log("report_store_error", error=type(exc).__name__)
+        try:
+            if result.status not in ("done", "asked"):
+                self._capture_failure(result, task_id, app)
+            elif self._playbook_verified(result) and self._executed_steps:
+                PlaybookStore(self.tasks).record(app=app, task=self.task, steps=self._executed_steps, verified=True)
+        except Exception as exc:
+            self._log("outcome_store_error", error=type(exc).__name__)
+
+    def _finish_early(self, result: RunResult) -> RunResult:
+        """Attach the report and store the outcome for an early error return."""
+        result.report = build_report(
+            status=result.status,
+            summary=result.summary,
+            error=result.error,
+            verified_p=result.verified_p,
+            timings=self.timings,
+            turns=result.turns,
+            dry_run=self.cfg.dry_run,
+        )
+        self._store_outcome(result)
+        return result
 
     def _answers_prompt(self, keycode: int | None, at: float) -> bool:
         """Was a key pressed at `at` (time.monotonic, on the monitor's
@@ -979,6 +1303,16 @@ class Brain:
         if cmd.verb != "type" or limit is None:
             return None
         return type_refusal(len(cmd.args.get("text", "")), limit)
+
+    def _posted_to_client(self, timing: ActionTiming) -> bool:
+        """True when the line was posted to the app client (it has a command
+        id and `computer.commands` went out). A brain-side refusal, stale
+        rejection or stop never reaches it; local backends have no client."""
+        s = getattr(self.executor, "s", None)
+        cmd_id = timing.extra.get("cmd_id")
+        if s is None or cmd_id is None:
+            return True
+        return getattr(s, "sent_cmd_id", None) == cmd_id
 
     def _not_run(self, cmd: Command) -> None:
         """A line that did not run (refused, skipped, denied or failed) was
@@ -1191,6 +1525,16 @@ class Brain:
         moved focus, so the next turn plans and gates with current focus."""
         return None
 
+    async def _fresh_front(self, turn: int) -> None:
+        """Wait (bounded) for the client's next state report after a line
+        that opened the app or browser the user named, so the next turn's
+        context and target check see whether it came to the front."""
+        return None
+
+    def _front_reported_after(self, t: float) -> bool:
+        """True when the client sent a client.state after time `t` (monotonic)."""
+        return False
+
     def _frame_predates_last_action(self, frame: Frame) -> bool:
         """True when no frame has arrived since before the last successful
         mutating line: the screenshot cannot show that line's effect yet."""
@@ -1312,7 +1656,19 @@ class Brain:
             hit = None
         if not keeps_app(cmd, hit, focus_before, held, self.clicks_keep_app()):
             self._plan_app = None
-        return {"targets": targets, "held": held, "app": app}
+        plan = {"targets": targets, "held": held, "app": app}
+        if self._send_context is not None and self._assess_takes_send_context():
+            plan["send_context"] = self._send_context
+        return plan
+
+    def _assess_takes_send_context(self) -> bool:
+        """Keep older monkeypatched assess() signatures working: only pass the
+        explicit-send context when the gate's assess() accepts it."""
+        try:
+            params = inspect.signature(self.gate.assess).parameters.values()
+        except (TypeError, ValueError):
+            return False
+        return any(p.name == "send_context" or p.kind == inspect.Parameter.VAR_KEYWORD for p in params)
 
     async def _let_go_before_exit(self, why: str) -> None:
         """A run is ending (done, early done, max turns, timeout, an
@@ -1669,6 +2025,9 @@ class Brain:
                 assessment.cancel()
             return
         self._turn_verbs.add(cmd.verb)
+        if cmd.verb in STEP_VERBS:
+            timing.extra["step"] = {"verb": cmd.verb, "action": action_label(cmd), "rung": rung_of(cmd)}
+            self._last_step_info = {**timing.extra["step"], "ok": False}
         if self.refuses(cmd):
             self._refuse(cmd, timing, assessment)
             return
@@ -1676,7 +2035,13 @@ class Brain:
             return
         if "stroke_checked" not in timing.extra and self.skips_past_stroke_limit(cmd, timing, assessment):
             return
-        if cmd.verb in MUTATING and self._repeats(cmd):
+        step_blocked = False
+        if cmd.verb in MUTATING:
+            step_blocked = self._step_blocked(cmd)
+            repeated = self._repeats(cmd)
+        else:
+            repeated = False
+        if repeated or step_blocked:
             self._not_run(cmd)
             if assessment is not None:
                 assessment.cancel()
@@ -1685,10 +2050,19 @@ class Brain:
             timing.dispatched_t = self.clock.now()
             timing.extra["verdict"] = "deny"
             timing.extra["repeat_skipped"] = True
+            if step_blocked:
+                timing.extra["step_blocked"] = True
             self._repeat_blocked.append("type [redacted]" if cmd.verb in ("type", "el_type") else cmd.as_written)
             self.confirmed.append(f"{cmd.as_written} (skipped: the same action already ran in the last two turns)")
             self.print(f"  SKIPPED {cmd.raw}: repeated")
-            self._log("repeat_skipped", line=cmd.raw)
+            self._log("repeat_skipped", line=cmd.raw, step_blocked=step_blocked)
+            if step_blocked:
+                self._record_action_failure(cmd, "repeated action: third identical attempt blocked")
+                self.feedback.append(
+                    f"{action_label(cmd)} was skipped: it already failed twice at the same target, so a third "
+                    "identical attempt is not allowed. Change method (use an element like press #N or type #N, "
+                    "the keyboard, or another control), or use say to escalate."
+                )
             self._finish_timing(timing)
             return
         if cmd.verb == "open" and (key := link_key(cmd.args["text"])) and key in self._opened_links:
@@ -1706,6 +2080,7 @@ class Brain:
                     f"{cmd.as_written} was skipped: you already opened that link in this task. Do not open it "
                     "again; look at the current screenshot, wait for the page to load, or use the page's own controls."
                 )
+                self._record_action_failure(cmd, "already opened that link")
                 self.print(f"  SKIPPED {cmd.raw}: link already opened")
                 self._log("duplicate_open_skipped", line=cmd.raw)
                 self._finish_timing(timing)
@@ -1837,7 +2212,7 @@ class Brain:
                     self._skip_stopped(cmd, timing, held)
                     return
         timing.dispatched_t = res.posted_t if res.posted_t is not None else self.clock.now()
-        if moves_focus(cmd):
+        if may_move_focus(cmd, res.error, self._posted_to_client(timing)):
             self._note_focus_moved()
             self._focus_moved_turn = timing.turn
         if res.error is None:
@@ -1858,6 +2233,11 @@ class Brain:
                 self._last_mutating_cmd, self._changes_at_mutation = cmd, changes0
                 self._seq_at_mutation = seq0
                 self._last_posted_client_t = res.posted_client_t
+                step = {"verb": cmd.verb, "action": action_label(cmd), "rung": rung_of(cmd)}
+                timing.extra["step"] = step
+                self._executed_steps.append(step)
+                if self._last_step_info is not None:
+                    self._last_step_info = {**step, "ok": True}
             else:
                 # A mutating line that did not run (client refusal or failure)
                 # is not progress: a later standalone `done` with nothing
@@ -1866,8 +2246,16 @@ class Brain:
                 # last successful action's tracking is left untouched (#263).
                 self._no_change_pending = True
                 self._failed_mark = (changes0, seq0)
+                code = res.error.split(":", 1)[0].strip() if isinstance(res.error, str) else ""
+                self._record_action_failure(
+                    cmd,
+                    f"{cmd.verb} failed: {res.error}",
+                    retry_block=code not in CLIENT_REFUSAL_CODES,
+                )
         elif res.error is None and cmd.verb in ("answer", "el_answer"):
             self._answer_shown = True
+        elif res.error is None and self._last_step_info is not None:
+            self._last_step_info = {**self._last_step_info, "ok": True}
         status = "ok" if res.error is None else f"error: {res.error}"
         if self.cfg.dry_run and res.events:
             status = "ok, simulated"
@@ -1880,11 +2268,23 @@ class Brain:
         if cmd.verb == "open" and res.error is None:
             # A URL names a resource, not the browser or mail app that handles it.
             key = link_key(cmd.args["text"])
+            browser = cmd.args.get("browser")
             if key is not None:
                 self._opened = None
                 self._opened_links[key] = timing.turn
+                if browser:
+                    # Drive opens the link in the named browser and brings it
+                    # front: done must wait until that browser is in front.
+                    self._opened = res.opened_app or browser
             else:
                 self._opened = res.opened_app or cmd.args["text"]
+            if self._named_target is not None and self._open_reaches_target(cmd):
+                self._target_opened = True
+                self._target_opened_t = time.monotonic()
+                self._target_opened_turn = timing.turn
+                cmd_id = timing.extra.get("cmd_id")
+                if isinstance(cmd_id, str) and cmd_id.startswith("c_") and cmd_id[2:].isdigit():
+                    self._target_opened_serial = int(cmd_id[2:])
             if self.cfg.background and res.opened_kind == "app":
                 # Background never brings an app forward, so the next
                 # screenshot still shows the old app in front. Without this a
@@ -1902,6 +2302,11 @@ class Brain:
             if cmd.verb in draw.ALL_DRAW_VERBS:
                 self.draw_budget.release(cmd)  # not on screen: its kept slot is free
             self.feedback.append(f"{cmd.as_written} failed: {res.error}")
+            if cmd.verb in MUTATING:
+                self.feedback.append(
+                    "Do not repeat that action: re-observe the screen first (press escape to dismiss any dialog "
+                    "or menu), then change method or use say to escalate."
+                )
             self._stop_on_refused(cmd, f"{cmd.verb} failed: {res.error}")
         self._finish_timing(timing)
 
@@ -2107,6 +2512,7 @@ class Brain:
     async def _turn(self, turn: int) -> tuple[int, bool]:
         """Run one planner turn. Returns (#commands, stopped_early)."""
         await self._fresh_focus(turn)
+        await self._fresh_front(turn)
         if self._stopping():
             return 0, True
         frames = self.ring.latest(self.cfg.frames_per_turn)
@@ -2116,6 +2522,7 @@ class Brain:
         # after the frame); none when the client sends no tables or its newest
         # one is for another frame size.
         self.table = await self.elements.wait_for(frame.seq, frame.width, frame.height) if self.elements else None
+        self._send_context = self._build_send_context()
         # A new turn: lines that move focus have run, and client_focus() reads
         # their time against the client's reports instead.
         self._client_stale = False
@@ -2143,12 +2550,16 @@ class Brain:
             )
         cursor_px = self._cursor_px(frame)
         a = self.tasks.get(self.note_task_id) if self.note_task_id is not None else self.tasks.active()
+        if (note := self._target_open_note()) is not None and note not in self.feedback:
+            self.feedback.append(note)
         feedback = list(self.feedback)
         if self._frame_predates_last_action(frame):
             feedback.append(STALE_FRAME_NOTE)
+        front = self.frontmost_app()
         parts = dict(
             task=self.task,
             frame=frame,
+            front_app=front,
             turn=turn,
             max_turns=self.cfg.max_turns,
             held=self.executor.held.describe(),
@@ -2164,7 +2575,7 @@ class Brain:
             elements=table.lines(self.space) if table else None,
             elements_truncated=bool(table and table.truncated),
             guide=self.cfg.guide,
-            app_notes=self.app_notes.for_app(self.notes_app()) if self.app_notes else None,
+            app_notes=self.app_notes.for_app(self.notes_app(front)) if self.app_notes else None,
         )
         context = build_context(**parts)
         # Private hints (the user's memory) and per-app notes reach the model but never the run log.
@@ -2438,9 +2849,25 @@ class Brain:
         else:
             self._repeat_streak = 0
         self._prev_actions = list(acts)
+        if self._failed_streak >= self.cfg.max_failed_actions:
+            last = self._last_failure or {}
+            where = f": {last.get('action')} [{last.get('rung')}]" if last.get("action") else ""
+            result.status = "stuck"
+            result.error = (
+                f"stopped after {self._failed_streak} actions in a row failed or showed no visible change{where}; "
+                "the screen is not reacting to these actions, so the task stopped instead of spinning "
+                "(the latest screenshot is the evidence)"
+            )[:300]
+            self.print(f"stopped: {result.error}")
+            self._log("failed_actions_cap", count=self._failed_streak)
+            return True
         if len(self._repeat_blocked) == len(acts):
             result.status = "stuck"
-            result.error = ("skipped a third attempt at the same actions: " + "; ".join(self._repeat_blocked))[:300]
+            result.error = (
+                "skipped a third attempt at the same actions: "
+                + "; ".join(self._repeat_blocked)
+                + " (retry 3 forbidden; see the latest screenshot)"
+            )[:300]
             return True
         if self._repeat_streak == 1:
             self.feedback.append(
@@ -2562,6 +2989,10 @@ class Brain:
             if changed is not None or moved or self._moved_since_failure():
                 self._no_change_pending = False
                 self._failed_mark = None
+                if not self._settle_failed:
+                    self._reset_action_failures()
+                if self._last_mutating_cmd is not None:
+                    self._screen_changed = True
             elif self._last_mutating_cmd is not None:
                 cmd = self._last_mutating_cmd
                 if cmd.verb == "press" and "return" in cmd.args.get("keys", []):
@@ -2570,19 +3001,24 @@ class Brain:
                         f"No visible screen change after {cmd.as_written}. "
                         "In web browsers or background mode, Return may not submit the form: "
                         "try clicking the Search or Submit button or focusing the field first. "
-                        "If the page is still loading, wait briefly and look again instead of repeating."
+                        "If the page is still loading, wait briefly and look again instead of repeating. "
+                        "If a dialog or menu opened, press escape to dismiss it and re-observe before acting."
                     )
                 elif cmd.verb in ("click", "double", "el_press"):
                     no_change = True
                     self.feedback.append(
                         f"No visible screen change after {cmd.as_written}. "
-                        "Verify the target position or try a different control."
+                        "Verify the target position or try a different control. "
+                        "Do not click the same spot again: re-observe, press escape if a dialog or menu opened, "
+                        "and change method (click #N on the element, or use the keyboard)."
                     )
                 elif cmd.verb == "open":
                     # An acknowledged open is progress even when the frame does
                     # not change (Background never brings the app forward).
                     self._no_change_pending = False
                     self._failed_mark = None
+                    if not self._settle_failed:
+                        self._reset_action_failures()
                     if not self.cfg.background:
                         # Opening is an acknowledgement from the app, not a screen
                         # effect to judge done by: a page may still be loading or
@@ -2591,11 +3027,14 @@ class Brain:
                         self.feedback.append(
                             f"No visible screen change yet after {cmd.as_written}. The app or page may still be "
                             "loading: wait briefly and look at the next screenshot before trying another way, and "
-                            "do not open the same link again."
+                            "do not open the same link again. If a popup or dialog is blocking the page, press "
+                            "escape to dismiss it and look again."
                         )
                 if no_change:
                     self._no_change_pending = True
+                    self._record_action_failure(cmd, f"No visible screen change after {action_label(cmd)}")
             self._last_mutating_cmd = None
+            self._settle_failed = False
         return no_change
 
     async def screen_moved(self) -> bool | None:
@@ -2680,6 +3119,98 @@ class Brain:
         """The frontmost app's name, when the client reports it (None: unknown)."""
         return None
 
+    def _open_reaches_target(self, cmd: Command) -> bool:
+        """True when a successful `open` line opens or switches to the app or
+        browser the user named for this task."""
+        target = self._named_target
+        if target is None:
+            return False
+        kind, name = target
+        if kind == "browser":
+            return cmd.args.get("browser") == name
+        text = cmd.args.get("text") or ""
+        if cmd.args.get("browser"):
+            return False
+        return named_target_matches(target, text)
+
+    def _target_open_example(self, target: tuple[str, str]) -> str:
+        kind, name = target
+        if kind == "browser":
+            url = named_site_url(self.task)
+            return f'open "{url}" in {name}' if url else f'open "<the site URL>" in {name}'
+        return f'open "{name}"'
+
+    def _off_target(self, cmd: Command) -> str | None:
+        """Why this action must not run: the user named an app or browser and
+        a different app is in front (Drive and Private Drive act on the front
+        app). None when no target was named, the target is in front, the
+        client does not report the front app, or no line has opened the target
+        yet in a way the client could have reported back."""
+        target = self._named_target
+        if target is None or cmd.verb not in TARGET_GUARDED_VERBS:
+            return None
+        if self.cfg.dry_run or self.cfg.background or self.cfg.guide or self.cfg.private_drive:
+            return None
+        front = self.frontmost_app()
+        if not front or named_target_matches(target, front):
+            return None
+        if self._target_opened and not self._front_reported_after(self._target_opened_t):
+            # The open just succeeded; the client may not have reported its
+            # new front app yet (and test clients may never report one).
+            return None
+        display = target_display(target)
+        state = (
+            f'the frontmost app is still "{plain_note(front)}" after opening it'
+            if self._target_opened
+            else f'the frontmost app is "{plain_note(front)}"'
+        )
+        how = self._target_open_example(target)
+        return (
+            f"{cmd.as_written} did not run: the user asked for {display}, but {state}. "
+            f"First write {how}, end the turn, and check the next screenshot that {display} is in front "
+            "before clicking or typing in it. Never click or type in another app's window just because it is in front."
+        )
+
+    def _refuse_off_target(self, cmd: Command, timing: ActionTiming, assessment: asyncio.Task | None, why: str) -> None:
+        self._not_run(cmd)
+        if assessment is not None:
+            assessment.cancel()
+        if cmd.verb == "hold":
+            self._hold_points.pop(id(cmd), None)
+            self._planned_held.discard(cmd.args.get("key"))
+        timing.dispatched_t = self.clock.now()
+        timing.extra["verdict"] = "deny"
+        timing.extra["skipped"] = "off_target"
+        if cmd.verb in MUTATING:
+            self._no_change_pending = True
+            self._failed_mark = (getattr(self.ring, "changes", None), getattr(self.ring, "seq", None))
+        self._refused_turn = True
+        self.confirmed.append(f"{cmd.as_written} (refused: not the app the user named)")
+        self.feedback.append(why)
+        self.print(f"  REFUSED {cmd.raw}: not the app the user named")
+        self._log("target_refused", line=cmd.raw)
+        self._finish_timing(timing)
+
+    def _target_open_note(self) -> str | None:
+        """After the named target was opened, a fresh report naming another
+        app in front: tell the planner not to act in that app."""
+        target = self._named_target
+        if target is None or not self._target_opened:
+            return None
+        if self.cfg.dry_run or self.cfg.background or self.cfg.guide or self.cfg.private_drive:
+            return None
+        if not self._front_reported_after(self._target_opened_t):
+            return None
+        front = self.frontmost_app()
+        if not front or named_target_matches(target, front):
+            return None
+        display = target_display(target)
+        return (
+            f'You opened {display}, but the frontmost app is "{plain_note(front)}", not {display}. '
+            f"Do not click or type in that window; bring {display} to the front (write "
+            f"{self._target_open_example(target)}) and check the next screenshot, or say what failed."
+        )
+
     def clicks_keep_app(self) -> bool:
         """A click cannot move where keys go (`keeps_app`). Never here: the
         CLI's clicks are system-wide and its keys go to the app in front, so a
@@ -2703,9 +3234,9 @@ class Brain:
             return None
         return bundles.pop() if len(bundles) == 1 and None not in bundles else None
 
-    def notes_app(self) -> str | None:
+    def notes_app(self, front: str | None = None) -> str | None:
         """The app whose notes this turn may see (None: no notes)."""
-        return self.frontmost_app()
+        return front if front is not None else self.frontmost_app()
 
     def _app_check(self) -> str | None:
         """After `open "X"`: why the screen does not show X in front, or None.
@@ -2798,6 +3329,11 @@ class Brain:
     async def _run(self, task: str) -> RunResult:
         task = strip_wake(task)
         self.task = task
+        self._named_target = named_target(task)
+        self._target_opened = False
+        self._target_opened_t = 0.0
+        self._target_opened_turn = 0
+        self._target_opened_serial = 0
         start = self.clock.now()
         if self.tasks.active() is None:
             if self.note_task_id is None:
@@ -2805,14 +3341,22 @@ class Brain:
             else:
                 # Another CLI job may have taken and released the active slot.
                 self.tasks.activate(self.note_task_id)
+        self._reset_action_failures()
+        self._settle_failed = False
+        self._last_failure = None
+        self._last_step_info = None
+        self._executed_steps = []
+        self._screen_changed = False
+        self._send_context = None
+        self._add_playbook_hints(task)
         # The client already said why it cannot send frames (locked screen,
         # sleeping display, no display, Screen Recording off): do not wait or
         # plan on an older frame; name the reason.
         if (why := self._capture_issue()) is not None:
-            return RunResult("error", error=no_frames_error(why))
+            return self._finish_early(RunResult("error", error=no_frames_error(why)))
         first = await self.ring.wait_first(timeout=5.0)
         if first is None:
-            return RunResult("error", error=no_frames_error(self._capture_issue()))
+            return self._finish_early(RunResult("error", error=no_frames_error(self._capture_issue())))
         utterance = self.transcript[-1] if self.transcript else task
         await self.ground_target(utterance, self.ring.newest() or first)
         result = RunResult("max_turns")
@@ -2865,6 +3409,7 @@ class Brain:
             self._turn_strokes = self._stroke_points = 0
             self._stroke_capped = False
             self._turn_verbs = set()
+            self._settle_failed = False
             self._turn_actions, self._repeat_blocked = [], []
             changes0 = getattr(self.ring, "changes", None)
             self._model_failed = False
@@ -3128,6 +3673,20 @@ class Brain:
         if released:
             self.print(f"released held input: {' '.join(e.describe() for e in released)}")
         result.timings = self.timings
+        app = await self._current_app_name()
+        result.report = build_report(
+            status=result.status,
+            summary=result.summary,
+            error=result.error,
+            verified_p=result.verified_p,
+            timings=self.timings,
+            turns=turn,
+            dry_run=self.cfg.dry_run,
+            app=app,
+            screen_changed=self._screen_changed,
+        )
+        self._store_outcome(result, app)
+        self._send_context = None
         for t in self.timings:
             self._log("timing", **t.to_dict())
         self._log(

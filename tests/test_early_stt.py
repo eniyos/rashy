@@ -36,7 +36,7 @@ def tone(ms, dbfs, rate=RATE, hz=200):
 class CountingSTT:
     name = "fake:counting"
 
-    def __init__(self, text="search for jev", delay=0.0, fail=False):
+    def __init__(self, text="find jev on the page", delay=0.0, fail=False):
         self.text, self.delay, self.fail = text, delay, fail
         self.calls: list[int] = []
 
@@ -66,7 +66,7 @@ def test_pause_then_release_uses_the_early_transcript():
         speech = voiced(600)
         feed_all(early, speech, quiet(400))
         assert early.stats.started == 1
-        assert await early.take() == "search for jev"
+        assert await early.take() == "find jev on the page"
         # Transcribed once, as soon as the pause was long enough: the speech
         # and the 250 ms of quiet that showed the pause, not the rest.
         assert len(stt.calls) == 1
@@ -114,7 +114,7 @@ def test_the_fan_alone_after_the_pause_keeps_the_early_transcript():
         early = EarlyTranscriber(stt, RATE)
         fan = lambda ms: tone(ms, -48, hz=120)  # noqa: E731
         feed_all(early, fan(1000), tone(800, -30), fan(900))
-        assert await early.take() == "search for jev"
+        assert await early.take() == "find jev on the page"
         assert len(stt.calls) == 1
 
     asyncio.run(run())
@@ -137,7 +137,7 @@ def test_a_second_pause_starts_a_new_early_run():
         await asyncio.sleep(0.01)  # the first run finishes
         feed_all(early, voiced(400), quiet(300))
         assert early.stats.started == 2
-        assert await early.take() == "search for jev"
+        assert await early.take() == "find jev on the page"
 
     asyncio.run(run())
 
@@ -211,7 +211,7 @@ def test_push_to_talk_is_transcribed_once_when_the_release_comes_after_a_pause(m
                     seq += 1
             await asyncio.sleep(0.1)  # the early run finishes before the keys are released
             await send(ws, "input.audio.end")
-            await until(ws, "task.updated", title="search for jev")
+            await until(ws, "task.updated", title="find jev on the page")
 
     asyncio.run(run())
     assert len(stt.calls) == 1, stt.calls
@@ -232,7 +232,7 @@ def test_push_to_talk_that_continues_after_a_pause_is_transcribed_in_full(monkey
                     await ws.send(HEADER.pack(2, 0, seq) + chunk[i : i + 960])
                     seq += 1
             await send(ws, "input.audio.end")
-            await until(ws, "task.updated", title="search for jev")
+            await until(ws, "task.updated", title="find jev on the page")
             return total
 
     total = asyncio.run(run())
@@ -253,7 +253,7 @@ def test_early_transcription_is_off_for_cloud_speech_by_default(monkeypatch):
                     await ws.send(HEADER.pack(2, 0, seq) + chunk[i : i + 960])
                     seq += 1
             await send(ws, "input.audio.end")
-            await until(ws, "task.updated", title="search for jev")
+            await until(ws, "task.updated", title="find jev on the page")
 
     asyncio.run(run())
     assert len(stt.calls) == 1 and stt.calls[0] == len(voiced(500)) + len(quiet(400))
@@ -275,7 +275,7 @@ def test_voice_pipeline_transcribes_the_final_during_the_hangover():
         return stt, finals
 
     stt, finals = asyncio.run(run())
-    assert finals == ["search for jev"]
+    assert finals == ["find jev on the page"]
     # One run, started in the pause before the VAD's 500 ms hangover closed
     # the utterance; the final did not transcribe again.
     assert len(stt.calls) == 1, stt.calls

@@ -200,3 +200,71 @@ def test_instant_case_is_deterministic(default_browser):
     assert a["status"] == b["status"] == "PASS"
     assert a["mac"]["lines"] == b["mac"]["lines"]
     assert a["outcome"]["state"] == b["outcome"]["state"] == "done"
+
+
+def test_headless_mac_media_keys_drive_music_state():
+    """Wave 12: `media pause|playpause|next|previous` is a system transport
+    key; the simulated Mac pauses/resumes/skips the playing track and refuses
+    unknown actions."""
+    from headless_mac import HeadlessMac
+
+    mac = HeadlessMac(front="Music", mode="drive", running=("Music",))
+    mac.music.results = ["Song 1", "Song 2", "Song 3"]
+    mac.music.playing = "Song 1"
+    ok, err, observed = mac.run("media pause")
+    assert ok and err is None and observed == {"via": "media", "media": "pause"}
+    assert mac.music.paused == "Song 1" and mac.music.playing == ""
+    assert mac.run("media playpause")[0] and mac.music.playing == "Song 1" and mac.music.paused == ""
+    assert mac.run("media next")[0] and mac.music.playing == "Song 2"
+    assert mac.run("media previous")[0] and mac.music.playing == "Song 1"
+    ok, err, _ = mac.run("media jump")
+    assert not ok and "media needs" in err
+    assert mac.media_keys == ["pause", "playpause", "next", "previous"]
+
+
+def test_headless_mac_reopening_a_closed_tab_and_scheme_routing():
+    """Wave 12: messaging links route to their handler, bad schemes are
+    refused, and cmd+w / cmd+shift+t move a tab on and off the closed stack."""
+    from headless_mac import HeadlessMac
+
+    mac = HeadlessMac(
+        front="Safari", mode="background", running=("Safari",), start_url="https://example.com/a", start_tabs=2
+    )
+    # Keys go to the browser in front until another app is opened.
+    assert len(mac.tabs["Safari"]) == 2
+    assert mac.run("press cmd+w")[0] and len(mac.tabs["Safari"]) == 1
+    assert mac.run("press cmd+shift+t")[0] and len(mac.tabs["Safari"]) == 2
+    assert mac.run('open "https://wa.me/919876543210?text=hi+there"')[0]
+    assert ("Brave Browser", "https://wa.me/919876543210?text=hi+there") in mac.navigations
+    for line, url, handler in [
+        ('open "tg://resolve?domain=durov"', "tg://resolve?domain=durov", "Telegram"),
+        ('open "imessage://+15551234567"', "imessage://+15551234567", "Messages"),
+        ('open "sms:+15551234567"', "sms:+15551234567", "Messages"),
+        ('open "mailto:a@example.com?subject=Hi"', "mailto:a@example.com?subject=Hi", "Mail"),
+    ]:
+        ok, err, observed = mac.run(line)
+        assert ok and err is None, (line, err)
+        assert f"url:{url}" in mac.opens and mac.key_target == handler
+        assert observed["open"] == ("draft" if url.startswith("mailto:") else "url")
+    for bad in (
+        'open "tg://resolve?domain=abc"',
+        'open "sms:12345"',
+        'open "imessage://bad address"',
+        'open "javascript:alert(1)"',
+    ):
+        ok, err, _ = mac.run(bad)
+        assert not ok and err in ("open_invalid_url", "open_scheme_refused"), (bad, err)
+
+
+def test_headless_mac_open_running_app_in_drive_does_not_relaunch():
+    """Wave 12: a Drive open of a running app brings it to the front and does
+    not count as a launch; opening a stopped app does."""
+    from headless_mac import HeadlessMac
+
+    running = HeadlessMac(front="Finder", mode="drive", running=("Notes",))
+    ok, err, observed = running.run('open "Notes"')
+    assert ok and err is None and running.front == "Notes"
+    assert running.launched == [] and running.opens == ["Notes"] and observed.get("frontmost") == "true"
+    stopped = HeadlessMac(front="Finder", mode="drive")
+    assert stopped.run('open "Notes"')[0]
+    assert stopped.launched == ["Notes"] and stopped.front == "Notes"

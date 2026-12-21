@@ -206,7 +206,12 @@ def test_spoken_playback_task_reports_unconfirmed_return_after_a_click(monkeypat
     async def run():
         async with client("drive", platform="macos", drive_consent=True) as (ws, s):
             s.cfg.provider = "openrouter:test/planner"
-            await send(ws, "input.text.append", text="Open YouTube and play Tamil songs", spoken=True)
+            await send(
+                ws,
+                "input.text.append",
+                text="Open YouTube, search for Tamil songs and play the first result",
+                spoken=True,
+            )
             first = (await until(ws, "computer.commands"))["cmds"][0]
             assert first["line"] == "click 10 10"
             await ack(ws, first)

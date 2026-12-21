@@ -121,6 +121,11 @@ BROWSER_KEY_TO_APP = {
 }
 INSTALLED_BROWSERS = {"brave": "Brave Browser", "chrome": "Google Chrome", "safari": "Safari"}
 BROWSER_APPS = frozenset(INSTALLED_BROWSERS.values())
+# Non-web links open in their own app, as NSWorkspace routes them on macOS.
+SCHEME_HANDLERS = {"mailto": "Mail", "tg": "Telegram", "sms": "Messages", "imessage": "Messages"}
+TG_LINK = re.compile(r"^tg://resolve\?domain=[A-Za-z][A-Za-z0-9_]{4,31}$")
+SMS_LINK = re.compile(r"^sms:\+?[0-9]{6,15}$")
+IMESSAGE_LINK = re.compile(r"^imessage://(?:\+?[0-9]{6,15}|[^@/:,;?&%]+@[\w.-]+)$")
 FOLDERS = {
     "home": "",
     "home folder": "",
@@ -316,6 +321,9 @@ class HeadlessMac:
         self.key_target: str | None = None
         self.background_opened: str | None = None
         self.tabs: dict[str, list[Tab]] = {b: [] for b in BROWSER_APPS}
+        self.closed_tabs: dict[str, list[Tab]] = {b: [] for b in BROWSER_APPS}
+        self.media_keys: list[str] = []
+        self.launched: list[str] = []
         if front in BROWSER_APPS and (start_url or start_tabs):
             for _ in range(max(1, start_tabs)):
                 self.tabs[front].append(Tab())
@@ -382,6 +390,13 @@ class HeadlessMac:
                 if u.path.startswith("/results"):
                     q = (parse_qs(u.query).get("search_query") or [""])[0]
                 tab.title = f"YouTube: {q}" if q else "YouTube"
+                if q:
+                    tab.search_query = q
+                    tab.results = _youtube_results(q)
+            elif host == "music.youtube.com":
+                if u.path.startswith("/search"):
+                    q = (parse_qs(u.query).get("q") or [""])[0]
+                tab.title = f"YouTube Music: {q}" if q else "YouTube Music"
                 if q:
                     tab.search_query = q
                     tab.results = _youtube_results(q)
@@ -550,6 +565,17 @@ class HeadlessMac:
                 return self._type(rest)
             if verb == "press":
                 return self._press(rest)
+            if verb == "media":
+                action = rest.strip().lower()
+                if action not in ("play", "pause", "playpause", "next", "previous"):
+                    return (
+                        False,
+                        "bad_command: media needs one of: play, pause, playpause, next, previous",
+                        {"via": "none"},
+                    )
+                self.media_keys.append(action)
+                self._apply_media(action)
+                return True, None, {"via": "media", "media": action}
             if verb in ("click", "double"):
                 return self._click(line, verb, rest)
             if verb == "drag":
@@ -611,8 +637,14 @@ class HeadlessMac:
         is_url = bool(re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:", name))
         if is_url:
             scheme = name.split(":", 1)[0].lower()
-            if scheme not in ("http", "https", "mailto"):
+            if scheme not in ("http", "https", "mailto", "tg", "sms", "imessage"):
                 return False, "open_scheme_refused", {"via": "none"}
+            if scheme == "tg" and not TG_LINK.fullmatch(name):
+                return False, "open_invalid_url", {"via": "none"}
+            if scheme == "sms" and not SMS_LINK.fullmatch(name):
+                return False, "open_invalid_url", {"via": "none"}
+            if scheme == "imessage" and not IMESSAGE_LINK.fullmatch(name):
+                return False, "open_invalid_url", {"via": "none"}
             if requested is not None:
                 if scheme not in ("http", "https"):
                     return False, "open_browser_requires_web_link", {"via": "none"}
@@ -620,10 +652,10 @@ class HeadlessMac:
                 if not browser:
                     return False, f"open_browser_not_found: {requested} isn't installed", {"via": "none"}
                 app = browser
-            else:
+            elif scheme in ("http", "https"):
                 app = self.default_browser
-            if requested is None and scheme == "mailto":
-                app = "Mail"
+            else:
+                app = SCHEME_HANDLERS[scheme]
             self.running.add(app)
             if app in BROWSER_APPS:
                 self._navigate(app, name, new_tab=True)
@@ -634,7 +666,11 @@ class HeadlessMac:
             else:
                 self.background_opened = app
             self.opens.append(f"url:{name}")
-            observed = {"via": "workspace", "open": "url", "frontmost": "true" if self.mode == "drive" else "false"}
+            observed = {
+                "via": "workspace",
+                "open": "draft" if scheme == "mailto" else "url",
+                "frontmost": "true" if self.mode == "drive" else "false",
+            }
             return True, None, observed
         if requested is not None:
             return False, "open_browser_requires_web_link", {"via": "none"}
@@ -651,7 +687,9 @@ class HeadlessMac:
         # Music.app when installed, as ApplicationNames.resolve does).
         app = self._resolve_app(name)
         if app is not None:
-            self.running.add(app)
+            if app not in self.running:
+                self.running.add(app)
+                self.launched.append(app)
             if app in BROWSER_APPS:
                 self._browser(app)
             self.key_target = app
@@ -666,6 +704,27 @@ class HeadlessMac:
         if folder is not None:
             return self._open_folder(folder)
         return False, "open_not_found", {"via": "none"}
+
+    def _apply_media(self, action: str) -> None:
+        """A system media key acts on what is playing (Music here)."""
+        m = self.music
+        if action == "pause" and m.playing:
+            m.paused, m.playing = m.playing, ""
+        elif action == "play":
+            if m.paused:
+                m.playing, m.paused = m.paused, ""
+            elif m.results and not m.playing:
+                m.playing = m.results[0]
+        elif action == "playpause":
+            if m.playing:
+                m.paused, m.playing = m.playing, ""
+            elif m.paused:
+                m.playing, m.paused = m.paused, ""
+            elif m.results:
+                m.playing = m.results[0]
+        elif action in ("next", "previous") and m.playing and m.results:
+            i = m.results.index(m.playing) if m.playing in m.results else 0
+            m.playing = m.results[(i + (1 if action == "next" else -1)) % len(m.results)]
 
     def _type(self, rest: str) -> tuple[bool, str | None, dict]:
         try:
@@ -743,10 +802,16 @@ class HeadlessMac:
             if keyset == {"cmd", "w"}:
                 tabs = self._browser(app)
                 if len(tabs) > 1:
-                    tabs.pop()
+                    self.closed_tabs[app].append(tabs.pop())
                 else:
                     tabs.clear()
                 return True, None, {"via": via, "closed": "tab"}
+            if keyset == {"cmd", "shift", "t"}:
+                tabs = self._browser(app)
+                if self.closed_tabs[app]:
+                    tabs.append(self.closed_tabs[app].pop())
+                    return True, None, {"via": via, "reopened": "tab"}
+                return True, None, {"via": via}
             if keyset == {"cmd", "q"}:
                 self.running.discard(app)
                 self.tabs[app] = []
