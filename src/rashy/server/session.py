@@ -23,7 +23,7 @@ from ..audio.early import EarlyTranscriber, early_enabled
 from ..audio.stt import AudioTooLong, MissingSTTKey, SpeechOff, make_stt, voice_stays_local
 from ..audio.utterance import clean_transcript, heard_speech, is_stop, strip_wake
 from ..brain import BrainConfig
-from ..brain.loop import REFUSED_STUCK, capture_issue_text
+from ..brain.loop import REFUSED_STUCK, capture_issue_text, no_frames_error
 from ..brain.prompt import BACKGROUND_HINT
 from ..commands import PIXELS
 from ..config import split_spec
@@ -1442,7 +1442,7 @@ class Session:
                 if (why := self.capture_issue_message()) is not None:
                     raise instant.InstantError(why)
                 if frame is None:
-                    raise instant.InstantError("No screen frame yet: Rashy needs Screen Recording to act.")
+                    raise instant.InstantError(no_frames_error(self.capture_issue()))
                 lines = instant.plan(intent, frame.width, frame.height, self.pointer_px(frame))
                 await self.publish_tasks()
                 await b.raw(lines)
@@ -1819,7 +1819,7 @@ class Session:
                 gate=ChangeGate(self.cfg.change_threshold, self.cfg.heartbeat_s),
             ).start()
         if self.local and op in ("act", "decide") and not await self.ring.wait_first():
-            raise ValueError(self.capture_issue_message() or "no screen frame")
+            raise ValueError(self.capture_issue_message() or no_frames_error())
         if op in ("act", "observe", "decide") and (why := self.capture_issue_message()) is not None:
             # MCP: the app cannot send frames now, so nothing is shown, judged or acted on.
             raise ValueError(why)
@@ -1829,7 +1829,7 @@ class Session:
         match op:
             case "observe":
                 if not await self.ring.wait_first():
-                    raise ValueError(self.capture_issue_message() or "no screen frame")
+                    raise ValueError(self.capture_issue_message() or no_frames_error())
                 await self.fresh()
                 f = self.ring.newest()
                 return dict(

@@ -143,9 +143,6 @@ public enum Theme {
     }
 
     public enum Buddy {
-        public static let size: CGFloat = 28
-        public static let tip = CGPoint(x: 3, y: 3)
-        public static let tipToCenter = CGSize(width: 13, height: 13)
         public static let restOffset = CGSize(width: 24, height: 20)
         public static let breathPeriod: Double = 3.6
         public static func flightDuration(_ d: CGFloat) -> Double { min(max(Double(d) / 900, 0.55), 1.2) / speed.factor }
@@ -169,7 +166,8 @@ public enum Theme {
     }
 }
 
-/// What the Drop shows. One mapping from protocol labels, in one place.
+/// What the companion shows. One mapping from protocol labels, in one place.
+/// The state → cursor-face table lives in `CursorSprite.face(for:)`.
 public enum BuddyState: String, CaseIterable, Sendable {
     case idle, listening, thinking, working, waiting, paused, error, done
 

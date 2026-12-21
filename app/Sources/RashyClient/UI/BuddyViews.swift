@@ -1,8 +1,8 @@
 import AppKit
 import SwiftUI
 
-/// The Drop: a circle (r 9, centre 16,16 in a 28 pt box) with a tangent point
-/// at (3, 3), which is the hotspot.
+/// The Drop's old silhouette, kept only as the app shell's brand mark
+/// (`DropMark`). The on-screen companion is `CursorSpriteView`.
 public struct DropShape: Shape {
     public init() {}
     public func path(in rect: CGRect) -> Path {
@@ -20,32 +20,9 @@ public struct DropShape: Shape {
     }
 }
 
-/// Inner glyph: pause bars, check or "!".
-struct BuddyGlyph: View {
-    let state: BuddyState
-    var body: some View {
-        Group {
-            switch state {
-            case .paused, .waiting:
-                HStack(spacing: 2.2) {
-                    RoundedRectangle(cornerRadius: 0.8).frame(width: 2.2, height: 7)
-                    RoundedRectangle(cornerRadius: 0.8).frame(width: 2.2, height: 7)
-                }
-            case .error:
-                Text("!").font(.system(size: 10, weight: .heavy))
-            case .done:
-                Image(systemName: "checkmark").font(.system(size: 7.5, weight: .heavy))
-            default:
-                EmptyView()
-            }
-        }
-        .foregroundStyle(Theme.Palette.onAction)
-        .position(x: 16, y: 16)
-        .transition(.scale.combined(with: .opacity))
-    }
-}
-
-/// The companion body with its state effects. 28 x 28, tip at (3, 3).
+/// The companion body with its state effects: the 32 × 32 pixel-art cursor
+/// chosen for `state`, plus voice rings, the done burst and a soft state glow.
+/// The sprite's ANI hotspot is the logical tip (see `CursorSprite`).
 public struct BuddyView: View {
     public let state: BuddyState
     public var micLevel: Double = 0
@@ -63,78 +40,49 @@ public struct BuddyView: View {
 
     var glow: (Color, CGFloat, CGFloat) {
         switch state {
-        case .waiting, .paused: return (Theme.Palette.hold.opacity(0.45), 7, 4)
-        case .error: return (Theme.Palette.cutaway.opacity(0.4), 6, 4)
-        case .working: return (Theme.Palette.canopy.opacity(0.55), 10, 6)
-        default: return (Theme.Palette.canopy.opacity(0.40), 6, 4)
+        case .waiting, .paused: return (Theme.Palette.hold.opacity(0.40), 6, 3)
+        case .error: return (Theme.Palette.cutaway.opacity(0.40), 6, 3)
+        case .working: return (Theme.Palette.canopy.opacity(0.40), 8, 4)
+        default: return (Theme.Palette.canopy.opacity(0.28), 5, 3)
         }
     }
 
     public var body: some View {
         let reduce = Theme.Motion.reduce
+        let mid = CursorSprite.canvas.width / 2
+        let ring: CGFloat = 30
         ZStack {
             if state == .listening {
                 let lv = micLevel
                 Circle().stroke(Theme.Palette.canopy, lineWidth: 1.6)
-                    .frame(width: 22, height: 22)
-                    .scaleEffect(reduce ? 1.3 : 1 + lv * 0.9)
-                    .opacity(reduce ? 0.2 + lv * 0.5 : 0.55)
-                    .position(x: 16, y: 16)
+                    .frame(width: ring, height: ring)
+                    .scaleEffect(reduce ? 1.1 : 1 + lv * 0.45)
+                    .opacity(reduce ? 0.2 + lv * 0.5 : 0.5)
+                    .position(x: mid, y: mid)
                 if !reduce {
                     Circle().stroke(Theme.Palette.canopy, lineWidth: 1.2)
-                        .frame(width: 22, height: 22)
-                        .scaleEffect(1.3 + lv * 1.3)
-                        .opacity(0.22)
-                        .position(x: 16, y: 16)
+                        .frame(width: ring, height: ring)
+                        .scaleEffect(1.1 + lv * 0.65)
+                        .opacity(0.2)
+                        .position(x: mid, y: mid)
                 }
             }
             if let b = burst, b < 0.6 {
                 Circle().stroke(Theme.Palette.landed, lineWidth: 2)
-                    .frame(width: 22, height: 22)
-                    .scaleEffect(0.6 + 1.6 * (b / 0.6))
+                    .frame(width: ring, height: ring)
+                    .scaleEffect(0.65 + 0.9 * (b / 0.6))
                     .opacity(0.5 * (1 - b / 0.6))
-                    .position(x: 16, y: 16)
+                    .position(x: mid, y: mid)
             }
-            // Two stacked fills so state colour crossfades instead of interpolating gradients.
-            DropShape().fill(Theme.Gradient.body(for: .idle)).opacity(state.usesCanopy ? 1 : 0)
-            DropShape().fill(Theme.Gradient.body(for: state)).opacity(state.usesCanopy ? 0 : 1)
-            if state == .thinking {
-                ShimmerBand(time: time).frame(width: 28, height: 28).clipped().mask(DropShape())
-            }
-            Ellipse().fill(Theme.Palette.white.opacity(0.35)).frame(width: 9, height: 6)
-                .rotationEffect(.degrees(-45)).position(x: 12.5, y: 12.5)
-            if Theme.Accessibility.increaseContrast {
-                DropShape().stroke(Theme.Palette.ink.opacity(0.6), lineWidth: 2.6)
-            }
-            DropShape().stroke(Theme.Palette.white.opacity(0.95), lineWidth: 1.6)
-            BuddyGlyph(state: state)
+            CursorSpriteView(state: state, time: time, reduceMotion: reduce)
         }
-        .frame(width: 28, height: 28)
+        .frame(width: CursorSprite.canvas.width, height: CursorSprite.canvas.height)
         .compositingGroup()
         .shadow(color: glow.0, radius: glow.1, y: glow.2)
-        .scaleEffect(1 + 0.035 * breath, anchor: UnitPoint(x: 16 / 28, y: 16 / 28))
+        // Breathing bobs the sprite; scaling it fractionally would fray pixel edges.
         .offset(y: -1.5 * breath)
         .animation(.easeInOut(duration: Theme.Duration.fast), value: state)
         .accessibilityHidden(true)
-    }
-}
-
-extension BuddyState {
-    var usesCanopy: Bool { !(self == .waiting || self == .paused || self == .error) }
-}
-
-/// A light band sweeping across at 115 degrees every 1.1 s.
-struct ShimmerBand: View {
-    let time: Double
-    var body: some View {
-        let phase: Double = time.truncatingRemainder(dividingBy: 1.1) / 1.1
-        let colors: [Color] = [Color.clear, Theme.Palette.white.opacity(0.8), Theme.Palette.sky.opacity(0.5), Color.clear]
-        let x: CGFloat = -24 + 48 * CGFloat(phase)
-        return LinearGradient(colors: colors, startPoint: .leading, endPoint: .trailing)
-            .frame(width: 14, height: 48)
-            .rotationEffect(.degrees(25))
-            .offset(x: x)
-            .frame(width: 28, height: 28)
     }
 }
 

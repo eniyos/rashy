@@ -344,8 +344,11 @@ public final class ClientSession {
         connection.onOpen = nil
         connection.onClose = nil
         halt(nack: nil)
+        stopCaptureRetryWatch()
+        cancelCaptureResumeCheck()
         appObservers.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0) }
         appObservers.removeAll()
+        removeCaptureRecoveryObservers()
         capturing = true  // no more retries
         capturer?.stop()
         // Electron apps and browsers asked for their accessibility tree go
@@ -420,7 +423,7 @@ public final class ClientSession {
     func newCapturer() -> ScreenCapturer {
         let c = ScreenCapturer(options: configCapture(), clock: clock) { [weak self] f in
             DispatchQueue.main.async {
-                guard let self, !self.screenState().isLocked else { return }  // never send screen content while locked
+                guard let self, !self.stopped, !self.screenState().isLocked else { return }  // never send screen content while locked
                 self.noteScreenFrame()
                 self.sendFrame(f)
             }
@@ -430,7 +433,35 @@ public final class ClientSession {
         return c
     }
 
+    /// Starts one capturer. Replaceable in tests so lock/asleep recovery is
+    /// tested without ScreenCaptureKit.
+    var captureStarter: (ScreenCapturer) async throws -> Void = { try await $0.start() }
+    /// How often a locked or sleeping screen is re-checked while capture is blocked.
+    var captureRetryInterval: TimeInterval = 1.0
+    /// How long a running stream gets to resume frames after unlock/wake before it is restarted.
+    var captureResumeDelay: TimeInterval = 2.0
+    /// Minimum time between restarts of a running-but-stalled capture.
+    var captureRestartCooldown: TimeInterval = 5.0
+    var captureRetryTimer: Timer?
+    var captureResumeCheck: DispatchWorkItem?
+    var captureWorkspaceObservers: [NSObjectProtocol] = []
+    var captureDistributedObservers: [NSObjectProtocol] = []
+    var captureStarting = false
+    var lastCaptureRestartAt: Date?
+
+    deinit {
+        captureRetryTimer?.invalidate()
+        captureResumeCheck?.cancel()
+        appObservers.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0) }
+        captureWorkspaceObservers.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0) }
+        captureDistributedObservers.forEach { DistributedNotificationCenter.default().removeObserver($0) }
+    }
+
     func startCapture() {
+        guard !stopped, config.captureEnabled, !config.blankFrames else { return }
+        // A retry replaces the previous capturer, including one whose start
+        // is still in flight, instead of leaking its stream.
+        capturer?.stop()
         let c = newCapturer()
         c.onLog = { [weak self] m in DispatchQueue.main.async { self?.events.log(m) } }
         c.onHold = { [weak self] why, since in
@@ -453,12 +484,26 @@ public final class ClientSession {
         }
         capturer = c
         capturing = true
+        captureStarting = true
         captureStartedAt = Date()
         captureDenied = false
         captureStartFailure = false
+        cancelCaptureResumeCheck()
+        observeCaptureRecovery()
         Task {
-            do { try await c.start() } catch {
+            do {
+                try await captureStarter(c)
                 await MainActor.run {
+                    guard self.capturer === c, !c.stopped, !self.stopped else {
+                        c.stop()
+                        return
+                    }
+                    self.captureStarting = false
+                }
+            } catch {
+                await MainActor.run {
+                    guard self.capturer === c, !self.stopped else { return }
+                    self.captureStarting = false
                     self.captureStartFailed(c, error: error, permitted: ScreenCapturer.hasPermission)
                 }
             }
@@ -473,9 +518,21 @@ public final class ClientSession {
     func captureStartFailed(_ source: ScreenCapturer, error: Error, permitted: Bool) {
         guard capturer === source, !source.stopped else { return }
         capturing = false
+        captureStarting = false
         captureDenied = !permitted
         captureStartFailure = permitted
         let cause = error as NSError
+        let state = screenState()
+        let screenUnavailable = state.isLocked || state.isAsleep || !state.hasDisplay
+        events.log("capture failed: \(cause.domain) (\(cause.code))")
+        if permitted, screenUnavailable {
+            // The Mac is locked or asleep: capture is expected to fail. Report
+            // that through captureIssue/readiness/frames_unavailable and retry
+            // by itself when the screen is usable again; no misleading
+            // "reconnect" error card that would outlive the lock.
+            startCaptureRetryWatch()
+            return
+        }
         let message: String
         if !permitted {
             message = "Check Screen Recording permission"
@@ -484,12 +541,185 @@ public final class ClientSession {
         } else {
             message = "Screen capture failed. Try reconnecting."
         }
-        events.log("capture failed: \(cause.domain) (\(cause.code))")
         // Launching any app can trigger a retry in Private mode.
         guard lastCaptureFailure != message else { return }
         lastCaptureFailure = message
         overlay?.model.showError(message)
         events.error(ErrorEvent(code: "capture_start", message: message))
+    }
+
+    // MARK: - Recovery after lock/asleep
+
+    /// Observe unlock and wake notifications so a capture that could not
+    /// start (or stalled) while the Mac was locked or asleep recovers by
+    /// itself. Removed in close().
+    func observeCaptureRecovery() {
+        guard config.captureEnabled, !config.blankFrames else { return }
+        if captureWorkspaceObservers.isEmpty {
+            let ws = NSWorkspace.shared.notificationCenter
+            let wake: (Notification) -> Void = { [weak self] _ in
+                DispatchQueue.main.async { self?.captureSystemRecovered(reason: "wake") }
+            }
+            let sleep: (Notification) -> Void = { [weak self] _ in
+                DispatchQueue.main.async { self?.captureSystemSlept() }
+            }
+            captureWorkspaceObservers = [
+                ws.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main, using: wake),
+                ws.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main, using: wake),
+                ws.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main, using: sleep),
+                ws.addObserver(forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main, using: sleep),
+            ]
+        }
+        if captureDistributedObservers.isEmpty {
+            let center = DistributedNotificationCenter.default()
+            let unlock: (Notification) -> Void = { [weak self] _ in
+                DispatchQueue.main.async { self?.captureSystemRecovered(reason: "unlock") }
+            }
+            let lock: (Notification) -> Void = { [weak self] _ in
+                DispatchQueue.main.async { self?.captureSystemSlept() }
+            }
+            captureDistributedObservers = [
+                center.addObserver(forName: Notification.Name("com.apple.screenIsUnlocked"), object: nil, queue: .main, using: unlock),
+                center.addObserver(forName: Notification.Name("com.apple.screenIsLocked"), object: nil, queue: .main, using: lock),
+            ]
+        }
+    }
+
+    func removeCaptureRecoveryObservers() {
+        captureWorkspaceObservers.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0) }
+        captureWorkspaceObservers.removeAll()
+        captureDistributedObservers.forEach { DistributedNotificationCenter.default().removeObserver($0) }
+        captureDistributedObservers.removeAll()
+    }
+
+    /// The screen locked or started sleeping. Drop a pending wake check and
+    /// poll the state until the screen is usable again, in case an unlock or
+    /// wake notification is missed.
+    func captureSystemSlept() {
+        cancelCaptureResumeCheck()
+        guard !stopped, config.captureEnabled, !config.blankFrames, captureStartedAt != nil else { return }
+        startCaptureRetryWatch()
+    }
+
+    /// Unlock, wake, or a poll tick found the screen usable again: start a
+    /// capture that failed to start, or check a running stream that may have
+    /// stalled while locked/asleep.
+    func captureSystemRecovered(reason: String) {
+        recoverCapture(reason: reason, polled: false)
+    }
+
+    /// One poll tick while capture is unavailable or stalled.
+    func captureRecoveryTick() {
+        recoverCapture(reason: "screen available", polled: true)
+    }
+
+    private func recoverCapture(reason: String, polled: Bool) {
+        guard config.captureEnabled, !config.blankFrames, !stopped, captureStartedAt != nil else {
+            stopCaptureRetryWatch()
+            cancelCaptureResumeCheck()
+            return
+        }
+        let state = screenState()
+        if state.isLocked || state.isAsleep || !state.hasDisplay {
+            // Still locked/asleep: never start capture or send pixels; keep
+            // polling for the moment the screen is usable.
+            if !polled { startCaptureRetryWatch() }
+            return
+        }
+        if captureDenied || (!state.canRecord && !InputReadiness.framesSeen(lastFrame: lastScreenFrameAt)) {
+            stopCaptureRetryWatch()
+            return
+        }
+        if !capturing {
+            guard !captureStarting else { return }
+            events.log("capture: retrying after \(reason)")
+            stopCaptureRetryWatch()
+            startCapture()
+            return
+        }
+        if InputReadiness.framesSeen(lastFrame: lastScreenFrameAt) {
+            stopCaptureRetryWatch()
+            cancelCaptureResumeCheck()
+            return
+        }
+        if polled {
+            if captureStalled() { restartStalledCapture(reason: reason) }
+            return
+        }
+        scheduleCaptureResumeCheck(reason: reason)
+    }
+
+    func startCaptureRetryWatch() {
+        guard config.captureEnabled, !config.blankFrames, !stopped, captureRetryTimer == nil else { return }
+        observeCaptureRecovery()
+        captureRetryTimer = Timer.scheduledTimer(withTimeInterval: captureRetryInterval, repeats: true) { [weak self] _ in
+            self?.captureRecoveryTick()
+        }
+    }
+
+    func stopCaptureRetryWatch() {
+        captureRetryTimer?.invalidate()
+        captureRetryTimer = nil
+    }
+
+    /// A running capture has delivered no frame through a whole stall window
+    /// and is past the restart cooldown.
+    func captureStalled(now: Date = Date()) -> Bool {
+        guard let started = captureStartedAt else { return false }
+        let since = max(lastScreenFrameAt ?? started, started)
+        guard now.timeIntervalSince(since) > Self.captureStallAfter else { return false }
+        if let restarted = lastCaptureRestartAt, now.timeIntervalSince(restarted) < captureRestartCooldown { return false }
+        return true
+    }
+
+    func restartStalledCapture(reason: String, force: Bool = false) {
+        guard !stopped, config.captureEnabled, !config.blankFrames, captureStartedAt != nil else { return }
+        guard force || captureStalled() else { return }
+        let now = Date()
+        if let restarted = lastCaptureRestartAt, now.timeIntervalSince(restarted) < captureRestartCooldown { return }
+        lastCaptureRestartAt = now
+        events.log("capture: restarting stalled capture after \(reason)")
+        startCapture()
+    }
+
+    func scheduleCaptureResumeCheck(reason: String) {
+        cancelCaptureResumeCheck()
+        let eventAt = Date()
+        let item = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.captureResumeCheck = nil
+            self.captureResumeCheckFired(eventAt: eventAt, reason: reason)
+        }
+        captureResumeCheck = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + captureResumeDelay, execute: item)
+    }
+
+    func cancelCaptureResumeCheck() {
+        captureResumeCheck?.cancel()
+        captureResumeCheck = nil
+    }
+
+    func captureResumeCheckFired(eventAt: Date, reason: String) {
+        guard config.captureEnabled, !config.blankFrames, !stopped, captureStartedAt != nil else { return }
+        if let last = lastScreenFrameAt, last >= eventAt { return }  // frames resumed on their own
+        let state = screenState()
+        if state.isLocked || state.isAsleep || !state.hasDisplay {
+            startCaptureRetryWatch()
+            return
+        }
+        if captureDenied || (!state.canRecord && !InputReadiness.framesSeen(lastFrame: lastScreenFrameAt)) {
+            stopCaptureRetryWatch()
+            return
+        }
+        if framesHeld != nil { return }
+        if !capturing {
+            guard !captureStarting else { return }
+            events.log("capture: retrying after \(reason)")
+            stopCaptureRetryWatch()
+            startCapture()
+            return
+        }
+        restartStalledCapture(reason: reason, force: true)
     }
 
     /// False when target-app capture refused (app not on screen yet) or the
@@ -1103,6 +1333,10 @@ public final class ClientSession {
     /// Called on the main queue for every captured screen frame.
     public func noteScreenFrame(at date: Date = Date()) {
         lastScreenFrameAt = date
+        captureStartFailure = false
+        captureStarting = false
+        stopCaptureRetryWatch()
+        cancelCaptureResumeCheck()
     }
 
     /// The screen's lock/display/permission state, probed live. Replaceable in tests.
@@ -1112,8 +1346,9 @@ public final class ClientSession {
     var captureStartedAt: Date?
     /// True when macOS refused Screen Recording at capture start.
     var captureDenied = false
-    /// True when capture start failed for a reason other than the screen state
-    /// (Private mode without its target window, or a stream error).
+    /// True when capture start failed for a reason the screen state did not
+    /// explain (Private mode without its target window, or a stream error).
+    /// Reported as `.captureStartFailed` while it stands; retried on unlock/wake.
     var captureStartFailure = false
     /// How long a running capture may deliver no frame before it is reported:
     /// the same window that makes a frame stale proof for readiness.
@@ -1134,8 +1369,9 @@ public final class ClientSession {
             if issue == .screenRecording, InputReadiness.framesSeen(lastFrame: lastScreenFrameAt, now: now) { return nil }
             return issue
         }
-        if framesHeld != nil || captureStartFailure { return nil }
-        let since = lastScreenFrameAt ?? started
+        if captureStartFailure { return .captureStartFailed }
+        if framesHeld != nil { return nil }
+        let since = max(lastScreenFrameAt ?? started, started)  // a fresh start gets its grace
         return now.timeIntervalSince(since) > Self.captureStallAfter ? .framesMissing : nil
     }
 
@@ -1153,11 +1389,23 @@ public final class ClientSession {
 
     func publishState(force: Bool = false) {
         guard mayTalk else { return }
+        let issue = captureIssue()
+        let issueChanged = !captureIssueReported || issue != lastCaptureIssue
+        if let issue {
+            if issue == .screenRecording {
+                stopCaptureRetryWatch()
+            } else if issue != .captureStartFailed {
+                startCaptureRetryWatch()
+            }
+        } else {
+            stopCaptureRetryWatch()
+        }
+        // A capture issue still goes out during a task, so the brain learns
+        // frames are unavailable while it waits.
+        guard !busy || force || issueChanged else { return }
         let front = Apps.frontmost
         let p = Displays.pointer
-        guard !busy || force else { return }
-        let issue = captureIssue()
-        if !captureIssueReported || issue != lastCaptureIssue {
+        if issueChanged {
             captureIssueReported = true
             lastCaptureIssue = issue
             events.capture(issue)

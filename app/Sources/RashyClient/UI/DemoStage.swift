@@ -59,13 +59,13 @@ public final class DemoCard: ObservableObject {
 public struct BuddySheetView: View {
     public init() {}
     let states: [(BuddyState, String, String)] = [
-        (.idle, "Idle", "Follows your cursor"),
-        (.listening, "Listening", "Rings follow your voice"),
-        (.thinking, "Thinking", "A light shimmer"),
-        (.working, "Working", "Flies, leaves a trail"),
-        (.paused, "Paused", "Amber and still"),
-        (.error, "Can't find Search", "One shake, plain words"),
-        (.done, "Done", "Landed, verified"),
+        (.idle, "Idle", "Resting face, pointer"),
+        (.listening, "Listening", "Arms-up, voice rings"),
+        (.thinking, "Thinking", "Arms-up, thinking"),
+        (.working, "Working", "Acting face, flies"),
+        (.paused, "Paused", "Resting face, still"),
+        (.error, "Can't find Search", "Resting face, shake"),
+        (.done, "Done", "Arms-up, landed"),
     ]
 
     public var body: some View {
@@ -78,7 +78,7 @@ public struct BuddySheetView: View {
                             Theme.Palette.surfaceSunken
                             VStack(spacing: 14) {
                                 BuddyView(state: s.0, micLevel: 0.45 + 0.35 * sin(t * 5), time: t, breath: 0)
-                                    .scaleEffect(1.6)
+                                    .scaleEffect(1.5)
                                     .frame(width: 48, height: 48)
                                 if s.0 != .idle {
                                     LabelPill(state: s.0, text: s.1, time: t, onStop: {})

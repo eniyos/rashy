@@ -43,6 +43,7 @@ import Testing
             (.noDisplay, "no-display"),
             (.screenRecording, "screen-recording"),
             (.framesMissing, "no-screen-frames"),
+            (.captureStartFailed, "capture-start-failed"),
         ]
         for (issue, id) in issues {
             let problem = InputReadiness.problem(for: issue)
@@ -50,6 +51,29 @@ import Testing
             #expect(!problem.full.isEmpty)
             #expect(problem.short.count <= 40)
         }
+    }
+
+    @Test func captureStartFailureReportsAProblemInsteadOfAllClear() {
+        let p = InputReadiness.Permissions(screenRecording: true, accessibility: true, microphone: .allowed,
+                                           screenFramesSeen: false, captureIssue: .captureStartFailed)
+        #expect(p.screenRecordingWorks)
+        let problems = InputReadiness.problems(p, for: .typed)
+        #expect(problems.map(\.id) == ["capture-start-failed"])
+        #expect(problems[0].short == "Screen capture failed to start")
+        #expect(problems[0].full.contains("Unlock or wake your Mac"))
+        #expect(!problems[0].full.contains("Screen Recording"))
+    }
+
+    @Test func statusRecordsCaptureStartFailure() throws {
+        let perms = InputReadiness.Permissions(screenRecording: true, accessibility: true, microphone: .allowed,
+                                               screenFramesSeen: false, captureIssue: .captureStartFailed)
+        let status = InputReadiness.Status(checkedAt: Date(timeIntervalSince1970: 0), appPath: "/Applications/Rashy.app",
+                                           permissions: perms, provider: "OpenAI", modelKey: "saved",
+                                           talkShortcutProblem: nil)
+        #expect(status.captureIssue == .captureStartFailed)
+        #expect(status.problems == ["capture-start-failed"])
+        let obj = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(status)) as? [String: Any])
+        #expect(obj["capture_issue"] as? String == "capture_start_failed")
     }
 
     @Test func captureIssuesComeBeforePermissionsButKeepTheirOrder() {
