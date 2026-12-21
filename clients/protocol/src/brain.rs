@@ -84,10 +84,11 @@ pub struct InputTextAppend {
     /// The explicit Run button: the text names a routine, never a new prompt.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub routine_only: Option<bool>,
-    /// The Mac app's on-device transcript of a push to talk the brain could
-    /// not transcribe: handled as speech.
+    /// The Mac app's on-device transcript: handled as speech.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spoken: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pointer: Option<Point>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -181,6 +182,11 @@ pub struct ClientState {
     pub frames_held: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frames_held_since: Option<f64>,
+    /// While the client cannot send screen frames for a reason the user must
+    /// fix (screen locked, display asleep, no display, Screen Recording off):
+    /// the reason code.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frames_unavailable: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]

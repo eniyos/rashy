@@ -80,6 +80,10 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
     var display: DisplayGeometry
     public private(set) var framesSeen = 0
     public private(set) var framesSent = 0
+    /// True while the Mac's screen is locked: no frame is processed, encoded
+    /// or sent. The session sets this from the live screen state; direct
+    /// capture tests default to unlocked.
+    public var isLocked: () -> Bool = { false }
 
     public init(options: CaptureOptions, clock: SessionClock, onFrame: @escaping (CapturedFrame) -> Void) {
         self.options = options
@@ -518,7 +522,7 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
     }
 
     public func stream(_ stream: SCStream, didOutputSampleBuffer sb: CMSampleBuffer, of type: SCStreamOutputType) {
-        guard type == .screen else { return }
+        guard type == .screen, !isLocked() else { return }
         lastCallback = clock.now()
         guard sb.isValid, let pb = sb.imageBuffer else { return }
         let info = (CMSampleBufferGetSampleAttachmentsArray(sb, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]])?.first
@@ -554,7 +558,7 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
     /// frame: same geometry check, Private-mode binding and password mask.
     /// New pixels, never an old frame with a new time. Runs on the capture queue.
     func quietTick() {
-        guard !stopped, !snapshotPending, !regionPending else { return }
+        guard !stopped, !isLocked(), !snapshotPending, !regionPending else { return }
         let asked = clock.now()
         guard asked - lastCallback >= options.heartbeat, asked - lastSent >= options.heartbeat else { return }
         snapshotPending = true
@@ -583,6 +587,7 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
     /// One picture from the stream or a quiet-stream snapshot. `status` nil:
     /// a complete frame.
     func process(_ pb: CVPixelBuffer, status: SCFrameStatus?, displayTime: UInt64?, captured: Double?) {
+        guard !isLocked() else { return }
         refreshRegionIfDue()
         // This frame's own geometry: masking and mapping never use another config's.
         guard let area = geometry(of: pb, displayTime: displayTime) else { return }
@@ -613,7 +618,7 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
     }
 
     func emit(_ pb: CVPixelBuffer, width: Int, height: Int, changed: [Int]?, area: DisplayGeometry, captured: Double? = nil) {
-        guard !stopped else { return }
+        guard !stopped, !isLocked() else { return }
         let jpeg: Data?
         var windows: Int?
         if options.guardsFrames {

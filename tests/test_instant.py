@@ -75,7 +75,7 @@ from ws_test_server import APP_OWNER_TOKEN, owner_fields, socket_dir, ws_connect
         ("open Safari", "open", dict(text="Safari")),
         ("open\tSafari", "open", dict(text="Safari")),
         ("open\u00a0Safari", "open", dict(text="Safari")),
-        ("open the Downloads folder", "open", dict(text="Downloads")),
+        ("open the Downloads folder", "open", dict(text="Downloads folder")),
         ("open System Settings", "open", dict(text="System Settings")),
         ("open ~/Projects", "open", dict(text="~/Projects")),
     ],
@@ -114,7 +114,9 @@ def test_everything_else_goes_to_the_model(text):
 @pytest.mark.parametrize("gap", [" \t\u00a0", " " * 600], ids=["mixed", "padded"])
 def test_strip_only_the_separators_of_trailing_words(gap):
     assert instant.match(f"open my Rain  Notes{gap}APP,{gap}Please.!") == instant.Intent("open", text="Rain  Notes")
-    assert instant.match(f"open the Downloads{gap}folder{gap}application") == instant.Intent("open", text="Downloads")
+    assert instant.match(f"open the Downloads{gap}folder{gap}application") == instant.Intent(
+        "open", text="Downloads folder"
+    )
     assert instant.match(f"press the ctrl+t{gap}keys{gap}please") == instant.Intent("press", keys=("control", "t"))
     assert instant.match(f'type "hello  there"{gap}please') == instant.Intent("type", text="hello  there")
     assert instant.match(f"scroll down,,{gap}please!") is None
@@ -129,7 +131,7 @@ def test_padded_requests_match_or_fall_through_promptly():
         start = time.perf_counter()
         assert instant.match(f'type "A{gap}B"') == instant.Intent("type", text=f"A{gap}B")
         assert instant.match(f"press ctrl{gap}t") == instant.Intent("press", keys=("control", "t"))
-        assert instant.match(f"open Downloads{gap}folder") == instant.Intent("open", text="Downloads")
+        assert instant.match(f"open Downloads{gap}folder") == instant.Intent("open", text="Downloads folder")
         assert instant.match(f"open Notes{gap}and type hello") is None
         assert instant.match(f"scroll down,{gap}please continue") is None
         elapsed.append(time.perf_counter() - start)
@@ -526,14 +528,18 @@ def test_again_repeats_the_last_scroll_and_click_uses_the_pointer(monkeypatch):
     asyncio.run(run())
 
 
-def test_spoken_click_lands_at_the_pointer_from_push_to_talk(monkeypatch):
+@pytest.mark.parametrize("on_device", [False, True])
+def test_spoken_click_lands_at_the_pointer_from_push_to_talk(monkeypatch, on_device):
     """Voice: synthesized PCM and a fake recognizer, never the microphone."""
     NoNetwork(monkeypatch)
 
     async def run():
         async with client("dry-run", stt="fake:click") as (ws, s):
-            await ws.send(HEADER.pack(2, 0, 1) + b"\x00\x10\x00\xf0" * 1200)  # a square wave, not silence
-            await send(ws, "input.audio.end", pointer=dict(x=132, y=74))
+            if on_device:
+                await send(ws, "input.text.append", text="click", spoken=True, pointer=dict(x=132, y=74))
+            else:
+                await ws.send(HEADER.pack(2, 0, 1) + b"\x00\x10\x00\xf0" * 1200)  # a square wave, not silence
+                await send(ws, "input.audio.end", pointer=dict(x=132, y=74))
             c = (await until(ws, "computer.commands"))["cmds"][0]
             assert c["line"] == "click 64 48" and c["mode"] == "dry-run"
             await ack(ws, c)

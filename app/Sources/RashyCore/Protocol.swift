@@ -375,13 +375,14 @@ public struct InputTextAppend: Codable, Equatable, Sendable {
     public var text: String
     public var replay: Bool?
     public var routine_only: Bool? = nil
-    /// The app's on-device transcript of a push to talk the brain could not
-    /// transcribe: handled as speech (docs/PROTOCOL.md).
+    /// The app's on-device transcript, handled as speech.
     public var spoken: Bool? = nil
-    public init(text: String, replay: Bool? = nil, spoken: Bool? = nil) {
+    public var pointer: ClientState.Point?
+    public init(text: String, replay: Bool? = nil, spoken: Bool? = nil, pointer: ClientState.Point? = nil) {
         self.text = text
         self.replay = replay
         self.spoken = spoken
+        self.pointer = pointer
     }
 }
 
@@ -434,6 +435,9 @@ public struct ClientState: Codable, Equatable, Sendable {
     /// or no Accessibility access): the reason, and since when (session clock).
     public var frames_held: String? = nil
     public var frames_held_since: Double? = nil
+    /// While the app cannot send screen frames (screen locked, display
+    /// asleep, no display, Screen Recording off, or capture stalled): the reason.
+    public var frames_unavailable: String? = nil
     public init(held: [String], frontmostApp: String?, pointerX: Double, pointerY: Double, axFocus: (role: String, title: String)? = nil,
                 focusContext: String? = nil, focusAfterCmd: String? = nil) {
         self.held = held

@@ -143,6 +143,7 @@ final class AppState: ObservableObject {
         didSet {
             defaults.set(mode.rawValue, forKey: "mode")
             if mode != oldValue, let active = session {
+                if listening { cancelListening() }
                 active.close()
                 session = nil
                 status = .off
@@ -386,7 +387,12 @@ final class AppState: ObservableObject {
     }
 
     @Published var onboardingSpeechChoice: String? {
-        didSet { defaults.set(onboardingSpeechChoice, forKey: "onboardingSpeechChoice") }
+        didSet {
+            defaults.set(onboardingSpeechChoice, forKey: "onboardingSpeechChoice")
+            // Apple-only speech never streams the mic to Live's model: end Live
+            // when the choice switches to it while Live is on.
+            if appleOnlySpeech && live { endLive(notify: true) }
+        }
     }
 
     lazy var onboardingSpeechModels = SpeechModels()
@@ -446,6 +452,16 @@ final class AppState: ObservableObject {
     }
     /// Writes what the app found for `rashy-client doctor`; replaced in tests so no file is written.
     var recordReadiness: (InputReadiness.Status) -> Void = { InputReadiness.write($0) }
+    /// Facts last written to readiness.json, so identical periodic checks skip the write.
+    var lastReadinessStatus: InputReadiness.Status?
+    var lastReadinessWrite = Date.distantPast
+    var readinessTimer: Timer?
+    var readinessObservers: [NSObjectProtocol] = []
+    /// True while the real app runs its periodic readiness watch (tests call
+    /// `refreshReadiness` directly and never start timers).
+    var readinessWatchActive = false
+    static let readinessInterval: TimeInterval = 5
+    static let readinessHeartbeat: TimeInterval = 30
     /// `--self-test` sessions: no screen capture (plain gray frames instead),
     /// no input tap, no Drop flight and no voice, so its dry run asks for no
     /// permission, records nothing, draws nothing on screen and stays silent.
@@ -454,6 +470,9 @@ final class AppState: ObservableObject {
     var forcedMode: InputMode?
     var session: ClientSession?
     let mic: any MicrophoneStreaming
+    /// The talk keys' system state for the lost-key-up watch; replaced in tests.
+    var talkKeyState: (Shortcut) -> TalkKeyWatch.State = { TalkKeyWatch.systemState($0) }
+    private var talkWatch: TalkKeyWatch?
     var audioSeq: UInt32 = 0
     /// Monotonic clock for the microphone arrival watchdog; replaced in tests.
     var audioClock: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
@@ -630,7 +649,12 @@ final class AppState: ObservableObject {
         if voiceKeptLocal || onboardingSpeechChoice.flatMap(LocalSpeechModel.named) != nil { return .onDevice }
         return .none
     }
-    var brainArguments: [String] { BrainLaunch.Voice(local: voiceLocal, language: voiceLanguage, model: speechModel).serveArguments }
+    var brainArguments: [String] {
+        // Apple-only speech transcribes on this Mac and sends only text, so the
+        // brain runs without its own speech-to-text (no cloud STT is set up).
+        if appleOnlySpeech { return ["--stt", "off"] }
+        return BrainLaunch.Voice(local: voiceLocal, language: voiceLanguage, model: speechModel).serveArguments
+    }
 
     /// What the connected brain says about its speech-to-text
     /// (`session.created.voice_local`); nil before it says so or for an older brain.
@@ -720,7 +744,7 @@ final class AppState: ObservableObject {
     /// The streaming indicator line, while connected.
     var sendingText: String {
         Disclosure.indicator(capture: captureMode, targetApp: sharedApp, recipients: recipients(includeLive: live),
-                             active: menuBarActivity.isActive, voiceLocal: voiceStaysLocal)
+                             active: menuBarActivity.isActive, voiceLocal: voiceStaysLocal || appleOnlySpeech)
     }
 
     /// Apps Private mode can share: running apps with a Dock icon, not Rashy.
@@ -814,26 +838,72 @@ final class AppState: ObservableObject {
         return InputReadiness.blocking(permissions, for: input)
     }
 
-    /// The grants macOS reports, plus whether this session's capture just
-    /// delivered a real frame: the Screen Recording preflight can say no
-    /// while capture works, and a frame is the better evidence.
+    /// The grants macOS reports, whether this session's capture just
+    /// delivered a real frame (the Screen Recording preflight can say no while
+    /// capture works, and a frame is the better evidence), and why capture is
+    /// not delivering frames right now (locked screen, display asleep, no
+    /// display, permission off, or capture stalled).
     func currentPermissions(now: Date = Date()) -> InputReadiness.Permissions {
         var p = readPermissions()
         p.screenFramesSeen = InputReadiness.framesSeen(lastFrame: session?.lastScreenFrameAt, now: now)
+        p.captureIssue = session?.captureIssue(now: now)
         return p
     }
 
-    /// Writes the status file `rashy-client doctor` reads (no keys, no text).
-    func recordStatus(_ permissions: InputReadiness.Permissions? = nil) {
+    func makeStatus(_ permissions: InputReadiness.Permissions, now: Date = Date()) -> InputReadiness.Status {
         let account = BrainLaunch.provider(named: provider).keyAccount
         let key = if let endpoint = selectedCustomEndpoint {
             keyIsSaved(endpoint.keychainAccount) ? "saved" : "not-needed"
         } else {
             account.map { keyIsSaved($0) ? "saved" : "missing" } ?? "not-needed"
         }
-        recordReadiness(InputReadiness.Status(checkedAt: Date(), appPath: Bundle.main.bundlePath,
-                                              permissions: permissions ?? currentPermissions(), provider: provider,
-                                              modelKey: key, talkShortcutProblem: shortcutNote))
+        return InputReadiness.Status(checkedAt: now, appPath: Bundle.main.bundlePath,
+                                     permissions: permissions, provider: provider,
+                                     modelKey: key, talkShortcutProblem: shortcutNote)
+    }
+
+    /// Writes the status file `rashy-client doctor` reads (no keys, no text).
+    func recordStatus(_ permissions: InputReadiness.Permissions? = nil, now: Date = Date()) {
+        let status = makeStatus(permissions ?? currentPermissions(now: now), now: now)
+        lastReadinessStatus = status
+        lastReadinessWrite = now
+        recordReadiness(status)
+    }
+
+    /// Rewrites readiness.json when the facts it reports changed (lock/unlock,
+    /// frames starting or stopping, a permission), or every 30 s so `checked_at`
+    /// stays fresh. Identical checks in between write nothing.
+    func refreshReadiness(now: Date = Date()) {
+        let status = makeStatus(currentPermissions(now: now), now: now)
+        let changed: Bool
+        if var last = lastReadinessStatus {
+            var current = status
+            last.checkedAt = ""
+            current.checkedAt = ""
+            changed = last != current
+        } else {
+            changed = true
+        }
+        guard changed || now.timeIntervalSince(lastReadinessWrite) >= Self.readinessHeartbeat else { return }
+        lastReadinessStatus = status
+        lastReadinessWrite = now
+        recordReadiness(status)
+    }
+
+    /// Keeps readiness.json live while the app runs: a modest 5 s cadence,
+    /// plus immediate refresh when a session's capture health changes, its
+    /// first frame arrives, or the app becomes active again after Settings.
+    func startReadinessWatch() {
+        readinessWatchActive = true
+        readinessTimer?.invalidate()
+        readinessTimer = Timer.scheduledTimer(withTimeInterval: Self.readinessInterval, repeats: true) { [weak self] _ in
+            self?.refreshReadiness()
+        }
+        readinessObservers.forEach(NotificationCenter.default.removeObserver)
+        readinessObservers = [
+            NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil,
+                                                   queue: .main) { [weak self] _ in self?.refreshReadiness() },
+        ]
     }
 
     /// Plain-words check before a real run: does the picked provider have a key?
@@ -856,6 +926,7 @@ final class AppState: ObservableObject {
         reconnectWork = nil
         let attempt = UUID()
         connectionAttempt = attempt
+        if listening { cancelListening() }
         session?.close()
         session = nil
         brainReportsVoiceLocal = nil  // the next brain says for itself
@@ -1092,6 +1163,7 @@ final class AppState: ObservableObject {
             // close before anything is sent, and ask with that company named.
             // Queued requests wait for the answer.
             guard self.disclosureAccepted else {
+                if self.listening { self.cancelListening() }
                 s.close()
                 self.session = nil
                 self.status = .off
@@ -1110,7 +1182,7 @@ final class AppState: ObservableObject {
                 self.notify(.reconnected, state: .done)
             }
             // A reconnect keeps Live on, unless the voice now stays on this Mac.
-            if self.live && !self.voiceKeptLocal && !self.voiceStaysLocal {
+            if self.live && !self.voiceKeptLocal && !self.voiceStaysLocal && !self.appleOnlySpeech {
                 s.startLive(provider: LiveProviders.forApp(self.liveProvider))
             } else if self.live {
                 self.endLive(notify: false)
@@ -1157,6 +1229,14 @@ final class AppState: ObservableObject {
             if n.full != n.short { self?.showProblem(n.full) }
         }
         s.events.clock = { [weak self] c in self?.clock(c) }
+        s.events.capture = { [weak self] _ in
+            guard let self, self.readinessWatchActive else { return }
+            self.refreshReadiness()
+        }
+        s.events.frame = { [weak self] _ in
+            guard let self, self.readinessWatchActive, self.lastReadinessStatus?.screenFramesSeen != true else { return }
+            self.refreshReadiness()
+        }
         s.events.log = { NSLog("Rashy: %@", $0) }
     }
 
@@ -1309,6 +1389,7 @@ final class AppState: ObservableObject {
 
     func stop() {
         pendingText.removeAll()  // a request still waiting for the brain is dropped too
+        cancelListening()  // an active hold ends too: nothing spoken after Stop is sent
         session?.userStop()
         cancelFirstLook("Stopped before it finished.")
     }
@@ -1405,6 +1486,15 @@ final class AppState: ObservableObject {
     func checkMicrophoneAudio() {
         guard listening || live else { return }
         let now = audioClock()
+        if listening, var watch = talkWatch {
+            let keys = talkKeyState(watch.shortcut)
+            let held = watch.stillHeld(now: now, state: { keys })
+            talkWatch = watch
+            if held == false {
+                stopListening()
+                return
+            }
+        }
         audioWatchLock.lock()
         let stalled = audioWatch.check(now: now)
         let stalledFor = audioWatch.stalledFor(now: now)
@@ -1488,28 +1578,69 @@ final class AppState: ObservableObject {
             return
         }
         if session == nil || status != .connected { connect() }
-        session?.resumeInput()
+        // A brain starting here has no session yet: nothing would receive the
+        // microphone's chunks, so keep the mic closed and say so.
+        guard let active = session else {
+            switch status {
+            case .connecting:
+                notify(CompanionNotice(short: "Starting the brain",
+                                       full: "Rashy is still starting its brain. Hold the talk keys again in a moment."),
+                       state: .error)
+            case .unreachable(let why):
+                notify(CompanionNotice(short: "Can't reach the brain",
+                                       full: "Rashy is not connected to the brain: \(why) Hold the talk keys again once it connects."),
+                       state: .error)
+            default:
+                notify(CompanionNotice(short: "Can't reach the brain",
+                                       full: "Rashy is not connected to the brain. Hold the talk keys again once it connects."),
+                       state: .error)
+            }
+            return
+        }
         mic.deviceID = chosenMicrophone
-        session?.beginTalk()
+        active.beginTalk()
+        talkWatch = TalkKeyWatch(shortcut: companion.talk)
+        talkWatch?.begin(now: audioClock())
         beginAudioCapture(requiresLive: false)
         do {
             try mic.start()
+            active.resumeInput()
             listening = true
             overlay.model.set(state: .listening)
         } catch {
             endAudioCapture()
+            talkWatch?.end()
+            talkWatch = nil
+            active.cancelTalk()
             overlay.model.showError("Microphone unavailable")
         }
     }
 
     func stopListening() {
         if let onboardingMicTest { Task { @MainActor in onboardingMicTest.end() }; return }
+        endTalk(cancel: false)
+    }
+
+    /// Stops an active hold and drops it without transcribing or sending it:
+    /// the talk shortcut changed or Stop was pressed while its keys were held.
+    func cancelListening() {
+        endTalk(cancel: true)
+    }
+
+    private func endTalk(cancel: Bool) {
+        talkWatch?.end()
+        talkWatch = nil
         guard listening, !live else { return }
         mic.stop()
         endAudioCapture()
         listening = false
-        session?.endAudio()
-        overlay.model.set(state: .thinking)
+        if cancel {
+            session?.cancelTalk()
+            overlay.model.set(state: .idle)
+        } else {
+            session?.endAudio()
+            overlay.model.set(state: .thinking)
+        }
     }
 
     // MARK: - Companion: microphone, answer, memory

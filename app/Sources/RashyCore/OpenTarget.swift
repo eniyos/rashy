@@ -31,9 +31,12 @@ public enum WebBrowser: String, CaseIterable, Sendable {
 ///
 /// Pure: the file system is injected, so tests need no real apps. Paths
 /// resolve only to existing plain folders (never a file, a package or a
-/// program); names resolve to a well-known home folder ("downloads",
-/// "desktop") or to `<name>.app` in the usual application folders,
-/// case-insensitively. The client opens folders in Finder and apps with
+/// program). Bare names prefer an installed app (`<name>.app`, a browser's
+/// short name like `brave`, or a spoken alias like `Apple Music`) over a
+/// same-named well-known home folder (`Music` opens Music.app when installed),
+/// while explicit paths (`~/Music`) and "<name> folder" (`Music folder`)
+/// stay folders. Otherwise they resolve to a well-known home folder
+/// ("downloads", "desktop"). The client opens folders in Finder and apps with
 /// NSWorkspace; nothing here launches anything.
 public enum OpenTarget: Equatable, Sendable {
     case folder(path: String)
@@ -77,6 +80,30 @@ public enum OpenTarget: Equatable, Sendable {
         "applications": "/Applications",
     ]
 
+    /// Spoken names for apps published under a different name. The Mac client
+    /// matches the same aliases by bundle identifier (`com.apple.Music`); a
+    /// directory listing can only match the bundle filename stem.
+    public static let aliases: [String: String] = ["apple music": "Music"]
+
+    /// App names a query may match, in order: the name itself first (an app
+    /// whose own name equals the query wins), then a browser's short name
+    /// (`brave` -> Brave Browser.app) and a spoken alias (`Apple Music` ->
+    /// Music.app).
+    static func appNames(_ name: String) -> [String] {
+        let bare = name.lowercased().hasSuffix(".app") ? String(name.dropLast(4)) : name
+        var names = [name]
+        func add(_ candidate: String) {
+            if !names.contains(where: { $0.caseInsensitiveCompare(candidate) == .orderedSame }) {
+                names.append(candidate)
+            }
+        }
+        if let browser = WebBrowser.allCases.first(where: { $0.rawValue.caseInsensitiveCompare(bare) == .orderedSame }) {
+            add(browser.displayName)
+        }
+        if let alias = aliases[bare.lowercased()] { add(alias) }
+        return names
+    }
+
     public static func appDirectories(home: String) -> [String] {
         ["/Applications", "/Applications/Utilities", "/System/Applications", "/System/Applications/Utilities",
          home + "/Applications"]
@@ -94,15 +121,29 @@ public enum OpenTarget: Equatable, Sendable {
             let path = (raw as NSString).standardizingPath
             return isFolder(path) ? .folder(path: path) : nil
         }
+        guard !n.contains("/") else { return nil }
         let low = n.lowercased()
+        // "<name> folder" is an explicit folder query ("Music folder" ->
+        // ~/Music) and stays a folder even when a same-named app is installed.
+        if low.hasSuffix(" folder") {
+            let key = String(low.dropLast(7)).trimmingCharacters(in: .whitespaces)
+            if let sub = folders[key] {
+                let path = sub.hasPrefix("/") ? sub : sub.isEmpty ? home : home + "/" + sub
+                return isFolder(path) ? .folder(path: path) : nil
+            }
+        }
+        // An installed app wins over a same-named home folder ("Music" opens
+        // Music.app when it is installed; ~/Music and "Music folder" stay folders).
+        for candidate in appNames(n) {
+            let bare = candidate.lowercased()
+            let want = bare.hasSuffix(".app") ? bare : bare + ".app"
+            for dir in appDirectories(home: home) {
+                if let hit = list(dir).first(where: { $0.lowercased() == want }) { return .app(path: dir + "/" + hit) }
+            }
+        }
         if let sub = folders[low] {
             let path = sub.hasPrefix("/") ? sub : sub.isEmpty ? home : home + "/" + sub
             if isFolder(path) { return .folder(path: path) }
-        }
-        guard !n.contains("/") else { return nil }
-        let want = low.hasSuffix(".app") ? low : low + ".app"
-        for dir in appDirectories(home: home) {
-            if let hit = list(dir).first(where: { $0.lowercased() == want }) { return .app(path: dir + "/" + hit) }
         }
         return nil
     }

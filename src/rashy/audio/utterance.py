@@ -5,6 +5,8 @@
                             a single loud enough moment
   clean_transcript(text)    drops the non-speech tags speech-to-text writes for
                             noise ("[BLANK_AUDIO]", "(coughing)", "[gunshot]", "♪")
+  strip_wake(text)          drops a leading "Hey Rashy," / "Rashy," wake phrase
+                            so the task title and planner start hold the request
   is_stop(text)             True when the whole utterance is a stop word
                             ("stop", "arrête", "توقف" ...): the session stops
                             the running task instead of starting a new one
@@ -41,6 +43,47 @@ def clean_transcript(text: str) -> str:
     if not any(unicodedata.category(ch)[0] in "LN" for ch in words):
         return ""
     return " ".join(words.split())
+
+
+_WAKE_GREETING = re.compile(r"^(?:hey|hi|hello|ok|okay)[\s,.:;!\-–—]+rashy(?!['’])\b[\s,.:;!\-–—]*", re.IGNORECASE)
+_BARE_RASHY = re.compile(r"^rashy(?!['’])\b", re.IGNORECASE)
+_WAKE_SEPARATORS = " \t\n,.:;!-–—"
+_WAKE_PUNCTUATION = ",.:;!-–—"
+_COMMAND_VERBS = frozenset(
+    """
+    open click double right scroll press type select copy paste insert search find navigate go take play
+    pause stop start launch close new switch turn set mute show read write say tell draw clear drag move
+    wait inspect focus save delete remove add create send reply screenshot look volume next previous
+    """.split()
+)
+
+
+def strip_wake(text: str) -> str:
+    """Drop a leading wake phrase ("Hey Rashy," / "Rashy,") so the stored task
+    title and the planner start hold the request itself. Words after it stay;
+    "Rashy is ready" and "Rashy's window" are not wake phrases."""
+    t = (text or "").strip()
+    if not t:
+        return ""
+    m = _WAKE_GREETING.match(t)
+    if m:
+        return t[m.end() :].strip()
+    m = _BARE_RASHY.match(t)
+    if not m:
+        return t
+    rest = t[m.end() :]
+    if not rest:
+        return ""
+    first = rest[0]
+    if first not in _WAKE_SEPARATORS:
+        return t
+    trimmed = rest.lstrip(_WAKE_SEPARATORS).rstrip()
+    if not trimmed:
+        return ""
+    if first in _WAKE_PUNCTUATION:
+        return trimmed
+    word = trimmed.split()[0].strip(_WAKE_PUNCTUATION).lower()
+    return trimmed if word in _COMMAND_VERBS else t
 
 
 def _norm(text: str) -> str:

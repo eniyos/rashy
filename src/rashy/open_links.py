@@ -15,29 +15,84 @@ INVALID = "open_invalid_url: check the address and encode spaces as %20"
 WEB_ONLY = "open_browser_requires_web_link: specify an HTTP or HTTPS link or a known site"
 BROWSER_OPEN_CAPABILITY = "open.browser"
 BROWSERS = ("brave", "chrome", "safari", "firefox", "edge", "arc", "opera", "vivaldi", "chromium")
-_BROWSER_ALIASES = {"google chrome": "chrome", "mozilla firefox": "firefox", "microsoft edge": "edge"}
+_BROWSER_ALIASES = {
+    "google chrome": "chrome",
+    "google chrome browser": "chrome",
+    "mozilla firefox": "firefox",
+    "microsoft edge": "edge",
+    "brave browser": "brave",
+    "chrome browser": "chrome",
+    "safari browser": "safari",
+    "firefox browser": "firefox",
+    "edge browser": "edge",
+    "opera browser": "opera",
+    "vivaldi browser": "vivaldi",
+    "arc browser": "arc",
+    "chromium browser": "chromium",
+}
 SITES = {
     "gmail": "https://mail.google.com",
     "youtube": "https://www.youtube.com",
+    "youtube music": "https://music.youtube.com",
     "github": "https://github.com",
     "x": "https://x.com",
     "twitter": "https://x.com",
     "google": "https://www.google.com",
-    "calendar": "https://calendar.google.com",
+    "google calendar": "https://calendar.google.com",
+    "google drive": "https://drive.google.com",
     "drive": "https://drive.google.com",
-    "maps": "https://maps.google.com",
+    "google maps": "https://maps.google.com",
+    "google docs": "https://docs.google.com",
+    "google sheets": "https://docs.google.com/spreadsheets",
+    "google slides": "https://docs.google.com/presentation",
+    "google photos": "https://photos.google.com",
     "reddit": "https://www.reddit.com",
     "linkedin": "https://www.linkedin.com",
     "amazon": "https://www.amazon.com",
     "whatsapp web": "https://web.whatsapp.com",
     "netflix": "https://www.netflix.com",
+    "instagram": "https://www.instagram.com",
+    "facebook": "https://www.facebook.com",
+    "flipkart": "https://www.flipkart.com",
+    "prime video": "https://www.primevideo.com",
+    "hotstar": "https://www.hotstar.com",
+    "jiohotstar": "https://www.jiohotstar.com",
+    "chatgpt": "https://chatgpt.com",
+    "gemini": "https://gemini.google.com",
 }
+# Dictation spells some site names as two words ("you tube", "git hub").
+_SPOKEN_SITES = {
+    "you tube": "youtube",
+    "you tube music": "youtube music",
+    "git hub": "github",
+    "g mail": "gmail",
+    "linked in": "linkedin",
+    "face book": "facebook",
+    "insta gram": "instagram",
+    "flip kart": "flipkart",
+    "hot star": "hotstar",
+    "jio hotstar": "jiohotstar",
+    "chat gpt": "chatgpt",
+    "primevideo": "prime video",
+    "whats app web": "whatsapp web",
+    "what's app web": "whatsapp web",
+}
+
+
+def site_url(name: str) -> str | None:
+    """The curated URL for a site name (including spoken spellings), or None."""
+    key = " ".join(name.lower().split())
+    return SITES.get(_SPOKEN_SITES.get(key, key))
 
 
 def browser_name(name: str) -> str | None:
     words = " ".join(name.lower().split())
-    words = re.sub(r"^(?:my|the) ", "", words)
-    words = re.sub(r" (?:browser|app|application)$", "", words)
+    while True:
+        before = words
+        words = re.sub(r"^(?:my|the) ", "", words)
+        words = re.sub(r" (?:browser|app|application)$", "", words)
+        if words == before:
+            break
     browser = _BROWSER_ALIASES.get(words, words)
     return browser if browser in BROWSERS else None
 
@@ -49,7 +104,7 @@ def instant_link(name: str) -> str | None:
     whose top-level domain is real (IANA root zone). "budget.csv" and "Notes"
     stay names for the client to resolve as an app or folder.
     """
-    if site := SITES.get(" ".join(name.lower().split())):
+    if site := site_url(name):
         return site
     host = re.split(r"[/#?]", name, maxsplit=1)[0]
     domain, _, port = host.partition(":")

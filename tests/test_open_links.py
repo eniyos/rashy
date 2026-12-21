@@ -106,7 +106,8 @@ def test_browser_targeted_command_validation_and_planner_prompt():
             instant.plan(instant.match(f"open {address} in brave"), 640, 400)
     syntax = 'open "https://mail.google.com" in brave'
     assert syntax in system_prompt(platform="macos", app_client=True, open_browser=True)
-    assert "calendar = https://calendar.google.com" in system_prompt(platform="macos", app_client=True)
+    assert "google calendar = https://calendar.google.com" in system_prompt(platform="macos", app_client=True)
+    assert "google maps = https://maps.google.com" in system_prompt(platform="macos", app_client=True)
     assert syntax not in system_prompt(platform="macos", app_client=True)
     assert syntax not in system_prompt(platform="macos", app_client=True, guide=True, open_browser=True)
     assert syntax not in system_prompt(platform="windows", app_client=True, open_browser=True)

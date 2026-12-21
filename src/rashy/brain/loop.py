@@ -16,6 +16,7 @@ import time
 from contextlib import nullcontext
 from dataclasses import dataclass, field, replace
 from typing import Callable, TextIO, Protocol
+from urllib.parse import urlsplit, urlunsplit
 
 from ..console import pad, truncate
 from ..act.events import HeldState, OSEvent
@@ -60,7 +61,7 @@ from ..tasks import TaskStore
 from ..telemetry import Telemetry
 from ..types import Frame
 from ..platforms import resolve_platform
-from .prompt import build_context, system_prompt
+from .prompt import build_context, strip_wake, system_prompt
 from .stream_guard import StreamGuard
 
 DEICTIC = re.compile(r"\b(this|that|these|those|here|there|it)\b", re.I)
@@ -107,8 +108,190 @@ REFUSED_STUCK = "every line was refused"
 BACKGROUND_OPENED = (
     "{line} ran. In Background mode the app opens but stays behind the window in front, so the screenshot "
     "may still show another app in front: that is expected. Keys and typing now go to it. Do not open it "
-    "again to bring it forward; carry on with the task, or write done if opening it was the task."
+    "again to bring it forward. Coordinate clicks, double-clicks, scrolls, drags and mouse holds on another app "
+    "are refused (background_app_hidden) because the pointer would hit the front window: use element lines "
+    "(click #N on a control, type #N in a field) when they are listed, or ask the user with say to bring the app "
+    "forward or switch to Drive mode. Carry on with the task, or write done if opening it was the task."
 )
+# Told after a link opened in Background mode: the browser stays behind the
+# front window too, so the next screenshot may not show the page. Kept apart
+# from BACKGROUND_OPENED because no key target is promised for a folder, and a
+# URL in a target-app capture may already be visible.
+BACKGROUND_OPENED_LINK = (
+    "{line} ran. In Background mode a link opens without bringing the browser to the front, so the "
+    "screenshot may still show the app in front of it: that is expected. Do not open the link again; "
+    "if the page is not visible, wait and look. Coordinate clicks, scrolls and drags on another app are "
+    "refused (background_app_hidden): use element lines (click #N, type #N) when they are listed, or use say "
+    "to ask the user to bring the browser forward or switch to Drive mode when you need to see or click the page."
+)
+# A repeated `open` of the same link this soon after it ran is skipped: the
+# model reopened YouTube twice when the first page was still loading.
+DUPLICATE_OPEN_TURNS = 2
+# The offline LocalDecider answers every step_done with this neutral value.
+NEUTRAL_STEP_DONE = 0.5
+# Refused in Background mode: screenshots need the system chord, which is
+# only posted in Drive mode.
+BACKGROUND_SCREENSHOT = (
+    "{line} refused: in Background mode keys go only to the shared app, so screenshot shortcuts do not "
+    "work. Ask the user with say to switch to Drive mode or take the screenshot themselves; do not try the "
+    "shortcut again. The rest of that turn was skipped."
+)
+# Told with the next screenshot when no frame has arrived since the last
+# action: the planner must not plan as if the screen already shows its effect.
+STALE_FRAME_NOTE = (
+    "The screenshot was captured before your last action and may not show its effect yet. Look at what "
+    "changed; wait and look again before repeating the action."
+)
+# Why the app cannot send screen frames (client.state frames_unavailable), in
+# words the user can act on. Unknown codes still name the app's reason.
+CAPTURE_ISSUE_TEXT = {
+    "screen_locked": "Your Mac's screen is locked. Unlock your Mac and try again.",
+    "display_asleep": "Your Mac's display is asleep. Wake it and try again.",
+    "no_display": "No display is available to capture. Connect a display and try again.",
+    "screen_recording": (
+        "Rashy needs Screen Recording to act. Open System Settings > Privacy & Security > "
+        "Screen & System Audio Recording, turn on Rashy, then try again."
+    ),
+    "frames_missing": (
+        "Rashy isn't receiving screen frames from the app. If your Mac is locked or asleep, unlock it and try "
+        "again; otherwise allow Screen Recording for Rashy in System Settings > Privacy & Security > "
+        "Screen & System Audio Recording."
+    ),
+}
+# Kept for clients that report no reason and for a CLI brain without a client.
+NO_FRAMES_ERROR = (
+    "no frames captured (Screen Recording permission? The Mac app also holds frames while Accessibility is off "
+    "or a focused password field cannot be hidden)"
+)
+
+
+def capture_issue_text(reason):
+    """What the app's frames_unavailable reason means for the user, or None."""
+    if not reason:
+        return None
+    return (
+        CAPTURE_ISSUE_TEXT.get(reason) or f"The app cannot send screen frames ({reason}); check the Mac and try again."
+    )
+
+
+def no_frames_error(reason=None):
+    """The planner's no-frame error, naming the client's reason when it gave one."""
+    return capture_issue_text(reason) or NO_FRAMES_ERROR
+
+
+# Summary language that admits the requested outcome did not happen. A done
+# with such a summary is not success even when the verifier cannot see pixels
+# (the offline local checker answers every step_done with 0.5).
+#
+# Words inside quotes are a name, title or typed content ("Opened the 'Failed
+# login attempts' page", "Typed 'error' into the search box"), not the model's
+# own admission. Contraction apostrophes ("hasn't", "couldn't") are not quote
+# delimiters.
+_QUOTED_TEXT = re.compile(r'"[^"]*"|“[^”]*”|(?<![\w])\'[^\']*\'(?![\w])|(?<![\w])‘[^’]*’(?![\w])')
+_INCOMPLETE_EN = re.compile(
+    r"(?:"
+    # Explicit inability or non-completion of an action
+    r"\b(?:couldn't|could not|cannot|can't|wasn't able|was not able|unable to|not able to|failed to)\b"
+    r"|\b(?:didn't|did not|doesn't|does not|hasn't|has not|haven't|have not|hadn't|had not|wasn't|was not|"
+    r"weren't|were not|isn't|is not|aren't|are not|won't|will not)\s+(?:actually\s+|really\s+|even\s+)?"
+    r"(?:work|load|open|start|play|finish|complete|appear|respond|launch|run|succeed|find|show|submit|send|happen)"
+    r"(?:ed|ing)?\b"
+    r"|\b(?:not|never)\s+(?:actually\s+|really\s+)?(?:loaded|opened|started|played|finished|completed|done|visible|"
+    r"playing|found|working|appeared|happened)\b"
+    r"|\bstill\s+(?:loading|opening|starting|buffering|waiting)\b"
+    r"|\b(?:has|have|had)n't\s+(?:loaded|opened|started|played|finished|appeared)\b"
+    r"|\b(?:is|are|was|were)\s+(?:not\s+yet|still\s+loading|buffering)\b"
+    r"|\bpage\s+(?:hasn't|has not|didn't|did not|isn't|is not)\b"
+    r"|\b(?:unfinished|incomplete|incompletely|partially|partly|unsuccessful|impossible)\b"
+    r"|\bnot\s+(?:complete|finished|done|working)\b"
+    r"|\b(?:is|are|was|were|got)\s+blocked\b"
+    r"|\bno luck\b|\bnot found\b|\btry again\b|\bstill need\b|\bsorry\b|\bunfortunately\b|\bunable\b"
+    # Failure predicates, not the words as objects or labels ("closed the
+    # error dialog", "set the timeout to 30 seconds", "failed login attempts")
+    r"|\btimed out\b"
+    r"|\b(?:got|had|hit|there\s+(?:was|is))\s+(?:a\s+|an\s+)?timeout\b|\btimeout\s+(?:error|occurred|happened)\b"
+    r"|\bfailed\b(?=\s*(?:[.,;:!?]|$|to\b|because\b|since\b|when\b|while\b|and\b|but\b|after\b|again\b|"
+    r"loading\b|opening\b|starting\b|playing\b|fetching\b|sending\b|saving\b|downloading\b))"
+    r"|\b(?:has|have|had|is|was|were|it|that|this|which|page|load|action|command|attempt|search|open|playback)"
+    r"\s+failed\b"
+    r"|\bfailure\b(?=\s*(?:[.,;:!?]|$|to\b|when\b|while\b|because\b|since\b|occurred\b|happened\b))"
+    r"|\b(?:an?|the)\s+(?:unexpected\s+)?error\s+(?:occurred|happened|appeared|popped|showed|came up)\b"
+    r"|\b(?:got|get|getting|hit|saw|see|seeing|encountered|threw|throwing|returned|returns?|shows?|showing|"
+    r"displayed|gave|gives|produced|raised|reported)\s+(?:an?\s+|the\s+)?(?:unexpected\s+)?error\b"
+    r"|\bthere\s+(?:was|is)\s+(?:an?\s+)?error\b"
+    r"|\berror\s*(?::|occurred|happened|loading|opening|starting|playing|when|while)\b"
+    r"|^\s*error\b"
+    # The requested outcome never happened
+    r"|\bnothing\s+(?:is\s+|was\s+|got\s+|has\s+|had\s+)?(?:played|playing|happened|opened|loaded|started|appeared|"
+    r"showed|changed|rang)\b"
+    r"|\b(?:there\s+(?:was|were|are)\s+|were\s+|are\s+)?no\s+(?:songs?|music|videos?|audio|sound|results?|tabs?|"
+    r"windows?|files?|items?|matches?|output|response)\s+(?:played|playing|started|opened|loaded|appeared|showed|"
+    r"found|happened|were\s+found|came\s+up|yet)\b"
+    r"|\b(?:there\s+(?:was|were|are)\s+|were\s+|are\s+)no\s+(?:songs?|music|videos?|audio|sound|results?|tabs?|"
+    r"matches?)\b"
+    r"|\b(?:got|get|getting|found|find|received|returned|heard|hear)\s+no\s+(?:songs?|music|videos?|audio|sound|"
+    r"results?|response|output)\b"
+    r"|\bno\s+results?\s+(?:found|returned|appeared|were\s+found|came\s+back|yet)\b"
+    r"|^\s*no\s+results?\b"
+    r")",
+    re.I,
+)
+# Common failure wording outside English (the summary follows the user's
+# language). Bare nouns ("error", "erreur", "Fehler", "erro", "ошибка") are
+# left out on purpose: "closed the error dialog" is a success summary.
+_INCOMPLETE_OTHER = re.compile(
+    # Spanish
+    r"no se pudo|no pude|no carg[oó]|no ha cargado|no se reprodujo|no se escuch[oó]|no son[oó]|no suena|"
+    r"no est[aá] sonando|no pas[oó] nada|no ocurri[oó] nada|no consegu[ií]|no obtuve|"
+    r"no hubo (?:sonido|m[uú]sica|canciones)|nada (?:se reprodujo|son[oó]|carg[oó])|"
+    r"ning[uú]n (?:sonido|tema|canciones)|ninguna canci[oó]n (?:se reprodujo|son[oó])|"
+    r"falló\b|algo sali[oó] mal|error al |se produjo un error|hubo un error|dio un error|"
+    # French
+    r"n'ai pas pu|n'a pas pu|n'a pas charg[ée]|[ée]chou[ée]|"
+    r"rien n'a (?:jou[ée]|march[ée]|fonctionn[ée])|aucune (?:chanson|musique) n'a|rien ne s'est pass[ée]|"
+    r"pas eu de (?:chanson|musique)|erreur lors|une erreur s'est produite|il y a eu une erreur|"
+    # German
+    r"konnte nicht|nicht geladen|fehlgeschlagen|"
+    r"nichts\s+(?:(?:wurde|ist|hat)\s+)?(?:abgespielt|passiert|gestartet|geladen|ge[oö]ffnet)|"
+    r"keine (?:lieder|songs|musik)\s+(?:(?:wurden|sind)\s+)?(?:abgespielt|gefunden|gestartet)|"
+    r"keine (?:lieder|songs) bekommen|fehler beim|ein fehler\s+(?:ist\s+)?(?:aufgetreten|passiert)|"
+    r"es gab einen fehler|"
+    # Portuguese
+    r"n[aã]o consegui|n[aã]o carregou|falhou\b|"
+    r"nada (?:tocou|aconteceu|carregou)|nenhuma (?:m[uú]sica|can[cç][aã]o) (?:tocou|carregou)|"
+    r"n[aã]o aconteceu nada|n[aã]o recebi|erro ao |ocorreu um erro|houve um erro|deu um erro|"
+    # Russian
+    r"не удалось|не загрузил|не получилось|не сработал|"
+    r"ничего не (?:воспроизвелось|играло|произошло|открылось|загрузилось)|"
+    r"ни одна песня не|ошибка при |произошла ошибка|"
+    # Hindi
+    r"नहीं कर सका|लोड नहीं|विफल|कुछ नहीं (?:चला|हुआ)|कोई गाना नहीं|"
+    # Tamil
+    r"முடியவில்லை|ஏற்றப்படவில்லை|எதுவும் இயக்கப்படவில்லை|பாடல் இயக்கப்படவில்லை",
+    re.I,
+)
+
+
+def done_admits_incomplete(summary: str) -> str | None:
+    """The phrase in a done summary that says the task did not finish, or None."""
+    text = _QUOTED_TEXT.sub(" ", summary or "")
+    m = _INCOMPLETE_EN.search(text) or _INCOMPLETE_OTHER.search(text)
+    return m.group(0).strip() if m else None
+
+
+def link_key(text: str) -> str | None:
+    """Canonical key for a link `open` argument, or None for an app/folder name."""
+    t = text.strip()
+    if not SCHEME.match(t):
+        return None
+    try:
+        p = urlsplit(t)
+        host = p.netloc.lower()
+        path = p.path.rstrip("/") or "/"
+        return urlunsplit((p.scheme.lower(), host, path, p.query, ""))
+    except ValueError:
+        return t.casefold()
+
 
 # Roles that keep keyboard focus once clicked or pressed (Return there
 # submits the field's form or does nothing; it presses no button).
@@ -295,15 +478,17 @@ def chord_keys(keys: list[str]) -> set[str]:
     return out - {"fn", "globe"}
 
 
+def screenshot_shortcut(cmd: Command, platform: str | None = None) -> bool:
+    """True for a `press` of a macOS screenshot chord (cmd+shift+3/4/5)."""
+    if cmd.verb != "press" or resolve_platform(platform) != "macos":
+        return False
+    return chord_keys(cmd.args["keys"]) in SCREENSHOT_COMBOS
+
+
 def private_drive_shortcut(cmd: Command, platform: str | None = None) -> bool:
     """True for a `press` Private Drive refuses: a system-wide shortcut, or
     on macOS a screenshot chord."""
-    if global_shortcut(cmd, platform):
-        return True
-    if cmd.verb != "press" or resolve_platform(platform) != "macos":
-        return False
-    keys = chord_keys(cmd.args["keys"])
-    return keys in SCREENSHOT_COMBOS
+    return global_shortcut(cmd, platform) or screenshot_shortcut(cmd, platform)
 
 
 def global_shortcut(cmd: Command, platform: str | None = None) -> bool:
@@ -402,6 +587,7 @@ class Brain:
         app_notes=None,
         front_app: FrontApp | None = None,
         frames_held: Callable[[], tuple[str, float] | None] | None = None,
+        frames_unavailable: Callable[[], tuple[str, float] | None] | None = None,
         frame_ready: Callable[[Frame], bool] | None = None,
     ):
         self.provider = provider
@@ -409,6 +595,10 @@ class Brain:
         # screen frames, else None (server/session.py). No turn plans on, and
         # no done is judged from, a frame that arrived before the hold.
         self.frames_held = frames_held
+        # (reason code, brain time reported) while the client says it cannot
+        # send screen frames (screen locked, display asleep, no display, no
+        # permission, capture stalled). No turn plans on an older frame.
+        self.frames_unavailable = frames_unavailable
         self._verify_held: str | None = None  # why the last done check was not judged
         self.frame_ready = frame_ready
         # Reads and activates the frontmost app (act/focus.py); the CLI sets
@@ -450,6 +640,7 @@ class Brain:
         self._hold_points: dict[int, tuple[int, int] | None] = {}  # id(hold mouse line) -> where it presses
         self._held_at: tuple[int, int] | None = None  # where the held mouse button went down
         self._focus_moved_t = 0.0  # monotonic time the last focus-moving line ran
+        self._focus_moved_turn = 0  # planner turn that ran the last focus-moving line
         self._releasing = False  # letting go of a held mouse button as a run ends: the stop checks let it through
         self._moving_back = False  # the let-go move back is out and has not finished
         self.decider = decider
@@ -476,6 +667,7 @@ class Brain:
         self.timings: list[ActionTiming] = []
         self.extra_images: list[Frame] = []
         self.interrupted = asyncio.Event()
+        self._interrupt_reason = ""  # why interrupted was set (user input, command rejected, needs_replan)
         # A terminal confirmation is open, and when the last one opened and
         # closed (time.monotonic): see ANSWER_KEY and _answers_prompt.
         self._answering = False
@@ -490,8 +682,14 @@ class Brain:
         self._last_dispatch_client_t: float | None = None  # the client's own clock (ack `at`)
         self._last_posted_client_t: float | None = None  # same, for _last_mutating_cmd only
         self._last_mutating_cmd: Command | None = None
+        self._mutation_serial = 0  # counts mutating lines dispatched (for one _settle wait each)
+        self._last_settled_serial = 0
+        self._no_change_pending = False  # the last judged action showed no visible change and none came since
         self._changes_at_mutation: int | None = None  # the ring's change count before that command
         self._seq_at_mutation: int | None = None  # the ring's newest frame seq before that command
+        # ring (changes, seq) before the last refused or failed line
+        self._failed_mark: tuple[int | None, int | None] | None = None
+        self._opened_links: dict[str, int] = {}  # link key -> turn it was opened in this run
         self._watchers: list[asyncio.Task] = []  # app-response clocks, outlive their turn
         self._hold: asyncio.Event | None = None  # set = the next turn's commands may run
         self._turn_mutated = False
@@ -568,6 +766,7 @@ class Brain:
                 self._target_pending = False
                 self._refocus_target = None
                 self._log("refocus", line="", result="pending_cleared", reason=reason)
+        self._interrupt_reason = reason
         self.interrupted.set()
         self._log("interrupt", reason=reason)
 
@@ -658,7 +857,11 @@ class Brain:
         if (
             self.cfg.background
             and not self._releasing
-            and (self._refused_turn or global_shortcut(cmd, self.cfg.platform))
+            and (
+                self._refused_turn
+                or global_shortcut(cmd, self.cfg.platform)
+                or screenshot_shortcut(cmd, self.cfg.platform)
+            )
         ):
             return True
         if (
@@ -698,6 +901,12 @@ class Brain:
             assessment.cancel()
         timing.dispatched_t = self.clock.now()
         timing.extra["verdict"] = "deny"
+        if not self.cfg.guide and cmd.verb in MUTATING:
+            # A refused action did not run: a later standalone `done` claiming
+            # it happened (e.g. a Background screenshot) must not pass unless
+            # the screen changed since the refusal.
+            self._no_change_pending = True
+            self._failed_mark = (getattr(self.ring, "changes", None), getattr(self.ring, "seq", None))
         if not self.cfg.guide:
             # Background: never a `done` from a turn whose plan could not run.
             if self._refused_turn:
@@ -736,6 +945,12 @@ class Brain:
                     if can_open
                     else "Work inside the app you are given, or click inside one of its windows."
                 )
+                if screenshot_shortcut(cmd, self.cfg.platform):
+                    self.feedback.append(BACKGROUND_SCREENSHOT.format(line=cmd.as_written))
+                    self.print(f"  REFUSED {cmd.raw}: background mode (screenshots need Drive)")
+                    self._log("background_refused", line=cmd.raw, reason="screenshot")
+                    self._finish_timing(timing)
+                    return
                 self.feedback.append(
                     f"{cmd.as_written} refused: in Background mode keys reach only the app in front, so system "
                     f"shortcuts (app search, the app switcher) do nothing. {how} The rest of that turn was skipped."
@@ -877,6 +1092,18 @@ class Brain:
         (client.state `ax_focus`), as an element dict; None here."""
         return None
 
+    async def _fresh_focus(self, turn: int) -> None:
+        """Wait (bounded) for the client's next focus report after a line that
+        moved focus, so the next turn plans and gates with current focus."""
+        return None
+
+    def _frame_predates_last_action(self, frame: Frame) -> bool:
+        """True when no frame has arrived since before the last successful
+        mutating line: the screenshot cannot show that line's effect yet."""
+        if self.cfg.dry_run or self._seq_at_mutation is None:
+            return False
+        return frame.seq <= self._seq_at_mutation
+
     def _note_focus_moved(self) -> None:
         """A line that may have moved keyboard focus just ran: older focus
         reports from the client no longer count."""
@@ -893,6 +1120,19 @@ class Brain:
         if not self._client_stale and (f := self.client_focus()):
             out.append(f)
         return out
+
+    def _risk_context(self) -> str:
+        """The Task/Recent context for the safety decider. Client error
+        details are kept to their code: refusal prose such as "nothing was
+        sent" describes what did not run, and the offline checker would read
+        its risky word (`sent`) as risk on the next line."""
+        recent = []
+        for line in self.confirmed[-4:]:
+            head, sep, err = line.rpartition(" (error: ")
+            if sep:
+                line = f"{head}{sep}{err.split(':', 1)[0].rstrip(')')})"
+            recent.append(line)
+        return f"Task: {self.task}\nRecent: {'; '.join(recent)}"
 
     def _plan(self, cmd: Command) -> dict:
         """What the safety gate needs about where a line lands, as
@@ -1351,6 +1591,25 @@ class Brain:
             self._log("repeat_skipped", line=cmd.raw)
             self._finish_timing(timing)
             return
+        if cmd.verb == "open" and (key := link_key(cmd.args["text"])) and key in self._opened_links:
+            if timing.turn - self._opened_links[key] <= DUPLICATE_OPEN_TURNS:
+                self._not_run(cmd)
+                if assessment is not None:
+                    assessment.cancel()
+                await self.gate.finalize(cmd, Verdict("deny", "already opened"))
+                timing.dispatched_t = self.clock.now()
+                timing.extra["verdict"] = "deny"
+                timing.extra["repeat_skipped"] = True
+                timing.extra["duplicate_open"] = True
+                self.confirmed.append(f"{cmd.as_written} (skipped: this link was already opened)")
+                self.feedback.append(
+                    f"{cmd.as_written} was skipped: you already opened that link in this task. Do not open it "
+                    "again; look at the current screenshot, wait for the page to load, or use the page's own controls."
+                )
+                self.print(f"  SKIPPED {cmd.raw}: link already opened")
+                self._log("duplicate_open_skipped", line=cmd.raw)
+                self._finish_timing(timing)
+                return
         self._showed = True
         if cmd.verb == "inspect":
             self._inspected = True
@@ -1384,7 +1643,7 @@ class Brain:
             self._done_summary = cmd.args["text"] or "done"
 
         if assessment is None:
-            context = f"Task: {self.task}\nRecent: {'; '.join(self.confirmed[-4:])}"
+            context = self._risk_context()
             plan = self._plan(cmd)
             assessment = asyncio.ensure_future(self.gate.assess(cmd, frame, context, **plan))
         mouse = cmd.verb in ("hold", "release") and cmd.args.get("key") == "mouse"
@@ -1401,6 +1660,8 @@ class Brain:
         else:
             verdict = await self._finalize(cmd, await assessment)
         timing.extra["verdict"] = verdict.action
+        if verdict.action == "deny":
+            timing.extra["not_confirmed"] = verdict.reason.endswith(" (not confirmed)")
         if verdict.fast:
             timing.extra["risk_backend"] = verdict.backend
         if verdict.risk is not None:
@@ -1450,7 +1711,7 @@ class Brain:
             # and the user if it asks), then send it without the flag.
             self.print(f"  {cmd.raw}: AX focus failed, checking it the normal way")
             self._log("fast_path_fallback", line=cmd.raw)
-            context = f"Task: {self.task}\nRecent: {'; '.join(self.confirmed[-4:])}"
+            context = self._risk_context()
             again = await self.gate.assess(cmd, frame, context, allow_fast=False, **(plan or {}))
             verdict = await self._finalize(cmd, again)
             timing.extra["verdict"] = verdict.action
@@ -1458,6 +1719,7 @@ class Brain:
             if verdict.risk is not None:
                 timing.extra["risk"] = round(verdict.risk, 3)
             if verdict.action == "deny":
+                timing.extra["not_confirmed"] = verdict.reason.endswith(" (not confirmed)")
                 res = ExecResult(cmd, error=f"denied: {verdict.reason}")
             elif self._stopping():
                 self._skip_stopped(cmd, timing, held)  # stopped during the re-check: no re-send
@@ -1477,6 +1739,7 @@ class Brain:
         timing.dispatched_t = res.posted_t if res.posted_t is not None else self.clock.now()
         if moves_focus(cmd):
             self._note_focus_moved()
+            self._focus_moved_turn = timing.turn
         if res.error is None:
             await self._retarget(cmd)
         if mouse and res.error is None:
@@ -1487,12 +1750,21 @@ class Brain:
             # The settle wait is for the last line sent, failed or not; the
             # no-change check is for the last line that succeeded (#263): its
             # post time, seq and change count always describe that one line.
+            self._mutation_serial += 1
             self._last_dispatch_t = timing.dispatched_t
             self._last_dispatch_client_t = res.posted_client_t
             if res.error is None:
                 self._last_mutating_cmd, self._changes_at_mutation = cmd, changes0
                 self._seq_at_mutation = seq0
                 self._last_posted_client_t = res.posted_client_t
+            else:
+                # A mutating line that did not run (client refusal or failure)
+                # is not progress: a later standalone `done` with nothing
+                # visible since must not pass as verified success. A screen
+                # change after it (e.g. a stale_target replan) clears it. The
+                # last successful action's tracking is left untouched (#263).
+                self._no_change_pending = True
+                self._failed_mark = (changes0, seq0)
         status = "ok" if res.error is None else f"error: {res.error}"
         if self.cfg.dry_run and res.events:
             status = "ok, simulated"
@@ -1504,8 +1776,10 @@ class Brain:
             self.tasks.note_for(note_task_id, cmd.args["text"])
         if cmd.verb == "open" and res.error is None:
             # A URL names a resource, not the browser or mail app that handles it.
-            if SCHEME.match(cmd.args["text"].strip()):
+            key = link_key(cmd.args["text"])
+            if key is not None:
                 self._opened = None
+                self._opened_links[key] = timing.turn
             else:
                 self._opened = res.opened_app or cmd.args["text"]
             if self.cfg.background and res.opened_kind == "app":
@@ -1514,6 +1788,11 @@ class Brain:
                 # model opened the app again and again ("switch to safari"
                 # repeated for 23 s, public benchmark).
                 self.feedback.append(BACKGROUND_OPENED.format(line=cmd.as_written))
+            elif self.cfg.background and res.opened_kind in ("url", "draft"):
+                # The same for a link: Brave (or the default browser) opens
+                # behind the front window, and the model reopened the link
+                # instead of waiting or asking the user to bring it forward.
+                self.feedback.append(BACKGROUND_OPENED_LINK.format(line=cmd.as_written))
         if res.error:
             timing.extra["error"] = res.error
             self._not_run(cmd)
@@ -1724,6 +2003,9 @@ class Brain:
 
     async def _turn(self, turn: int) -> tuple[int, bool]:
         """Run one planner turn. Returns (#commands, stopped_early)."""
+        await self._fresh_focus(turn)
+        if self._stopping():
+            return 0, True
         frames = self.ring.latest(self.cfg.frames_per_turn)
         frame = frames[-1]
         self.draw_budget.new_turn()
@@ -1758,6 +2040,9 @@ class Brain:
             )
         cursor_px = self._cursor_px(frame)
         a = self.tasks.get(self.note_task_id) if self.note_task_id is not None else self.tasks.active()
+        feedback = list(self.feedback)
+        if self._frame_predates_last_action(frame):
+            feedback.append(STALE_FRAME_NOTE)
         parts = dict(
             task=self.task,
             frame=frame,
@@ -1765,7 +2050,7 @@ class Brain:
             max_turns=self.cfg.max_turns,
             held=self.executor.held.describe(),
             confirmed=self.confirmed,
-            feedback=self.feedback,
+            feedback=feedback,
             tasks_summary=self.tasks.summary(),
             notes=self.tasks.notes(a.id) if a and a.status != "done" else [],  # notes(None) includes every task
             transcript=self.transcript,
@@ -1890,7 +2175,7 @@ class Brain:
                     line_done_t=now,
                 )
                 self.print(f"cmd {turn}.{n_cmds}  {p.raw}")
-                context = f"Task: {self.task}\nRecent: {'; '.join(self.confirmed[-4:])}"
+                context = self._risk_context()
                 plan = self._plan(p)
                 assessment = asyncio.create_task(self.gate.assess(p, frame, context, **plan))
                 assessments.append(assessment)
@@ -2155,25 +2440,34 @@ class Brain:
         """Wait (bounded) until the screen shows a reaction to our last action.
         True when a click or a Return since the last settle changed nothing on
         screen (public #624): the model is told, and a done written after it
-        is not taken as done.
+        is not taken as done. Each mutating line is waited for once.
 
         A client's frame can reach the brain before the action's
         acknowledgement; when the client says when it posted the input and
         when each frame was captured, that frame counts (ring.shows_after)."""
         no_change = False
-        if not self.cfg.dry_run and self._last_dispatch_t is not None:
+        if (
+            not self.cfg.dry_run
+            and self._last_dispatch_t is not None
+            and self._mutation_serial != self._last_settled_serial
+        ):
+            self._last_settled_serial = self._mutation_serial
             changed = await self.ring.wait_change_after(
                 self._last_dispatch_t, self.cfg.app_response_timeout_s, client_t=self._last_dispatch_client_t
             )
             moved = self._moved_since_mutation(self._last_posted_client_t)
-            if changed is None and not moved and self._last_mutating_cmd is not None:
+            if changed is not None or moved or self._moved_since_failure():
+                self._no_change_pending = False
+                self._failed_mark = None
+            elif self._last_mutating_cmd is not None:
                 cmd = self._last_mutating_cmd
                 if cmd.verb == "press" and "return" in cmd.args.get("keys", []):
                     no_change = True
                     self.feedback.append(
                         f"No visible screen change after {cmd.as_written}. "
                         "In web browsers or background mode, Return may not submit the form: "
-                        "try clicking the Search or Submit button or focusing the field first."
+                        "try clicking the Search or Submit button or focusing the field first. "
+                        "If the page is still loading, wait briefly and look again instead of repeating."
                     )
                 elif cmd.verb in ("click", "double", "el_press"):
                     no_change = True
@@ -2181,6 +2475,23 @@ class Brain:
                         f"No visible screen change after {cmd.as_written}. "
                         "Verify the target position or try a different control."
                     )
+                elif cmd.verb == "open":
+                    # An acknowledged open is progress even when the frame does
+                    # not change (Background never brings the app forward).
+                    self._no_change_pending = False
+                    self._failed_mark = None
+                    if not self.cfg.background:
+                        # Opening is an acknowledgement from the app, not a screen
+                        # effect to judge done by: a page may still be loading or
+                        # an app starting when the frame arrives. Tell the model
+                        # what to do instead of refusing done on its own.
+                        self.feedback.append(
+                            f"No visible screen change yet after {cmd.as_written}. The app or page may still be "
+                            "loading: wait briefly and look at the next screenshot before trying another way, and "
+                            "do not open the same link again."
+                        )
+                if no_change:
+                    self._no_change_pending = True
             self._last_mutating_cmd = None
         return no_change
 
@@ -2224,6 +2535,31 @@ class Brain:
             cap = f.meta.get("captured")
             if not isinstance(cap, (int, float)) or isinstance(cap, bool) or cap >= client_t:
                 return True
+        return False
+
+    def _moved_since_failure(self) -> bool:
+        """A changed frame arrived after the last refused or failed mutating
+        line (the ring mark was taken before it was dispatched). A frame the
+        client stamped as captured before the last successful action posted
+        cannot show progress after either one (#263)."""
+        mark = self._failed_mark
+        if mark is None:
+            return False
+        c0, s0 = mark
+        changes = getattr(self.ring, "changes", 0)
+        if c0 is None or changes <= c0:
+            return False
+        if s0 is None:
+            return True
+        newer = [f for f in self.ring.latest(1 << 16) if f.changed and f.seq > s0]
+        if len(newer) < changes - c0:
+            return True  # some fell out of the ring: their capture time is unknown
+        limit = self._last_posted_client_t
+        for f in newer:
+            cap = f.meta.get("captured")
+            if limit is not None and isinstance(cap, (int, float)) and not isinstance(cap, bool) and cap < limit:
+                continue
+            return True
         return False
 
     async def _app_state(self, frame: Frame) -> str:
@@ -2349,7 +2685,15 @@ class Brain:
         Guide); AgentActing when another run holds it."""
         return acting() if not self.cfg.dry_run and not self.cfg.guide else nullcontext()
 
+    def _capture_issue(self):
+        """The client-reported reason it cannot send screen frames, if any."""
+        if not self.frames_unavailable:
+            return None
+        hit = self.frames_unavailable()
+        return hit[0] if hit else None
+
     async def _run(self, task: str) -> RunResult:
+        task = strip_wake(task)
         self.task = task
         start = self.clock.now()
         if self.tasks.active() is None:
@@ -2358,12 +2702,14 @@ class Brain:
             else:
                 # Another CLI job may have taken and released the active slot.
                 self.tasks.activate(self.note_task_id)
+        # The client already said why it cannot send frames (locked screen,
+        # sleeping display, no display, Screen Recording off): do not wait or
+        # plan on an older frame; name the reason.
+        if (why := self._capture_issue()) is not None:
+            return RunResult("error", error=no_frames_error(why))
         first = await self.ring.wait_first(timeout=5.0)
         if first is None:
-            return RunResult(
-                "error",
-                error="no frames captured (Screen Recording permission? The Mac app also holds frames while Accessibility is off or a focused password field cannot be hidden)",
-            )
+            return RunResult("error", error=no_frames_error(self._capture_issue()))
         utterance = self.transcript[-1] if self.transcript else task
         await self.ground_target(utterance, self.ring.newest() or first)
         result = RunResult("max_turns")
@@ -2379,15 +2725,20 @@ class Brain:
                 result.status = "timeout"
                 break
             if self.interrupted.is_set():
-                await self._let_go_before_exit("interrupted")
+                reason = self._interrupt_reason or "interrupt"
+                user_took_over = reason.startswith("user")
+                await self._let_go_before_exit(reason)
                 released = self.executor.release_all()
                 if released:
                     self.print(f"released held input: {' '.join(e.describe() for e in released)}")
-                self.print("interrupted: waiting for the user to be idle for 1.5 s")
-                while self.user_idle and self.user_idle() < 1.5 and not self.killswitch.stopped:
-                    await asyncio.sleep(0.1)
+                if user_took_over:
+                    self.print("interrupted: waiting for the user to be idle for 1.5 s")
+                    while self.user_idle and self.user_idle() < 1.5 and not self.killswitch.stopped:
+                        await asyncio.sleep(0.1)
                 self.interrupted.clear()
-                self.feedback.append("The user interrupted; re-check the screen before acting.")
+                self._interrupt_reason = ""
+                if user_took_over:
+                    self.feedback.append("The user interrupted; re-check the screen before acting.")
             if (why := await self._wait_frames()) is not None:
                 result.status, result.error = "error", f"the app stopped sending the screen: {why}"
                 self.print(f"stopped: {result.error}")
@@ -2529,6 +2880,27 @@ class Brain:
                     result.status, result.summary = "unverified", summary
                     result.error = "model said done but its last action changed nothing on screen (no turns left)"
                     break
+                if (phrase := done_admits_incomplete(summary)) is not None:
+                    # The model's own summary admits the requested outcome did
+                    # not happen (the 04:30 run ended done with "page hasn't
+                    # loaded yet, so I couldn't start Tamil songs"). Never
+                    # report that as success, whatever the verifier says.
+                    self.print(f"done refused: summary says the task is not complete ({phrase!r})")
+                    self._log("done_check", ok=False, reason="summary says incomplete")
+                    self.feedback.append(
+                        f'You wrote done "{summary}", but that summary says the task is not complete '
+                        f"({phrase!r}). Do not write done for a partial or failed result: look at the screenshot "
+                        'and continue the task, or use say "..." to tell the user what worked and what '
+                        "remains, then stop."
+                    )
+                    if not self.cfg.dry_run and self._after_repeat(changes0, result):
+                        break
+                    if turn < self.cfg.max_turns:
+                        self._done_summary = None
+                        continue
+                    result.status, result.summary = "unverified", summary
+                    result.error = "model said done but its own summary says the task is not complete (no turns left)"
+                    break
                 p = await self._verify_done(summary) if self.cfg.verify_done else None
                 result.verified_p = p
                 if self.cfg.verify_done and not self.cfg.dry_run and p is None:
@@ -2561,6 +2933,39 @@ class Brain:
                         f"(the latest screenshot does not show the claimed effect; {why})"
                     )
                     break
+                if self.cfg.verify_done and not self.cfg.dry_run and self._no_change_pending:
+                    if self._moved_since_mutation(self._last_posted_client_t) or self._moved_since_failure():
+                        self._no_change_pending = False
+                        self._failed_mark = None
+                    elif p is None or p <= NEUTRAL_STEP_DONE:
+                        # A click/Return that changed nothing, then a standalone
+                        # done while the offline checker answers neutral 0.5
+                        # (the Background YouTube run): not verified success.
+                        self.print(
+                            f"done refused: last action showed no visible change and step_done is neutral (p={p})"
+                        )
+                        self._log("done_check", ok=False, reason="no visible change and neutral verifier")
+                        score = f" (p={p:.2f})" if p is not None else ""
+                        self.feedback.append(
+                            "You wrote done, but your last action showed no visible screen change and the "
+                            f"verifier did not confirm the result{score}. Do not claim success without seeing "
+                            'the result: look at the screenshot and continue the task, or use say "..." to '
+                            "tell the user what remains, then stop."
+                        )
+                        if self._after_repeat(changes0, result):
+                            break
+                        if turn < self.cfg.max_turns:
+                            self._done_summary = None
+                            continue
+                        result.status, result.summary = "unverified", summary
+                        result.error = (
+                            "model said done but its last actions showed no visible screen change and "
+                            f"step_done did not confirm the result (p={p:.2f}; no turns left)"
+                            if p is not None
+                            else "model said done but its last actions showed no visible screen change "
+                            "and no verifier confirmed it (no turns left)"
+                        )
+                        break
                 result.status, result.summary = "done", summary
                 break
             # Let the screen react before the next observation.

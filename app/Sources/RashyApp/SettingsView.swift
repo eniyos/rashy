@@ -342,6 +342,9 @@ struct SettingsView: View {
                 if let stale = InputReadiness.staleGrantNote(granted) {
                     Text(stale).font(T.callout).foregroundStyle(P.ink2)
                 }
+                if let issue = granted.captureIssue, issue != .screenRecording || granted.screenRecordingWorks {
+                    Text(InputReadiness.problem(for: issue).full).font(T.callout).foregroundStyle(P.ink2)
+                }
                 permissionRow("Microphone", mic.status == .authorized,
                               button: mic.status == .notDetermined ? "Allow" : "Open") {
                     Task { await mic.resolve { PermissionsModel.open("Privacy_Microphone") } }
