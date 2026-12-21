@@ -260,7 +260,7 @@ def test_bad_social_links_go_to_the_planner(text):
         ("sms 919876543210", "sms:+919876543210"),
         ("text message 919876543210", "sms:+919876543210"),
         ("email alice@example.com", "mailto:alice@example.com"),
-        ("email alice@example.com.", "mailto:alice@example.com"),
+        ("email alice@example.com" + ".", "mailto:alice@example.com"),
         ("email alice@example.com subject Lunch", "mailto:alice@example.com?subject=Lunch"),
         (
             "email alice@example.com subject Lunch body See you at noon",
