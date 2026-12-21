@@ -141,6 +141,7 @@ public final class BuddyModel: ObservableObject {
             Announcer.shared.announce("Rashy is \(labelText.isEmpty ? "idle" : labelText)")
         }
         errorStart = s == .error ? Self.now : nil
+        if s == .done || s == .paused || s == .error { clearTranscript() }
         if s == .done { burstStart = Self.now }
         stateReset = (s == .error || s == .done) ? Self.now + 4 : nil
         if s != .waiting, let c = confirm {
@@ -157,6 +158,10 @@ public final class BuddyModel: ObservableObject {
 
     public func say(_ text: String) { bubble = Bubble(text: text, style: .say, start: Self.now) }
     public func transcript(_ text: String) { bubble = Bubble(text: text, style: .transcript, start: Self.now) }
+    /// Drop any bubble: a new push to talk starts a fresh turn.
+    public func clearBubble() { if bubble != nil { bubble = nil } }
+    /// Drop only a transcript bubble; a spoken `say` line keeps its own fade.
+    public func clearTranscript() { if bubble?.style == .transcript { bubble = nil } }
 
     /// Who answered the confirmation pill; logged with every approval.
     public enum ConfirmSource: String, Sendable {

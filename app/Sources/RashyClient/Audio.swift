@@ -144,10 +144,17 @@ public protocol MicrophoneStreaming: AnyObject {
     func stop()
 }
 
+public enum MicStreamerError: Error, Equatable {
+    /// No usable input format: no microphone, permission denied, or the
+    /// device is gone. Thrown before installTap, which would otherwise raise.
+    case noInput
+}
+
 /// Microphone -> 24 kHz mono PCM16 chunks. Starting it opens the mic (and may
 /// prompt for permission); nothing starts it until the user holds the talk key.
 public final class MicStreamer: MicrophoneStreaming {
     let engine = AVAudioEngine()
+    let stateLock = NSLock()
     var converter: PCMConverter?
     var chunker = PCMChunker()
     public var onChunk: ((Data) -> Void)?
@@ -155,6 +162,9 @@ public final class MicStreamer: MicrophoneStreaming {
     public private(set) var running = false
     /// Core Audio device to open; nil = the system default input.
     public var deviceID: UInt32?
+    /// False after stop until the next start: a buffer already on its way from
+    /// the audio thread cannot leak into the next recording.
+    private var accepting = true
 
     public init() {}
 
@@ -168,8 +178,16 @@ public final class MicStreamer: MicrophoneStreaming {
             _ = AudioUnitSetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0,
                                      &id, UInt32(MemoryLayout<UInt32>.size))
         }
-        let fmt = Self.tapFormat(hardware: input.inputFormat(forBus: 0), node: input.outputFormat(forBus: 0))
-        converter = PCMConverter(from: fmt)
+        guard let fmt = Self.usableTapFormat(hardware: input.inputFormat(forBus: 0),
+                                             node: input.outputFormat(forBus: 0)),
+              let newConverter = PCMConverter(from: fmt)
+        else {
+            throw MicStreamerError.noInput
+        }
+        stateLock.lock()
+        converter = newConverter
+        accepting = true
+        stateLock.unlock()
         input.installTap(onBus: 0, bufferSize: 1024, format: fmt) { [weak self] buf, _ in self?.handle(buf) }
         do {
             try engine.start()
@@ -177,6 +195,9 @@ public final class MicStreamer: MicrophoneStreaming {
             // Left in place, this tap makes the next start install a second
             // one on bus 0, and AVAudioEngine raises an uncaught exception.
             input.removeTap(onBus: 0)
+            stateLock.lock()
+            converter = nil
+            stateLock.unlock()
             throw error
         }
         running = true
@@ -192,20 +213,44 @@ public final class MicStreamer: MicrophoneStreaming {
         hardware.sampleRate > 0 && hardware.channelCount > 0 ? hardware : node
     }
 
+    /// Like `tapFormat`, but nil when neither format has samples or channels
+    /// (no input device, or microphone access denied): installing a tap with
+    /// a 0 Hz format raises an Objective-C exception that Swift cannot catch.
+    static func usableTapFormat(hardware: AVAudioFormat, node: AVAudioFormat) -> AVAudioFormat? {
+        let f = tapFormat(hardware: hardware, node: node)
+        return f.sampleRate > 0 && f.channelCount > 0 ? f : nil
+    }
+
     public func stop() {
         guard running else { return }
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
         running = false
-        if let tail = chunker.flush() { onChunk?(tail) }
+        stateLock.lock()
+        accepting = false
+        let tail = chunker.flush()
+        stateLock.unlock()
+        if let tail { onChunk?(tail) }
     }
 
     /// Public so tests can feed generated buffers without a microphone.
     public func handle(_ buf: AVAudioPCMBuffer) {
+        stateLock.lock()
+        guard accepting else {
+            stateLock.unlock()
+            return
+        }
         if converter == nil { converter = PCMConverter(from: buf.format) }
-        guard let samples = converter?.convert(buf), !samples.isEmpty else { return }
+        guard let conv = converter else {
+            stateLock.unlock()
+            return
+        }
+        let samples = conv.convert(buf)
+        let chunks = samples.isEmpty ? [] : chunker.push(samples)
+        stateLock.unlock()
+        guard !samples.isEmpty else { return }
         onLevel?(AudioLevel.level(samples))
-        for c in chunker.push(samples) { onChunk?(c) }
+        for c in chunks { onChunk?(c) }
     }
 }
 
