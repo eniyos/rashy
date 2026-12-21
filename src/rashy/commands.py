@@ -260,13 +260,59 @@ def _unterminated_quote(text: str) -> bool:
     return True
 
 
+def _normalize_typed_text(text: str) -> str:
+    """Turn curly quotes around the whole typed text into straight delimiters.
+
+    Curly punctuation inside the text (don’t, “quoted”) is what the user asked
+    to type, so it stays as written; only a wrapping pair is syntax.
+    """
+    if not text:
+        return text
+    close = {"“": "”", "‘": "’"}.get(text[0])
+    if close is None:
+        return text
+    quote = '"' if text[0] == "“" else "'"
+    if len(text) >= 2 and text[-1] == close:
+        return quote + text[1:-1] + quote
+    return quote + text[1:]
+
+
+def _smart(line: str) -> str:
+    """Normalize smart quotes as syntax without touching typed text."""
+    m = re.match(r"([A-Za-z_]+)(\b.*)$", line, re.S)
+    if not m or m.group(1).lower() not in {"type", "write"}:
+        return line.translate(_SMART)
+    word, rest = m.group(1), m.group(2)
+    lead = re.match(r"^\s*", rest).group(0)
+    tail = rest[len(lead) :]
+    if tail.startswith(":"):
+        tail = tail[1:]
+        gap = re.match(r"^\s*", tail).group(0)
+        lead += ":" + gap
+        tail = tail[len(gap) :]
+    else:
+        em = _ELEMENT.match(tail)
+        if em:
+            after = em.group(2)
+            gap = re.match(r"^\s*", after).group(0)
+            prefix = f"#{em.group(1)}{gap}"
+            tail = after[len(gap) :]
+            if tail.startswith(":"):
+                tail = tail[1:]
+                gap = re.match(r"^\s*", tail).group(0)
+                prefix += ":" + gap
+                tail = tail[len(gap) :]
+            lead += prefix
+    return word + lead + _normalize_typed_text(tail)
+
+
 def _clean(line: str) -> str:
-    s = line.translate(_SMART).strip()
+    s = line.strip()
     s = _PREFIX.sub("", s, count=1)
     s = s.rstrip("`").strip()
     # click(10, 20) / click 10,20 -> click 10 20
     s = re.sub(r"^([A-Za-z_]+)\((.*)\)\s*;?$", r"\1 \2", s)
-    return s
+    return _smart(s)
 
 
 def _nums(tokens: list[str], n: int) -> list[int] | None:

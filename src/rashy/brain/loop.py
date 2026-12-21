@@ -136,6 +136,9 @@ BACKGROUND_SCREENSHOT = (
     "work. Ask the user with say to switch to Drive mode or take the screenshot themselves; do not try the "
     "shortcut again. The rest of that turn was skipped."
 )
+# What an instant screenshot request says when the chord is refused: the
+# instant lane surfaces the timing's error as "“<task>” did not run: <why>".
+SCREENSHOT_NEEDS_DRIVE = "{mode} mode cannot take screenshots; switch to Drive mode or take the screenshot yourself"
 # Told when a done claims success before any action has run and the verifier is
 # neutral (the offline local checker answers 0.5): nothing was done or shown to
 # verify, so the claim is refused and the planner is asked to act instead.
@@ -1011,6 +1014,8 @@ class Brain:
                     return
                 if self.cfg.private_drive:
                     self.confirmed.append(f"{cmd.as_written} (refused: private mode)")
+                    if screenshot_shortcut(cmd, self.cfg.platform):
+                        timing.extra["error"] = SCREENSHOT_NEEDS_DRIVE.format(mode="Private")
                     if resolve_platform(self.cfg.platform) == "macos":
                         why = (
                             "in Private mode keys go only to the shared app, so system shortcuts (app search, "
@@ -1035,6 +1040,7 @@ class Brain:
                 )
                 if screenshot_shortcut(cmd, self.cfg.platform):
                     self.feedback.append(BACKGROUND_SCREENSHOT.format(line=cmd.as_written))
+                    timing.extra["error"] = SCREENSHOT_NEEDS_DRIVE.format(mode="Background")
                     self.print(f"  REFUSED {cmd.raw}: background mode (screenshots need Drive)")
                     self._log("background_refused", line=cmd.raw, reason="screenshot")
                     self._finish_timing(timing)
@@ -1257,7 +1263,7 @@ class Brain:
             and self._pointer_at is not None
         ):
             out.append(self._hit(*self._pointer_at))
-        elif focus_key or (v == "type" and any(c in a["text"] for c in " \n\r")):
+        elif focus_key or v == "type":
             out += self._focused()
         targets = [e for e in out if e]
         # Planned state after this line.
@@ -1284,7 +1290,13 @@ class Brain:
             elif v in ("el_focus", "el_type"):
                 self._focus = a.get("element")
             elif v == "type":
-                pass  # typing stays in the focused element
+                # Typing stays in the focused element: remember a known text
+                # focus (from the plan or the client report) so Space, Return
+                # or more typing later in this turn still knows it. A control
+                # character in the text already cleared it above.
+                known = next((e for e in reversed(targets) if e.get("role") in TEXT_ROLES), None)
+                if known is not None:
+                    self._focus = known
             elif v in ("el_press", "click", "double") or focus_key:
                 # A text field keeps focus once clicked; a button may open a
                 # dialog whose default button takes it.
