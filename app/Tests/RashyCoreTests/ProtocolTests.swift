@@ -39,6 +39,18 @@ import Testing
         #expect(t.notes == ["one"])
     }
 
+    @Test func taskUpdatedKeepsLargeIntIDsExact() throws {
+        // Brain task ids carry a 35-bit random prefix (up to ~3.4e15); a JSONValue
+        // number must re-encode as an integer so TaskUpdated keeps the id.
+        let raw = #"{"type":"task.updated","id":"e","ts":1,"data":{"task_id":2425186027200001,"state":"done","title":"Dry run","origin":"user"}}"#
+        let env = try Envelope.decode(raw)
+        let t = try env.payload(TaskUpdated.self)
+        #expect(t.task_id == "2425186027200001")
+        #expect(t.state == "done")
+        let back = try Envelope.decode(try env.encoded())
+        #expect(try back.payload(TaskUpdated.self).task_id == "2425186027200001")
+    }
+
     @Test func nackAndResultsEncode() throws {
         let nack = InputNack(scope: .escape, cmdIDs: ["c3", "c4"], released: ["shift", "mouse_left"])
         let v = try JSONValue.from(nack)
