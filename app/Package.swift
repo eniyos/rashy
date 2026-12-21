@@ -57,6 +57,7 @@ let package = Package(
         .target(
             name: "RashyClient",
             dependencies: ["RashyCore"],
+            resources: [.copy("Resources/Cursors")],
             swiftSettings: v5,
             linkerSettings: [
                 .linkedFramework("ScreenCaptureKit"),

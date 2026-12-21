@@ -149,7 +149,7 @@ struct PermissionsArt: View {
     }
 }
 
-/// The practice directory with the Drop doing the search (first try).
+/// The practice directory with the companion doing the search (first try).
 struct PracticeStage: View {
     let phase: GuidePhase
 
@@ -159,14 +159,17 @@ struct PracticeStage: View {
     static let field = CGPoint(x: 150 + 16 + 150, y: 22 + 14 + 17 + 10 + 14)
     /// Near the button's right edge, so the Drop does not hide its label.
     static let search = CGPoint(x: 150 + 16 + 230 + 8 + 66, y: 22 + 14 + 17 + 10 + 20)
-    static let rest = CGPoint(x: 610, y: 116)
+    static let rest = CGPoint(x: 574, y: 90)
+    /// The thinking face rests below the "Search the directory for Jev" bubble.
+    static let thinking = CGPoint(x: 591, y: 150)
 
     var query: String { phase.rawValue >= GuidePhase.typing.rawValue ? "Jev" : "" }
     var result: String { phase == .done ? "Results for Jev: Jev Lindqvist" : "No search yet" }
 
     var target: CGPoint {
         switch phase {
-        case .idle, .asked: return Self.rest
+        case .idle: return Self.rest
+        case .asked: return Self.thinking
         case .clickField, .typing: return Self.field
         case .pressSearch, .done: return Self.search
         }
@@ -228,10 +231,14 @@ struct PracticeStage: View {
                     .fixedSize()
                     .offset(x: 470, y: 64)
             }
-            // The Drop's tip sits on the target.
-            BuddyView(state: buddy).scaleEffect(1.4)
-                .frame(width: 28, height: 28)
-                .offset(x: target.x - 4, y: target.y - 4)
+            // The sprite's ANI hotspot sits on the target. 2× keeps every
+            // source pixel a whole 2×2-point block (4×4 at 2× PNG).
+            let hot = CursorSprite.hotspot(for: buddy)
+            let s: CGFloat = 2
+            let side = CursorSprite.canvas.width / 2
+            BuddyView(state: buddy).scaleEffect(s)
+                .frame(width: CursorSprite.canvas.width, height: CursorSprite.canvas.height)
+                .offset(x: target.x + (side - hot.x) * s - side, y: target.y + (side - hot.y) * s - side)
             if phase.running && phase != .asked {
                 Text(phase.caption).font(.system(size: 12, weight: .semibold)).foregroundStyle(P.onAction)
                     .padding(.horizontal, 10).frame(height: 26)
