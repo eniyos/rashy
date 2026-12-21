@@ -597,28 +597,28 @@ def test_click_pointer_phrases(text, expected):
 @pytest.mark.parametrize(
     "text",
     [
-        "play Tamil songs on YouTube",
         "play some Tamil songs",
         "play Tamil music",
         "put on some Tamil songs",
         "put on Spotify",
         "play on YouTube",
         "pause",
-        "pause the music",
-        "resume playback",
-        "next song",
-        "skip this track",
-        "search YouTube for Tamil songs",
+        "pause the video",
+        "play the video",
         "open YouTube and play Tamil songs",
         "open YouTube and play some Tamil songs",
         "open Apple Music and play some Tamil songs",
         "open music and play some Tamil songs",
         "open Spotify and play Tamil songs",
+        "open YouTube and search for Tamil songs",
+        "search google for dosa and open the first result",
     ],
 )
 def test_playback_and_search_requests_stay_with_the_planner(text):
     # Multi-step (open/focus, search, click, wait, verify) or ambiguous:
-    # never claimed by the deterministic fast path.
+    # never claimed by the deterministic fast path. Single-intent site
+    # searches, YouTube "play ... on youtube" and media transport keys are
+    # instant now (tests/test_playbook_rungs.py).
     assert mac(text) is None
 
 

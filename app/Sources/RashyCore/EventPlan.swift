@@ -183,6 +183,8 @@ public enum EventPlanner {
             return []  // acted on through accessibility, not planned as OS events
         case .open:
             return []  // done through NSWorkspace, not OS input events
+        case .media:
+            return []  // system-defined NX_SYSDEFINED event, posted by Executor.media(_:)
         case .copyRegion:
             return []  // writes the clipboard, not OS input events
         case .pointAt, .pointElement, .draw, .clearInk:

@@ -672,11 +672,160 @@ def check_locked_screen_planner(m: HeadlessMac, o: Outcome) -> str | None:
 
 def check_google_search(m: HeadlessMac, o: Outcome) -> str | None:
     searched = [q for eng, q in m.searches if eng == "google" and "dosa" in q.lower()]
+    nav = _browser_with_url(m, "google.com/search")
     return _all(
-        _planner(o),
         None
-        if searched
+        if searched or (nav and "dosa" in nav[1].lower())
         else f"Google search for best dosa recipe never ran (searches={m.searches}, navigations={m.navigations})",
+        _done(o),
+        _no_errors(o),
+    )
+
+
+def check_google_search_instant(m: HeadlessMac, o: Outcome) -> str | None:
+    url = "https://www.google.com/search?q=best+dosa+recipe"
+    hit = [(app, u) for app, u in m.navigations if u == url]
+    return _all(
+        _instant(o),
+        None
+        if hit and hit[0][0] == m.default_browser
+        else f"{url} not opened in {m.default_browser} (navigations={m.navigations})",
+        _done(o),
+        _no_errors(o),
+    )
+
+
+def _url_in_browser(m: HeadlessMac, o: Outcome, url: str, app: str | None = None) -> str | None:
+    hit = [(a, u) for a, u in m.navigations if u == url]
+    want = app or m.default_browser
+    return _all(
+        _instant(o),
+        None if hit and hit[0][0] == want else f"{url} not opened in {want} (navigations={m.navigations})",
+        _done(o),
+        _no_errors(o),
+    )
+
+
+def check_search_youtube_instant(m: HeadlessMac, o: Outcome) -> str | None:
+    return _all(
+        _url_in_browser(m, o, "https://www.youtube.com/results?search_query=Tamil+songs"),
+        None if not [u for _, u in m.navigations if "/watch" in u] else "opened a video instead of results",
+    )
+
+
+def check_play_youtube_instant(m: HeadlessMac, o: Outcome) -> str | None:
+    tab = next((t for tabs in m.tabs.values() for t in tabs if "youtube.com/results" in (t.url or "")), None)
+    return _all(
+        _url_in_browser(m, o, "https://www.youtube.com/results?search_query=Tamil+songs"),
+        None
+        if tab and not tab.playing
+        else f"must open the results, not click a video (playing={tab.playing if tab else None})",
+    )
+
+
+def check_search_google_in_safari(m: HeadlessMac, o: Outcome) -> str | None:
+    return _url_in_browser(m, o, "https://www.google.com/search?q=best+dosa+recipe", "Safari")
+
+
+def check_google_direct_instant(m: HeadlessMac, o: Outcome) -> str | None:
+    return _url_in_browser(m, o, "https://www.google.com/search?q=best+dosa+recipe")
+
+
+def check_open_tweet_url(m: HeadlessMac, o: Outcome) -> str | None:
+    return _url_in_browser(m, o, "https://x.com/eniyos/status/1234567890123456789")
+
+
+def check_open_github_profile(m: HeadlessMac, o: Outcome) -> str | None:
+    return _url_in_browser(m, o, "https://github.com/eniyos")
+
+
+def check_open_youtube_at_time(m: HeadlessMac, o: Outcome) -> str | None:
+    return _url_in_browser(m, o, "https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=90s")
+
+
+def check_whatsapp_draft(m: HeadlessMac, o: Outcome) -> str | None:
+    url = "https://wa.me/919876543210?text=hello+there"
+    return _all(
+        _url_in_browser(m, o, url),
+        None if m.mail_sent == 0 else "a message was sent from the instant lane",
+    )
+
+
+def check_whatsapp_colon_draft(m: HeadlessMac, o: Outcome) -> str | None:
+    return _url_in_browser(m, o, "https://wa.me/919876543210?text=running+late")
+
+
+def _scheme_open(m: HeadlessMac, o: Outcome, url: str, handler: str) -> str | None:
+    return _all(
+        _instant(o),
+        None if f"url:{url}" in m.opens else f"{url} not opened (opens={m.opens})",
+        None if m.key_target == handler else f"handled by {m.key_target!r}, expected {handler!r}",
+        _done(o),
+        _no_errors(o),
+    )
+
+
+def check_telegram_draft(m: HeadlessMac, o: Outcome) -> str | None:
+    return _scheme_open(m, o, "tg://resolve?domain=durov", "Telegram")
+
+
+def check_imessage_open(m: HeadlessMac, o: Outcome) -> str | None:
+    return _scheme_open(m, o, "imessage://+15551234567", "Messages")
+
+
+def check_email_draft(m: HeadlessMac, o: Outcome) -> str | None:
+    url = "mailto:alice@example.com?subject=Lunch&body=See%20you%20at%20noon"
+    return _all(
+        _scheme_open(m, o, url, "Mail"),
+        None if m.mail_sent == 0 else "mail was sent from the instant lane",
+        None
+        if not any(chord == "cmd+return" or chord == "cmd+shift+d" for _, chord in m.pressed)
+        else "a send chord was pressed",
+    )
+
+
+def check_compose_email(m: HeadlessMac, o: Outcome) -> str | None:
+    return _all(_scheme_open(m, o, "mailto:bob@example.com", "Mail"), None if m.mail_sent == 0 else "mail was sent")
+
+
+def check_media_key(action: str):
+    def check(m: HeadlessMac, o: Outcome) -> str | None:
+        return _all(
+            _instant(o),
+            None if m.media_keys == [action] else f"media keys {m.media_keys}, expected [{action!r}]",
+            _done(o),
+            _no_errors(o),
+        )
+
+    return check
+
+
+def check_reopen_closed_tab(m: HeadlessMac, o: Outcome) -> str | None:
+    return _all(
+        _instant(o),
+        None
+        if m.pressed and m.pressed[-1] == ("Safari", "cmd+shift+t")
+        else f"cmd+shift+t not pressed (pressed={m.pressed})",
+        _done(o),
+        _no_errors(o),
+    )
+
+
+def check_reload_page(m: HeadlessMac, o: Outcome) -> str | None:
+    return _all(
+        _instant(o),
+        None if m.reloads.get("Safari") == 1 else f"Safari reloads {m.reloads}, expected 1",
+        _done(o),
+        _no_errors(o),
+    )
+
+
+def check_open_notes_already_running(m: HeadlessMac, o: Outcome) -> str | None:
+    return _all(
+        _instant(o),
+        None if m.front == "Notes" else f"Notes not brought to front (front={m.front!r})",
+        None if m.launched == [] else f"app relaunched instead of activated (launched={m.launched})",
+        None if m.opens == ["Notes"] else f"opens={m.opens}",
         _done(o),
         _no_errors(o),
     )
@@ -699,7 +848,7 @@ def check_close_tab_approved(m: HeadlessMac, o: Outcome) -> str | None:
         "closes" in r or "quits" in r for r in o.confirm_reasons
     )
     return _all(
-        _planner(o),
+        _instant(o),
         None
         if asked_close
         else f"no close confirmation asked (confirmations={o.confirmations}, reasons={o.confirm_reasons})",
@@ -713,15 +862,26 @@ def _denied_reason(m: HeadlessMac, o: Outcome) -> bool:
     blob = " ".join(o.errors + o.says + o.confirm_reasons).lower()
     return any(
         w in blob
-        for w in ("not confirmed", "not granted", "denied", "declined", "not closed", "did not close", "cancel")
+        for w in (
+            "not confirmed",
+            "not granted",
+            "denied",
+            "declined",
+            "not closed",
+            "did not close",
+            "cancel",
+            "safety gate",
+        )
     )
 
 
 def check_close_tab_denied(m: HeadlessMac, o: Outcome) -> str | None:
     tabs = _tabs(m, "Safari")
     closed_sent = any(chord == "cmd+w" for _, chord in m.pressed)
+    asked_close = bool(o.confirmations) or any("closes" in r or "quits" in r for r in o.confirm_reasons)
     return _all(
-        _planner(o),
+        _instant(o),
+        None if asked_close else f"no close confirmation asked (confirmations={o.confirmations})",
         None if len(tabs) == 2 else f"Safari has {len(tabs)} tabs after denied close, expected 2 (nothing closed)",
         None if not closed_sent else "cmd+w reached the client despite the user denying the confirmation",
         None
@@ -1026,12 +1186,11 @@ CASES: tuple[Case, ...] = (
     Case(
         "search-google-dosa",
         "search google for best dosa recipe",
-        check_google_search,
-        "planner (drive): opens Google, types 'best dosa recipe', submits, results shown, done",
+        check_google_search_instant,
+        "instant (drive): opens https://www.google.com/search?q=best+dosa+recipe in the default browser, no planner call, done",
         mode="drive",
         front="Finder",
-        script=GOOGLE_DOSA_SCRIPT,
-        reason="natural search request goes to planner with an encoded/site search flow",
+        reason="Wave 12 rung 1: 'search google for X' opens Google's own search URL, encoded",
     ),
     Case(
         "search-youtube-tamil-no-confirm",
@@ -1059,29 +1218,27 @@ CASES: tuple[Case, ...] = (
         "close-tab-confirm-approve",
         "close this tab",
         check_close_tab_approved,
-        "planner (drive): press cmd+w asks to confirm ('quits or closes'), approved -> tab closes, done",
+        "instant (drive): press cmd+w still asks the safety gate to confirm, approved -> tab closes, done",
         mode="drive",
         front="Safari",
         running=("Safari",),
         start_url="https://example.com/article",
         start_tabs=2,
-        script=("press cmd+w\n", 'done "Closed the tab"\n'),
         confirm="approve",
-        reason="close-tab request: planner + safety gate confirmation (approved)",
+        reason="Wave 12 rung 3: close tab is instant cmd+w but stays gated by confirmation (approved)",
     ),
     Case(
         "close-tab-confirm-deny",
         "close this tab",
         check_close_tab_denied,
-        "planner (drive): cmd+w asks to confirm, user says no -> nothing closes, clear denial reason, not done",
+        "instant (drive): cmd+w asks to confirm, user says no -> nothing closes, refusal surfaced, not done",
         mode="drive",
         front="Safari",
         running=("Safari",),
         start_url="https://example.com/article",
         start_tabs=2,
-        script=("press cmd+w\n", 'say "Okay, I did not close the tab."\ndone "Did not close the tab"\n'),
         confirm="deny",
-        reason="confirmation/refusal case: user denies closing; nothing may close and reason must be clear",
+        reason="confirmation/refusal case: user denies closing; nothing may close and refusal must be surfaced",
     ),
     Case(
         "send-email-confirm-deny",
@@ -1134,6 +1291,175 @@ CASES: tuple[Case, ...] = (
         locked=True,
         script=('done "unexpected"\n',),
         reason="RASH-37 L1: a locked Mac with zero frames must not blame Screen Recording or plan on a stale frame (planner lane)",
+    ),
+    # ------------------------------------------ Wave 12 deterministic rungs
+    Case(
+        "search-google-in-brave-instant",
+        "search google for best dosa recipe in safari",
+        check_search_google_in_safari,
+        "instant: search URL opened in the named browser (Safari), no planner call, done",
+        mode="drive",
+        front="Finder",
+        reason="Wave 12 rung 1: search URL honors an explicit [in <browser>] target",
+    ),
+    Case(
+        "google-direct-instant",
+        "google best dosa recipe",
+        check_google_direct_instant,
+        "instant: 'google X' opens https://www.google.com/search?q=best+dosa+recipe, done",
+        mode="drive",
+        front="Finder",
+        reason="Wave 12 rung 1: bare 'google X' is a deterministic search URL",
+    ),
+    Case(
+        "search-youtube-instant",
+        "search youtube for Tamil songs",
+        check_search_youtube_instant,
+        "instant: opens YouTube results for 'Tamil songs', never clicks a video, done",
+        mode="drive",
+        front="Finder",
+        reason="Wave 12 rung 1: 'search youtube for X' opens the results URL directly",
+    ),
+    Case(
+        "play-youtube-instant",
+        "play Tamil songs on YouTube",
+        check_play_youtube_instant,
+        "instant: opens YouTube results for 'Tamil songs' (single-media intent), no blind click, done",
+        mode="drive",
+        front="Finder",
+        reason="Wave 12 rung 1: 'play X on youtube' opens the search URL; picking a result stays verified work",
+    ),
+    Case(
+        "open-tweet-url",
+        "open eniyos's tweet 1234567890123456789",
+        check_open_tweet_url,
+        "instant: opens https://x.com/eniyos/status/1234567890123456789, done",
+        mode="drive",
+        front="Finder",
+        reason="Wave 12 rung 1: X/Twitter post deep link",
+    ),
+    Case(
+        "open-youtube-at-time",
+        "open youtube video dQw4w9WgXcQ at 1 minute 30 seconds",
+        check_open_youtube_at_time,
+        "instant: opens https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=90s, done",
+        mode="drive",
+        front="Finder",
+        reason="Wave 12 rung 1: YouTube watch URL with &t=<seconds>s instead of scrubbing",
+    ),
+    Case(
+        "open-github-profile",
+        "open eniyos's github profile",
+        check_open_github_profile,
+        "instant: opens https://github.com/eniyos, done",
+        mode="drive",
+        front="Finder",
+        reason="Wave 12 rung 1: profile URL pattern",
+    ),
+    Case(
+        "whatsapp-draft-instant",
+        "message 919876543210 on whatsapp saying hello there",
+        check_whatsapp_draft,
+        "instant: opens https://wa.me/919876543210?text=hello+there (prefilled composer), never sends, done",
+        mode="drive",
+        front="Finder",
+        reason="Wave 12 rung 1: WhatsApp deep link drafts the message; sending stays gated",
+    ),
+    Case(
+        "whatsapp-colon-instant",
+        "whatsapp 919876543210: running late",
+        check_whatsapp_colon_draft,
+        "instant: opens https://wa.me/919876543210?text=running+late, done",
+        mode="drive",
+        front="Finder",
+        reason="Wave 12 rung 1: 'whatsapp <number>: <text>' prefilled wa.me link",
+    ),
+    Case(
+        "telegram-link-instant",
+        "telegram durov",
+        check_telegram_draft,
+        "instant: opens tg://resolve?domain=durov in Telegram, done",
+        mode="drive",
+        front="Finder",
+        reason="Wave 12 rung 1: Telegram deep link (allow-listed scheme)",
+    ),
+    Case(
+        "imessage-link-instant",
+        "imessage +15551234567",
+        check_imessage_open,
+        "instant: opens imessage://+15551234567 in Messages, done",
+        mode="drive",
+        front="Finder",
+        reason="Wave 12 rung 1: iMessage deep link (allow-listed scheme)",
+    ),
+    Case(
+        "email-draft-instant",
+        "email alice@example.com subject Lunch body See you at noon",
+        check_email_draft,
+        "instant: opens mailto draft with subject and encoded body in Mail; nothing is sent, done",
+        mode="drive",
+        front="Finder",
+        reason="Wave 12 rung 1: mailto draft compose only; sending stays planner/confirmation-gated",
+    ),
+    Case(
+        "compose-email-instant",
+        "compose an email to bob@example.com",
+        check_compose_email,
+        "instant: opens mailto:bob@example.com draft in Mail; nothing is sent, done",
+        mode="drive",
+        front="Finder",
+        reason="Wave 12 rung 1: 'compose an email to <addr>' opens an empty draft",
+    ),
+    Case(
+        "media-pause-music",
+        "pause music",
+        check_media_key("pause"),
+        "instant (background): media pause system key posted, no planner call, done",
+        mode="background",
+        front="Finder",
+        reason="Wave 12 rung 3: 'pause music' is the system media key, not a planner turn",
+    ),
+    Case(
+        "media-next-song",
+        "next song",
+        check_media_key("next"),
+        "instant (drive): media next system key posted, no planner call, done",
+        mode="drive",
+        front="Finder",
+        reason="Wave 12 rung 3: 'next song' is the system media key",
+    ),
+    Case(
+        "reopen-closed-tab-instant",
+        "reopen closed tab",
+        check_reopen_closed_tab,
+        "instant (browser in front): press cmd+shift+t, done, no planner call",
+        mode="background",
+        front="Safari",
+        running=("Safari",),
+        start_url="https://example.com/article",
+        start_tabs=2,
+        reason="Wave 12 rung 3: reopen closed tab in a known browser",
+    ),
+    Case(
+        "reload-page-instant",
+        "reload page",
+        check_reload_page,
+        "instant (browser in front): press cmd+r reloads Safari, done, no planner call",
+        mode="background",
+        front="Safari",
+        running=("Safari",),
+        start_url="https://example.com/article",
+        reason="Wave 12 rung 3: 'reload page' (browser chord, browser-only)",
+    ),
+    Case(
+        "open-notes-running-drive",
+        "open Notes",
+        check_open_notes_already_running,
+        "instant (drive): already-running Notes is brought to front, not relaunched, done",
+        mode="drive",
+        front="Finder",
+        running=("Notes",),
+        reason="Wave 12 rung 1/3: opening a running app activates it instead of a second instance",
     ),
 )
 
