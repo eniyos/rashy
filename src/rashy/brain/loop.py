@@ -136,6 +136,25 @@ BACKGROUND_SCREENSHOT = (
     "work. Ask the user with say to switch to Drive mode or take the screenshot themselves; do not try the "
     "shortcut again. The rest of that turn was skipped."
 )
+# Told when a done claims success before any action has run and the verifier is
+# neutral (the offline local checker answers 0.5): nothing was done or shown to
+# verify, so the claim is refused and the planner is asked to act instead.
+NO_ACTION_DONE = (
+    "You wrote done, but you have not run any action yet and the verifier did not confirm the result "
+    "(p={p}). Do not claim a result you did not produce: run the commands the task needs (for a screenshot "
+    "on a Mac, press cmd+shift+3 or cmd+shift+4), then check the result; if the task was only a question, "
+    'show the answer with answer "..." and then done, or use say "..." to tell the user what remains.'
+)
+# Told when a say-only turn hands a basic step back to the user ("Please click
+# it and search for ...") instead of doing it. The planner gets one more turn
+# to act; a repeated handover still ends as asked (needs_input).
+NEEDS_YOU_SELF = (
+    'You used say to ask the user to do a step you can do yourself: "{said}". Do not stop for that: do the '
+    "step now. After clicking a search box, type the query on the next turn, then press return or click the "
+    "visible Search or Go button, and look at the next screenshot to confirm the results loaded. Only ask "
+    "the user when a step is truly blocked (a control is not on screen, a confirmation was declined, or you "
+    "need information only the user has): say what blocked you."
+)
 # Told with the next screenshot when no frame has arrived since the last
 # action: the planner must not plan as if the screen already shows its effect.
 STALE_FRAME_NOTE = (
@@ -277,6 +296,68 @@ def done_admits_incomplete(summary: str) -> str | None:
     text = _QUOTED_TEXT.sub(" ", summary or "")
     m = _INCOMPLETE_EN.search(text) or _INCOMPLETE_OTHER.search(text)
     return m.group(0).strip() if m else None
+
+
+# A say-only turn that asks the user to perform a basic click/type/search step
+# the planner can do itself ("Please click it and search for ...") is a
+# handover instead of an attempt: nudge the planner once to do it. Real
+# questions ("Which result do you want?"), honest platform handovers ("switch
+# to Drive mode") and plain status lines do not match.
+_ASK_USER_STEP = re.compile(
+    r"\bplease\b[^.!?]{0,80}\b(?:click|type|press|tap|enter|search|select|choose|fill|submit|open)\b"
+    r"|\byou\s+(?:need\s+to|should|must|can|have\s+to|will\s+need\s+to|'ll\s+need\s+to)\s+"
+    r"(?:click|type|press|tap|enter|search|select|fill|submit|open)\b"
+    r"|\b(?:can't|cannot|couldn't|could\s+not)\s+confirm\b[^.!?]{0,80}\b(?:click|type|press|search|enter)\b",
+    re.I,
+)
+_PLATFORM_HANDOVER = re.compile(r"\b(?:drive|background|private)\s+mode\b", re.I)
+
+
+def asks_user_to_act(said: str) -> bool:
+    """True when a say-only reply asks the user to do a basic click/type step
+    the planner can do itself, instead of posing a question or naming a real
+    blocker (missing control, declined confirmation, platform mode)."""
+    text = (said or "").strip()
+    return bool(text) and not _PLATFORM_HANDOVER.search(text) and bool(_ASK_USER_STEP.search(text))
+
+
+# A done summary that claims an action was performed or a result exists (a
+# screenshot taken/saved/visible, a page opened, something playing). Used only
+# when no action has run and the verifier is neutral: a bare "ok"/"new" or a
+# pure answer ("The answer is 42") stays allowed; "The screenshot is already
+# visible above." with no chord pressed does not.
+_SCREENSHOT_CLAIM = re.compile(
+    r"\b(?:screenshots?|screen\s?shots?|captura\s+de\s+pantalla|capture\s+d'[ée]cran|bildschirmfoto|"
+    r"bildschirmaufnahme|скриншот|स्क्रीनशॉट)\b[^.!?]{0,40}\b(?:saved|copied|taken|captured|created|"
+    r"stored|visible|ready|above|clipboard|documents|desktop|folder|guardad[oa]|copiad[oa]|hech[oa]|"
+    r"enregistr[ée]e?|copi[ée]e?|gespeichert|aufgenommen)\b"
+    r"|\b(?:saved|copied|took|taken|captured|created|made)\b[^.!?]{0,40}\b(?:screenshots?|screen\s?shots?)\b"
+    r"|\b(?:saved|copied|captured|took|taken)\b[^.!?]{0,30}\b(?:screen|display|clipboard)\b",
+    re.I,
+)
+_ACTION_CLAIM = re.compile(
+    r"\b(?:opened|clicked|typed|pressed|pasted|searched|played|playing|launched|closed|switched|"
+    r"scrolled|dragged|selected|submitted|saved|downloaded|installed|wrote|created|deleted|removed|sent|"
+    r"posted|uploaded|shared|copied|maximized|minimized|refreshed|navigated|visited|signed|enabled|"
+    r"disabled|turned|started|paused|resumed|toggled|zoomed|renamed)\b"
+    r"|\b(?:is|are|was|were)\s+(?:now\s+|already\s+)?(?:open|visible|playing|saved|copied|showing|"
+    r"in\s+front)\b",
+    re.I,
+)
+
+
+def done_claims_screenshot(summary: str) -> bool:
+    """True when a done summary claims a screenshot or capture was taken,
+    saved, copied or is visible."""
+    text = _QUOTED_TEXT.sub(" ", summary or "")
+    return bool(_SCREENSHOT_CLAIM.search(text))
+
+
+def done_claims_action(summary: str) -> bool:
+    """True when a done summary says an action happened or its result is on
+    screen, as opposed to a bare acknowledgement or a pure answer."""
+    text = _QUOTED_TEXT.sub(" ", summary or "")
+    return bool(_SCREENSHOT_CLAIM.search(text) or _ACTION_CLAIM.search(text))
 
 
 def link_key(text: str) -> str | None:
@@ -682,6 +763,9 @@ class Brain:
         self._last_dispatch_client_t: float | None = None  # the client's own clock (ack `at`)
         self._last_posted_client_t: float | None = None  # same, for _last_mutating_cmd only
         self._last_mutating_cmd: Command | None = None
+        self._actions_ok = 0  # mutating lines that ran and succeeded in this task
+        self._answer_shown = False  # an answer card ran: a pure-question task needs no action
+        self._say_nudged = False  # a say-only handover was already nudged once in this task
         self._mutation_serial = 0  # counts mutating lines dispatched (for one _settle wait each)
         self._last_settled_serial = 0
         self._no_change_pending = False  # the last judged action showed no visible change and none came since
@@ -1754,6 +1838,7 @@ class Brain:
             self._last_dispatch_t = timing.dispatched_t
             self._last_dispatch_client_t = res.posted_client_t
             if res.error is None:
+                self._actions_ok += 1
                 self._last_mutating_cmd, self._changes_at_mutation = cmd, changes0
                 self._seq_at_mutation = seq0
                 self._last_posted_client_t = res.posted_client_t
@@ -1765,6 +1850,8 @@ class Brain:
                 # last successful action's tracking is left untouched (#263).
                 self._no_change_pending = True
                 self._failed_mark = (changes0, seq0)
+        elif res.error is None and cmd.verb in ("answer", "el_answer"):
+            self._answer_shown = True
         status = "ok" if res.error is None else f"error: {res.error}"
         if self.cfg.dry_run and res.events:
             status = "ok, simulated"
@@ -2855,9 +2942,19 @@ class Brain:
             if self._done_summary is None and self._asked():
                 # The model needs the user (the prompt says: use say). Another
                 # turn would only ask again on the same screen; the user
-                # answers with a new request.
-                result.status, result.summary = "asked", self.said[-1]
-                self._log("asked", turn=turn, said=self.said[-1])
+                # answers with a new request. A say-only turn that asks the
+                # user to do a basic click/type/search step the planner can do
+                # itself ("Please click the search box and type ...") gets one
+                # nudge to act instead; a repeated handover still ends asked.
+                said = self.said[-1] if self.said else ""
+                if not self.cfg.guide and not self._say_nudged and turn < self.cfg.max_turns and asks_user_to_act(said):
+                    self._say_nudged = True
+                    self.print(f"say hands a step back to the user; asking the planner to do it: {said[:120]!r}")
+                    self._log("asked_nudged", turn=turn, said=said[:300])
+                    self.feedback.append(NEEDS_YOU_SELF.format(said=said[:200]))
+                    continue
+                result.status, result.summary = "asked", said
+                self._log("asked", turn=turn, said=said)
                 break
             if self._done_summary is not None:
                 summary = self._done_summary
@@ -2966,6 +3063,38 @@ class Brain:
                             "and no verifier confirmed it (no turns left)"
                         )
                         break
+                if (
+                    self.cfg.verify_done
+                    and not self.cfg.dry_run
+                    and not self._actions_ok
+                    and not self._answer_shown
+                    and (done_claims_screenshot(summary) or (not self.cfg.background and done_claims_action(summary)))
+                    and p is not None
+                    and p <= NEUTRAL_STEP_DONE
+                ):
+                    # A fresh task whose done claims a result while no action
+                    # ran and the verifier is neutral (the offline checker's
+                    # 0.5): "The screenshot is already visible above." with no
+                    # chord pressed is not success. A pure question is allowed
+                    # when its answer card was shown, bare acknowledgements stay
+                    # allowed, and a confident verifier still decides on screen.
+                    # Background keeps its existing acknowledged-open behavior
+                    # for non-screenshot summaries; a screenshot claim is
+                    # refused there too (screenshot chords are refused there).
+                    self.print(f"done refused: no action has run yet and step_done is neutral (p={p})")
+                    self._log("done_check", ok=False, reason="no action yet and neutral verifier")
+                    self.feedback.append(NO_ACTION_DONE.format(p=f"{p:.2f}"))
+                    if self._after_repeat(changes0, result):
+                        break
+                    if turn < self.cfg.max_turns:
+                        self._done_summary = None
+                        continue
+                    result.status, result.summary = "unverified", summary
+                    result.error = (
+                        "model said done but no action was run in the task and step_done did not confirm "
+                        f"the result (p={p:.2f}; no turns left)"
+                    )
+                    break
                 result.status, result.summary = "done", summary
                 break
             # Let the screen react before the next observation.
