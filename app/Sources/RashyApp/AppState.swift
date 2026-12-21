@@ -452,6 +452,16 @@ final class AppState: ObservableObject {
     }
     /// Writes what the app found for `rashy-client doctor`; replaced in tests so no file is written.
     var recordReadiness: (InputReadiness.Status) -> Void = { InputReadiness.write($0) }
+    /// Facts last written to readiness.json, so identical periodic checks skip the write.
+    var lastReadinessStatus: InputReadiness.Status?
+    var lastReadinessWrite = Date.distantPast
+    var readinessTimer: Timer?
+    var readinessObservers: [NSObjectProtocol] = []
+    /// True while the real app runs its periodic readiness watch (tests call
+    /// `refreshReadiness` directly and never start timers).
+    var readinessWatchActive = false
+    static let readinessInterval: TimeInterval = 5
+    static let readinessHeartbeat: TimeInterval = 30
     /// `--self-test` sessions: no screen capture (plain gray frames instead),
     /// no input tap, no Drop flight and no voice, so its dry run asks for no
     /// permission, records nothing, draws nothing on screen and stays silent.
@@ -828,26 +838,72 @@ final class AppState: ObservableObject {
         return InputReadiness.blocking(permissions, for: input)
     }
 
-    /// The grants macOS reports, plus whether this session's capture just
-    /// delivered a real frame: the Screen Recording preflight can say no
-    /// while capture works, and a frame is the better evidence.
+    /// The grants macOS reports, whether this session's capture just
+    /// delivered a real frame (the Screen Recording preflight can say no while
+    /// capture works, and a frame is the better evidence), and why capture is
+    /// not delivering frames right now (locked screen, display asleep, no
+    /// display, permission off, or capture stalled).
     func currentPermissions(now: Date = Date()) -> InputReadiness.Permissions {
         var p = readPermissions()
         p.screenFramesSeen = InputReadiness.framesSeen(lastFrame: session?.lastScreenFrameAt, now: now)
+        p.captureIssue = session?.captureIssue(now: now)
         return p
     }
 
-    /// Writes the status file `rashy-client doctor` reads (no keys, no text).
-    func recordStatus(_ permissions: InputReadiness.Permissions? = nil) {
+    func makeStatus(_ permissions: InputReadiness.Permissions, now: Date = Date()) -> InputReadiness.Status {
         let account = BrainLaunch.provider(named: provider).keyAccount
         let key = if let endpoint = selectedCustomEndpoint {
             keyIsSaved(endpoint.keychainAccount) ? "saved" : "not-needed"
         } else {
             account.map { keyIsSaved($0) ? "saved" : "missing" } ?? "not-needed"
         }
-        recordReadiness(InputReadiness.Status(checkedAt: Date(), appPath: Bundle.main.bundlePath,
-                                              permissions: permissions ?? currentPermissions(), provider: provider,
-                                              modelKey: key, talkShortcutProblem: shortcutNote))
+        return InputReadiness.Status(checkedAt: now, appPath: Bundle.main.bundlePath,
+                                     permissions: permissions, provider: provider,
+                                     modelKey: key, talkShortcutProblem: shortcutNote)
+    }
+
+    /// Writes the status file `rashy-client doctor` reads (no keys, no text).
+    func recordStatus(_ permissions: InputReadiness.Permissions? = nil, now: Date = Date()) {
+        let status = makeStatus(permissions ?? currentPermissions(now: now), now: now)
+        lastReadinessStatus = status
+        lastReadinessWrite = now
+        recordReadiness(status)
+    }
+
+    /// Rewrites readiness.json when the facts it reports changed (lock/unlock,
+    /// frames starting or stopping, a permission), or every 30 s so `checked_at`
+    /// stays fresh. Identical checks in between write nothing.
+    func refreshReadiness(now: Date = Date()) {
+        let status = makeStatus(currentPermissions(now: now), now: now)
+        let changed: Bool
+        if var last = lastReadinessStatus {
+            var current = status
+            last.checkedAt = ""
+            current.checkedAt = ""
+            changed = last != current
+        } else {
+            changed = true
+        }
+        guard changed || now.timeIntervalSince(lastReadinessWrite) >= Self.readinessHeartbeat else { return }
+        lastReadinessStatus = status
+        lastReadinessWrite = now
+        recordReadiness(status)
+    }
+
+    /// Keeps readiness.json live while the app runs: a modest 5 s cadence,
+    /// plus immediate refresh when a session's capture health changes, its
+    /// first frame arrives, or the app becomes active again after Settings.
+    func startReadinessWatch() {
+        readinessWatchActive = true
+        readinessTimer?.invalidate()
+        readinessTimer = Timer.scheduledTimer(withTimeInterval: Self.readinessInterval, repeats: true) { [weak self] _ in
+            self?.refreshReadiness()
+        }
+        readinessObservers.forEach(NotificationCenter.default.removeObserver)
+        readinessObservers = [
+            NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil,
+                                                   queue: .main) { [weak self] _ in self?.refreshReadiness() },
+        ]
     }
 
     /// Plain-words check before a real run: does the picked provider have a key?
@@ -1173,6 +1229,14 @@ final class AppState: ObservableObject {
             if n.full != n.short { self?.showProblem(n.full) }
         }
         s.events.clock = { [weak self] c in self?.clock(c) }
+        s.events.capture = { [weak self] _ in
+            guard let self, self.readinessWatchActive else { return }
+            self.refreshReadiness()
+        }
+        s.events.frame = { [weak self] _ in
+            guard let self, self.readinessWatchActive, self.lastReadinessStatus?.screenFramesSeen != true else { return }
+            self.refreshReadiness()
+        }
         s.events.log = { NSLog("Rashy: %@", $0) }
     }
 

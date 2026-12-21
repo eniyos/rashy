@@ -388,6 +388,8 @@ async def _run_case_async(
                         if last_cmd_id is not None:
                             f["after_cmd"] = last_cmd_id
                         fields["ax_focus"] = f
+                    if case.locked:
+                        fields["frames_unavailable"] = "screen_locked"
                     return fields
 
                 async def show() -> None:
@@ -398,8 +400,13 @@ async def _run_case_async(
                     await _send(ws, "media.frame.meta", seq=seq, display=7, captured=at)
                     await _send(ws, "client.state", **state_fields())
 
-                await show()
-                await s.ring.wait_first()
+                if case.locked:
+                    # A locked Mac delivers no screen frames: report why and
+                    # never send a frame (RASH-37 L1).
+                    await _send(ws, "client.state", **state_fields())
+                else:
+                    await show()
+                    await s.ring.wait_first()
 
                 async def loop() -> None:
                     nonlocal last_cmd_id
@@ -469,7 +476,8 @@ async def _run_case_async(
                                     result["error"] = error
                                 await _send(ws, "computer.command.results", results=[result])
                                 await asyncio.sleep(0.01)
-                                await show()
+                                if not case.locked:
+                                    await show()
 
                 request = dict(text=case.utterance, spoken=case.spoken)
                 if case.pointer is not None:
