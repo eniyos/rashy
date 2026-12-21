@@ -1,10 +1,14 @@
 """Instant commands: a small English grammar matched before any model call.
 
     open <app, folder or site> -> open "<name or URL>"
-    open <site> in <browser>  -> open "<URL>" in <browser>
+    open <site> in|with|using|on <browser> -> open "<URL>" in <browser>
+    go to|navigate to|take me to <site or address> [in <browser>]
+                               -> open "<URL>" [in <browser>]
     scroll up|down [N]         -> scroll X Y 0 DY   (N notches of 3 lines, default 3)
     scroll down a [full] page | page down | scroll up 2 pages | half a page
                                -> scroll X Y 0 DY   (a page is 85% of the frame height)
+    scroll to top|bottom | go to top|bottom (browsers only)
+                               -> press cmd+up | cmd+down (ctrl+home/end off macOS)
     next tab | previous tab    -> press control+tab | press control+shift+tab
     zoom in | zoom out         -> press cmd+= | press cmd+-   (ctrl on Windows and Linux)
     find | open the find bar | go back | go forward | reload | new tab | undo
@@ -15,9 +19,17 @@
     press <key chord>          -> press <chord>
     click | double click | right click   -> at the pointer
     type <text>                -> type "<text>"
+    wait 2 seconds | wait a second | wait 500 ms -> wait MS (up to 10 s)
     again | a little more      -> within 15 s of a scroll: the same scroll
                                   (a little more: half of it)
     another page | one more page -> the same scroll again within 15 s, else one page down
+
+Leading wake words and politeness ("Hey Rashy, ...", "Hey Siri ...", "please",
+"can you ..."), dictation sentence punctuation, spoken site spellings
+("you tube"), common app aliases ("open Apple Music", "open chrome" on macOS)
+and "open X from the dock" are understood. Genuinely multi-step requests
+("open YouTube and play Tamil songs"), playback, volume and screenshot
+requests, and unknown names stay with the model.
 
 A match becomes ordinary command lines. The session runs them through the
 safety gate and its mode (dry-run, background, drive) exactly like lines a
@@ -36,9 +48,9 @@ from dataclasses import dataclass
 
 from .act.keys import parse_combo
 from .platforms import resolve_platform
-from .commands import MAX_TYPE_CHARS, quote
+from .commands import MAX_TYPE_CHARS, MAX_WAIT_MS, quote
 from .commands import MAX_OPEN_CHARS as MAX_LINK_CHARS
-from .open_links import SITES, browser_link_error, browser_name, instant_link, link_error
+from .open_links import SITES, browser_link_error, browser_name, instant_link, link_error, site_url
 
 REPEAT_WINDOW_S = 15.0
 NOTCH_PX = 120  # one scroll notch: 3 lines of 40 px in screenshot space
@@ -50,31 +62,143 @@ MAX_PAGES = 10
 
 # Words that make a phrase a task for the model rather than an instant command.
 _TASKY = re.compile(
-    r"\b(and|then|in|into|on|onto|to|with|for|from|at|about|after|before|until|so|that|which|if)\b|[,;:!?]", re.I
+    r"\b(and|then|in|into|on|onto|to|with|using|via|through|for|from|at|about|after|before|until|so|that|which|if)\b"
+    r"|[,;:!?]",
+    re.I,
 )
 _ARTICLE = re.compile(r"^(a|an|the|my|some|this|that|new)\b", re.I)
 _OPEN_NAME = re.compile(r"^[\w .'&+~/-]+$")
-_POLITE = re.compile(r"^(?:please\s+|hey\s+rashy[,\s]+|rashy[,\s]+|can you\s+|could you\s+)+", re.I)
-# For trailing words (also app, folder and key below), match only the last
-# separator and strip the rest. On a miss, \s+ retries at every space in a run.
-_PLEASE_SUFFIX = re.compile(r"\splease[.!?]*$", re.I)
-_OPEN_IN = re.compile(r"(?<!\s)\s+(?:in|with|using)\s+", re.I)
-_SCROLL = re.compile(
-    r"^scroll\s+(up|down)(?:\s+(?:by\s+)?(\d{1,3})(?:\s+(?:times|notches|steps|lines))?|\s+(a\s+(?:little\s+)?bit|a\s+little|a\s+lot|more))?$",
+# Wake words as dictation writes them ("Hey Rashy", "Hey Rashi", "Hey Siri"),
+# politeness ("please", "can you ...") and spoken fillers before a command.
+_POLITE = re.compile(
+    r"^(?:"
+    r"(?:please|pls|plz|kindly)[\s,!.…:-]+"
+    r"|(?:can|could|would|will)\s+(?:you|u)(?:\s+(?:please|pls))?[\s,!.…:-]+"
+    r"|(?:hey|hi|hello|ok|okay|yo)[\s,!.…:-]+(?:rashy|rashi|rushy|siri)[\s,!.…:-]+"
+    r"|(?:he|she)[\s,!.…:-]+(?:rashy|rashi|rushy)[\s,!.…:-]+"
+    r"|(?:rashy|rashi|rushy|siri)[\s,!.…:-]+"
+    r"|(?:um+|uh+|hmm+|er+|ah+|ok|okay|so|now|just)[\s,!.…:-]+"
+    r")+",
     re.I,
 )
-_NUM = {"a": 1, "one": 1, "1": 1, "two": 2, "three": 3, "four": 4, "five": 5}
+# Trailing politeness. (?<!\S) keeps this linear on long runs of spaces; it
+# leaves one trailing comma rule as before ("scroll down,, please" stays a
+# task, "scroll down, please" is the scroll).
+_PLEASE_SUFFIX = re.compile(r"(?<!\S)(?:please|pls|plz)[.!?,…]*$", re.I)
+_OPEN_IN = re.compile(r"(?<!\s)\s+(?:in|with|using|on)\s+", re.I)
+_GO_TO = re.compile(r"^(?:go\s+to|navigate\s+to|take\s+me\s+to)\s+(.+)$", re.I)
+_NUM = {
+    "a": 1,
+    "an": 1,
+    "one": 1,
+    "1": 1,
+    "two": 2,
+    "2": 2,
+    "three": 3,
+    "3": 3,
+    "four": 4,
+    "4": 4,
+    "five": 5,
+    "5": 5,
+    "six": 6,
+    "6": 6,
+    "seven": 7,
+    "7": 7,
+    "eight": 8,
+    "8": 8,
+    "nine": 9,
+    "9": 9,
+    "ten": 10,
+    "10": 10,
+}
+_NUMBER = r"(?:\d{1,3}|one|two|three|four|five|six|seven|eight|nine|ten|an|a)"
+_SCROLL = re.compile(
+    r"^scroll\s+(up|down)(?:\s+(?:by\s+)?(" + _NUMBER + r")(?:\s+(?:times?|notches?|steps?|lines?|clicks?))?"
+    r"|\s+(?:by\s+)?(a\s+(?:little\s+)?bit|a\s+little|a\s+lot|more))?$",
+    re.I,
+)
 _PAGE_SCROLL = re.compile(
     r"^(?:scroll|go|move)\s+(up|down)\s+(?:by\s+)?"
-    r"(?:(half)\s+(?:a\s+|of\s+a\s+)?|(a|one|two|three|four|five|\d{1,2})\s+(?:full\s+|whole\s+|entire\s+)?)"
-    r"(?:page|screen)s?$",
+    r"(?:(half)\s+(?:a\s+|of\s+a\s+)?|(a|an|one|two|three|four|five|six|seven|eight|nine|ten|\d{1,2})"
+    r"\s+(?:full\s+|whole\s+|entire\s+)?)(?:page|screen)s?$",
     re.I,
 )
 _PAGE_KEY = re.compile(r"^page\s+(up|down)$", re.I)
 _ANOTHER_PAGE = re.compile(r"^(?:another|one\s+more|next)\s+(?:full\s+)?(?:page|screen)$|^another(?:\s+one)?$", re.I)
 _TAB = re.compile(r"^(?:(?:go|switch)\s+to\s+)?(?:the\s+)?(next|previous|prev)\s+tab$", re.I)
 _ZOOM = re.compile(r"^zoom\s+(in|out)$", re.I)
-_CLICK = re.compile(r"^(?:(double|right)[\s-]+)?click(?:\s+(?:here|there|it|that))?$", re.I)
+_CLICK = re.compile(r"^(?:(double|right)[\s-]+)?click(?:\s+on)?(?:\s+(?:here|there|it|that|this))?$", re.I)
+_WAIT = re.compile(
+    r"^wait(?:\s+for)?\s+(?:"
+    r"(half\s+a\s+(?:second|sec))"
+    r"|((?:a|an|one)\s+(?:second|sec|moment|bit))"
+    r"|(\d{1,5}|one|two|three|four|five|six|seven|eight|nine|ten)\s*"
+    r"(milliseconds?|msecs?|ms|seconds?|secs?|s)"
+    r")$",
+    re.I,
+)
+# macOS app names the client resolves by exact bundle identity, mapped from
+# how people say them. "Music" and "home" are also folder names in the client
+# (folder lookup wins), so they open as explicit .app names; "home" only when
+# the user said "Home app".
+_MAC_APP_ALIASES = {
+    "chrome": "Google Chrome",
+    "google chrome": "Google Chrome",
+    "chrome canary": "Google Chrome Canary",
+    "google chrome canary": "Google Chrome Canary",
+    "brave": "Brave Browser",
+    "brave browser": "Brave Browser",
+    "edge": "Microsoft Edge",
+    "microsoft edge": "Microsoft Edge",
+    "word": "Microsoft Word",
+    "microsoft word": "Microsoft Word",
+    "excel": "Microsoft Excel",
+    "microsoft excel": "Microsoft Excel",
+    "powerpoint": "Microsoft PowerPoint",
+    "power point": "Microsoft PowerPoint",
+    "microsoft powerpoint": "Microsoft PowerPoint",
+    "outlook": "Microsoft Outlook",
+    "microsoft outlook": "Microsoft Outlook",
+    "onenote": "Microsoft OneNote",
+    "one note": "Microsoft OneNote",
+    "microsoft onenote": "Microsoft OneNote",
+    "teams": "Microsoft Teams",
+    "microsoft teams": "Microsoft Teams",
+    "vs code": "Visual Studio Code",
+    "vscode": "Visual Studio Code",
+    "visual studio code": "Visual Studio Code",
+    "anti gravity": "Antigravity",
+    "antigravity": "Antigravity",
+    "apple music": "Music.app",
+    "music": "Music.app",
+    "apple tv": "TV.app",
+    "tv": "TV.app",
+    "apple maps": "Maps.app",
+    "maps": "Maps.app",
+    "apple calendar": "Calendar",
+    "calendar": "Calendar",
+    "apple notes": "Notes",
+    "apple reminders": "Reminders",
+    "apple photos": "Photos",
+    "apple mail": "Mail",
+    "imessage": "Messages",
+    "settings": "System Settings",
+    "system settings": "System Settings",
+    "system preferences": "System Settings",
+    "email": "Mail",
+    "e mail": "Mail",
+    "files": "Finder",
+    "file manager": "Finder",
+    "zoom": "zoom.us",
+    "whatsapp": "WhatsApp",
+    "what's app": "WhatsApp",
+    "whats app": "WhatsApp",
+    "home": "Home.app",
+}
+_ALIAS_PREFIXES = tuple(sorted((k for k in _MAC_APP_ALIASES if " " in k), key=len, reverse=True))
+# First words of curated sites: "open youtube tamil songs" asks for content,
+# not an app named "youtube tamil songs", so the planner takes it.
+_SITE_HEADS = frozenset({name.split()[0] for name in SITES} | {"calendar", "maps"})
 # Common app shortcuts, English and Spanish, by exact phrasing only: anything
 # longer ("find Jev on this page", "go back to the inbox") goes to the model.
 # Each is one key chord, so nothing is typed and no text field is involved.
@@ -91,6 +215,18 @@ _SHORTCUT_PHRASES = {
         r"|(?:recarga|recargar|actualiza|actualizar)(?:\s+(?:la|esta)\s+p[aá]gina)?"
     ),
     "new_tab": r"(?:open\s+)?(?:a\s+)?new\s+tab|(?:abr[ea]\s+)?(?:una\s+)?nueva\s+pesta[nñ]a",
+    "page_top": (
+        r"(?:scroll|jump|go)\s+(?:back\s+)?(?:all\s+the\s+way\s+)?(?:up\s+)?to\s+(?:the\s+)?top"
+        r"(?:\s+of\s+(?:the\s+|this\s+)?(?:page|screen))?"
+        r"|(?:scroll|go)\s+all\s+the\s+way\s+up"
+        r"|(?:the\s+)?top\s+of\s+(?:the\s+|this\s+)?(?:page|screen)"
+    ),
+    "page_bottom": (
+        r"(?:scroll|jump|go)\s+(?:back\s+)?(?:all\s+the\s+way\s+)?(?:down\s+)?to\s+(?:the\s+)?bottom"
+        r"(?:\s+of\s+(?:the\s+|this\s+)?(?:page|screen))?"
+        r"|(?:scroll|go)\s+all\s+the\s+way\s+down"
+        r"|(?:the\s+)?bottom\s+of\s+(?:the\s+|this\s+)?(?:page|screen)"
+    ),
     "undo": r"undo(?:\s+(?:that|it|this))?|deshac(?:er|e)(?:\s+eso)?",
 }
 _SHORTCUT = re.compile("^(?:" + "|".join(f"(?P<{name}>{rx})" for name, rx in _SHORTCUT_PHRASES.items()) + ")$", re.I)
@@ -99,7 +235,7 @@ _SHORTCUT = re.compile("^(?:" + "|".join(f"(?P<{name}>{rx})" for name, rx in _SH
 # in Mail, cmd+f finds in the source, not on a page. They run locally only
 # when the app input goes to is a known browser; anywhere else (or when the
 # brain does not know the app) the phrase goes to the model. Undo is global.
-BROWSER_ONLY = frozenset({"find", "back", "forward", "reload", "new_tab"})
+BROWSER_ONLY = frozenset({"find", "back", "forward", "reload", "new_tab", "page_top", "page_bottom"})
 # Browser app names as the clients report them (macOS localizedName, the
 # Windows and Linux target's name), lowercased, without ".exe".
 _BROWSER_NAMES = frozenset(
@@ -112,6 +248,7 @@ _BROWSER_NAMES = frozenset(
         "zen",
         "zen browser",
         "duckduckgo",
+        "duckduckgo browser",
         "librewolf",
         "tor browser",
         "mullvad browser",
@@ -152,6 +289,10 @@ def _shortcut_keys(name: str, platform: str | None) -> tuple[str, ...]:
         return ("cmd", "[") if mac else ("alt", "left")
     if name == "forward":
         return ("cmd", "]") if mac else ("alt", "right")
+    if name == "page_top":
+        return ("cmd", "up") if mac else ("control", "home")
+    if name == "page_bottom":
+        return ("cmd", "down") if mac else ("control", "end")
     key = {"find": "f", "reload": "r", "new_tab": "t", "undo": "z"}[name]
     return ("cmd" if mac else "control", key)
 
@@ -169,7 +310,7 @@ class InstantError(ValueError):
 
 @dataclass(frozen=True)
 class Intent:
-    kind: str  # open | scroll | press | click | type | repeat
+    kind: str  # open | scroll | press | click | type | repeat | wait
     text: str = ""  # open: the name; type: the text
     keys: tuple[str, ...] = ()
     dx: int = 0
@@ -179,6 +320,7 @@ class Intent:
     scale: float = 1.0  # repeat: 1 = again, 0.5 = a little more
     pages: float = 0.0  # scroll: signed pages (down > 0); plan() turns it into pixels of the frame
     browser: str | None = None  # open: canonical browser name, if specified
+    ms: int = 0  # wait: milliseconds
 
 
 def _quoted(s: str) -> str | None:
@@ -190,11 +332,37 @@ def _quoted(s: str) -> str | None:
     return None
 
 
+def _app_alias(name: str, platform: str | None, *, explicit_app: bool) -> str | None:
+    """The installed app name for how a macOS user says it, or None.
+
+    Only macOS: the Mac client resolves apps by exact bundle identity. The
+    alias table is not applied on Windows or Linux, where app names are the
+    client's own.
+    """
+    if resolve_platform(platform) != "macos":
+        return None
+    key = " ".join(name.lower().split())
+    if key == "home" and not explicit_app:
+        return None  # "open home" is the home folder; "open Home app" is Home.app
+    return _MAC_APP_ALIASES.get(key)
+
+
+def _names_content(name: str) -> bool:
+    """True when `name` starts like a site or app alias but carries extra
+    words ("youtube tamil songs", "apple music tamil"): a content request the
+    planner should handle, not an app that happens to have that name."""
+    words = name.lower().split()
+    if len(words) > 1 and words[0] in _SITE_HEADS:
+        return True
+    low = " ".join(words)
+    return any(low.startswith(alias + " ") for alias in _ALIAS_PREFIXES)
+
+
 def _spoken_link(text: str) -> str | None:
     if (quoted := _quoted(text)) is not None:
         return None if text[0] in quoted or (text[0] == "“" and "”" in quoted) else instant_link(quoted)
-    if " ".join(text.lower().rstrip(" .!?").split()) in SITES:
-        return instant_link(text.rstrip(" .!?"))
+    if site := site_url(text.rstrip(" .!?,")):
+        return site
     if any(c.isspace() for c in text):
         return None
     link = instant_link(text)
@@ -218,22 +386,27 @@ def match(
 
     `last_scroll` is (time, dx, dy) of the last scroll that ran in this
     session; "again" and "a little more" match only within 15 s of it.
-    `platform` (session.create; None: the brain's own OS): zoom uses ctrl off macOS.
+    `platform` (session.create; None: the brain's own OS): zoom and browser
+    page keys use ctrl off macOS, and spoken app aliases apply on macOS only.
     `app` is the app input goes to (the target app, else the frontmost app
-    the client reports; None: unknown). Find, back, forward, reload and new
-    tab match only when it is a known browser (BROWSER_ONLY).
+    the client reports; None: unknown). Find, back, forward, reload, new tab
+    and page top/bottom match only when it is a known browser (BROWSER_ONLY).
     """
     if not isinstance(text, str) or "\n" in text.strip() or len(text) > MAX_TYPE_CHARS + 16:
         return None
     # Do this before stripping sentence punctuation: a final dot or ! may
     # belong to the address. Keep multi-part requests on the planner path.
-    request = _POLITE.sub("", text.strip())
+    request = _POLITE.sub("", text.strip()).strip()
+    if not request:
+        return None
     if please := _PLEASE_SUFFIX.search(request):
         request = request[: please.start()].rstrip().removesuffix(",")
+        if not request:
+            return None
     if match_open := re.fullmatch(r"open\s+(.+)", request, re.I):
-        rest = match_open[1]
+        rest = match_open[1].strip()
         if target := _OPEN_IN.search(rest):
-            name, app_name = rest[: target.start()], rest[target.end() :].rstrip(" .!?")
+            name, app_name = rest[: target.start()].strip(), rest[target.end() :].strip(" .!?,")
             if browser := browser_name(_quoted(app_name) or app_name):
                 if link := _spoken_link(name):
                     return Intent("open", text=link, browser=browser)
@@ -242,7 +415,13 @@ def match(
     s = request.replace("’", "'").rstrip(" .!").strip()
     if not s:
         return None
-    low = s.lower()
+    # Trailing ?/…/; is dictation punctuation on a command, not part of it.
+    # A typed text keeps every character (except the sentence end . and !
+    # stripped above, as before).
+    if s.split(None, 1)[0].lower() != "type":
+        s = s.rstrip("?;…").strip()
+        if not s:
+            return None
     # Split the verb on any whitespace run, not just a literal space: pasted
     # or dictated text may carry a tab or nonbreaking space after the verb
     # ("press\tcmd+t"), which must not send the command to the model (#422).
@@ -251,6 +430,7 @@ def match(
         return None
     verb = verb_match.group(1).lower()
     rest = (verb_match.group(2) or "").strip()
+    low = (verb + (" " + rest if rest else "")).lower()
 
     # Quoted words are text to act on, never a shortcut ("search 'undo'").
     if not any(q in s for q in "\"'“”‘«»"):
@@ -280,9 +460,28 @@ def match(
         return Intent("type", text=body)
 
     if verb == "open" and rest:
-        name = re.sub(r"^(the|my)\s+", "", rest, flags=re.I).strip()
-        name = re.sub(r"\s(app|application)$", "", name, flags=re.I).strip()
-        name = re.sub(r"\sfolder$", "", name, flags=re.I).strip()
+        name = rest.rstrip(",").strip()
+        name = re.sub(r"(?<!\S)from\s+(?:the|my)\s+dock$", "", name, flags=re.I).strip()
+        name = re.sub(r"^(?:the|my)\s+", "", name, flags=re.I).strip()
+        explicit_folder = bool(re.search(r"(?:^|\s)folder$", name, re.I))
+        if not explicit_folder:
+            if link := site_url(name):
+                return Intent("open", text=link)
+            if alias := _app_alias(name, platform, explicit_app=False):
+                return Intent("open", text=alias)
+        explicit_app = bool(re.search(r"(?:^|\s)(?:app|application)$", name, re.I))
+        if explicit_app:
+            name = re.sub(r"(?:^|\s)(?:app|application)$", "", name, flags=re.I).strip()
+        if not explicit_folder and re.search(r"(?:^|\s)folder$", name, re.I):
+            explicit_folder = True
+        if re.search(r"(?:^|\s)browser$", name, re.I):
+            stem = re.sub(r"(?:^|\s)browser$", "", name, flags=re.I).strip()
+            # Only drop the word "browser" when what remains names a browser:
+            # "Tor Browser" and "Mullvad Browser" are full app names.
+            if stem and browser_name(stem) and stem.lower() != name.lower():
+                name = stem
+        if explicit_folder:
+            name = re.sub(r"(?:^|\s)folder$", "", name, flags=re.I).strip()
         if (
             not name
             or len(name) > MAX_OPEN_CHARS
@@ -290,17 +489,39 @@ def match(
             or not _OPEN_NAME.match(name)
             or _ARTICLE.match(name)
             or _TASKY.search(name)
-            or name.lower() in {"tab", "window", "it", "this", "that", "up", "a new tab", "new tab"}
+            or ("." in name and any(c.isspace() for c in name))  # "YouTube. Play ..." is two sentences
+            or name.lower() in {"tab", "window", "it", "this", "that", "up", "browser", "a new tab", "new tab"}
         ):
             return None
+        if not explicit_folder:
+            if link := site_url(name):
+                return Intent("open", text=link)
+            if alias := _app_alias(name, platform, explicit_app=explicit_app):
+                return Intent("open", text=alias)
+            if _names_content(name):
+                return None
         return Intent("open", text=name)
+
+    m = _WAIT.match(low)
+    if m:
+        if m.group(1) or m.group(2):
+            ms = 500 if m.group(1) else 1000
+        else:
+            raw = m.group(3).lower()
+            n = int(raw) if raw.isdigit() else _NUM.get(raw, 0)
+            unit = m.group(4).lower()
+            ms = n if unit.startswith("m") else n * 1000
+        if not 0 <= ms <= MAX_WAIT_MS:
+            return None
+        return Intent("wait", ms=ms)
 
     m = _SCROLL.match(low)
     if m:
         sign = 1 if m.group(1) == "down" else -1
         notches = DEFAULT_NOTCHES
         if m.group(2):
-            notches = int(m.group(2))
+            raw = m.group(2).lower()
+            notches = int(raw) if raw.isdigit() else _NUM.get(raw, 0)
             if not 1 <= notches <= MAX_NOTCHES:
                 return None
         elif m.group(3):
@@ -313,7 +534,8 @@ def match(
         sign = 1 if m.group(1) == "down" else -1
         if m.group(2):
             return Intent("scroll", pages=sign * 0.5)
-        n = _NUM.get(m.group(3)) or int(m.group(3))
+        raw = m.group(3).lower()
+        n = int(raw) if raw.isdigit() else _NUM.get(raw, 0)
         if not 1 <= n <= MAX_PAGES:
             return None
         return Intent("scroll", pages=float(sign * n))
@@ -340,6 +562,17 @@ def match(
     if m:
         shortcut = "cmd" if resolve_platform(platform) == "macos" else "control"  # ctrl on Windows and Linux
         return Intent("press", keys=(shortcut, "=") if m.group(1) == "in" else (shortcut, "-"))
+
+    if go := _GO_TO.match(request):
+        rest_go = go.group(1).strip()
+        if target := _OPEN_IN.search(rest_go):
+            name, app_name = rest_go[: target.start()].strip(), rest_go[target.end() :].strip(" .!?,")
+            if browser := browser_name(_quoted(app_name) or app_name):
+                if link := _spoken_link(name):
+                    return Intent("open", text=link, browser=browser)
+        if link := _spoken_link(rest_go):
+            return Intent("open", text=link)
+        return None
 
     if verb == "press" and rest:
         chord = re.sub(r"^(the\s+)", "", rest, flags=re.I)
@@ -399,6 +632,10 @@ def plan(intent: Intent, width: int, height: int, pointer: tuple[int, int] | Non
         return [f"scroll {x} {y} {_scaled(intent.dx, intent.scale)} {_scaled(intent.dy, intent.scale)}"]
     if k == "press":
         return ["press " + "+".join(intent.keys)]
+    if k == "wait":
+        if not 0 <= intent.ms <= MAX_WAIT_MS:
+            raise InstantError(f"wait must be 0-{MAX_WAIT_MS} ms")
+        return [f"wait {intent.ms}"]
     if k == "type":
         return ["type " + quote(intent.text)]
     if k == "open":
