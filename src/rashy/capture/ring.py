@@ -21,7 +21,7 @@ class FrameRing:
         self._seq = 0
         self.last_changed_t: float | None = None
         # Counts frames marked changed. Unlike last_changed_t it never ties
-        # with a clock reading taken just before (a coarse clock can tie).
+        # with a clock reading taken just before.
         self.changes = 0
 
     def push(self, frame: Frame, *, seq: int | None = None) -> Frame:

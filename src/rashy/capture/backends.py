@@ -3,7 +3,7 @@
 - ScreenCaptureKit (macOS 14+): SCScreenshotManager with an SCContentFilter
   that can exclude apps by bundle id. The GPU scales to the target size, so a
   5K display costs about the same as a 1280 px one.
-- mss: portable fallback (CGWindowListCreateImage on macOS). Scales on CPU.
+- mss: fallback (CGWindowListCreateImage on macOS). Scales on CPU.
 """
 
 from __future__ import annotations
@@ -115,8 +115,8 @@ class MSSBackend:
     def __init__(self) -> None:
         import mss
 
-        # Capture can run on a different thread than the one that built this
-        # backend, so create an mss handle per grab instead of sharing it.
+        # mss objects are thread-affine (capture runs on the Capturer
+        # thread), so create one per grab instead of sharing it.
         self._mss = mss.MSS
 
     def grab(self, display: DisplayGeometry, max_edge: int) -> Image.Image:

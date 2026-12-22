@@ -1,8 +1,10 @@
 #!/bin/sh
 # Prove a Rashy.dmg works on this Mac without any outside Python:
-# mount it read-only, run the app's own self-test from the mounted volume with
-# a PATH that has no Homebrew, pyenv, uv or system Python, and check that the
-# app started its bundled brain, picked the Demo model and finished a dry run.
+# mount it read-only, check signature, license files and bundled brain
+# version/commit, run the app's own self-test from the mounted volume with a
+# clean PATH and throwaway HOME (no Homebrew, pyenv, uv, system Python or user
+# config), and check that the app started its bundled brain, picked the Demo
+# model and finished a dry run.
 #
 #   scripts/check_dmg.sh [path/to/Rashy.dmg]      default: dist/Rashy.dmg
 #
@@ -24,11 +26,16 @@ fail() { printf 'FAIL: %s\n' "$1" >&2; exit 1; }
 [ -f "$DMG" ] || fail "no DMG at $DMG (run scripts/build_dmg.sh)"
 mkdir -p "$OUTPUT_ROOT" "$MNT"
 OUT="$(mktemp -d "$OUTPUT_ROOT/run.XXXXXX")"
+TEST_HOME=""
+cleanup() {
+  [ -z "$TEST_HOME" ] || rm -rf "$TEST_HOME"
+  hdiutil detach -quiet "$MNT" 2>/dev/null || hdiutil detach -quiet -force "$MNT" 2>/dev/null || true
+}
+trap cleanup EXIT INT TERM
 echo "== self-test output: $OUT"
 
 echo "== mount $DMG (read-only)"
 hdiutil attach -quiet -nobrowse -readonly -noautoopen -mountpoint "$MNT" "$DMG"
-trap 'hdiutil detach -quiet "$MNT" 2>/dev/null || hdiutil detach -quiet -force "$MNT" 2>/dev/null || true' EXIT INT TERM
 APP="$MNT/Rashy.app"
 PY="$APP/Contents/Resources/brain/python/bin/python3"
 [ -x "$PY" ] || fail "no bundled brain at $PY"
@@ -44,6 +51,17 @@ if spctl --assess --type execute "$APP" 2>/dev/null; then
 else
   echo "   Gatekeeper: not accepted (expected for an ad-hoc or un-notarized build)"
 fi
+
+MANIFEST="$APP/Contents/Resources/brain/manifest.json"
+[ -f "$MANIFEST" ] || fail "no bundled brain manifest at $MANIFEST"
+APP_VERSION="$(plutil -extract CFBundleShortVersionString raw -o - "$APP/Contents/Info.plist" 2>/dev/null || true)"
+BRAIN_VERSION="$(plutil -extract rashy.version raw -o - "$MANIFEST" 2>/dev/null || true)"
+BRAIN_COMMIT="$(plutil -extract rashy.commit raw -o - "$MANIFEST" 2>/dev/null || true)"
+PY_VERSION="$(plutil -extract runtime.python raw -o - "$MANIFEST" 2>/dev/null || true)"
+[ -n "$APP_VERSION" ] || fail "Info.plist has no CFBundleShortVersionString"
+[ "$BRAIN_VERSION" = "$APP_VERSION" ] || fail "brain version '$BRAIN_VERSION' differs from app version '$APP_VERSION'"
+printf '%s' "$BRAIN_COMMIT" | grep -Eq '^[0-9a-f]{40}$' || fail "bundled brain manifest has no 40-hex commit"
+echo "   app $APP_VERSION, brain $BRAIN_VERSION, Python $PY_VERSION, commit $BRAIN_COMMIT"
 
 echo "== no build paths inside the app (the build root anywhere, the home folder in our files)"
 [ -n "${HOME:-}" ] || fail "HOME is not set"
@@ -76,9 +94,12 @@ if env -i PATH="$CLEAN_PATH" /bin/sh -c 'command -v python3 || command -v python
 fi
 echo "   none"
 
-echo "== Rashy --self-test (onboarding > Demo model > disclosure > dry run)"
+echo "== Rashy --self-test (clean HOME, onboarding > Demo model > disclosure > dry run)"
+# A short path: the brain puts its control socket at HOME/.rashy/control-<port>.sock,
+# and a HOME under the build folder would push that past the 104-byte Unix socket limit.
+TEST_HOME="$(mktemp -d /tmp/rashy-selftest.XXXXXX)"
 START=$(date +%s)
-env -i HOME="$HOME" USER="${USER:-}" LOGNAME="${LOGNAME:-}" PATH="$CLEAN_PATH" \
+env -i HOME="$TEST_HOME" USER="${USER:-}" LOGNAME="${LOGNAME:-}" PATH="$CLEAN_PATH" \
   "$APP/Contents/MacOS/Rashy" --self-test "$OUT" >"$OUT/self-test.out" 2>"$OUT/self-test.err" || true
 END=$(date +%s)
 [ -f "$OUT/result.json" ] || { cat "$OUT/self-test.err" >&2; fail "the self-test wrote no result"; }

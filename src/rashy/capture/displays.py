@@ -1,4 +1,4 @@
-"""Display enumeration and cursor position via Quartz."""
+"""Display enumeration and cursor position on macOS (Quartz)."""
 
 from __future__ import annotations
 
