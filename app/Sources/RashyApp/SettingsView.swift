@@ -238,38 +238,13 @@ struct SettingsView: View {
 
     @ViewState var keyDraft = KeychainDraft()
     @ViewState var keyAccount = "OPENAI_API_KEY"
+    @ViewState var keyCheck: KeyCheckPhase = .idle
+    @ViewState var keyRemoveFailed = false
 
     var models: some View {
         Form {
             brainSection
-            Section(header: FormHeader("API keys")) {
-                LabeledContent("Key") {
-                    ShDropdown("Key", items: BrainLaunch.keyAccounts.map { .init($0, $0) }, selection: $keyAccount, mono: true)
-                }
-                .onChange(of: keyAccount) { _, _ in
-                    keyDraft = KeychainDraft()
-                }
-                ShField("API key",
-                        description: "Keys stay in your login Keychain. Rashy hands the selected model's key (and the OpenAI key, for voice) only to the brain it starts on this Mac, as that process's environment: never over the network, never to files or logs. Saving a key or changing the model restarts that brain. A brain you start yourself, or a remote one, uses its own environment.",
-                        error: keyDraft.saveFailed ? "Could not save to Keychain. Try again." : nil) {
-                    if KeychainStore.has(account: keyAccount) && !keyDraft.replacing {
-                        LabeledContent("Saved in Keychain") {
-                            Button("Replace") { keyDraft.beginReplacement() }.buttonStyle(ShButtonStyle(.outline))
-                        }
-                    } else {
-                        ShInputGroup("API key", text: $keyDraft.value, prompt: "Paste the key", icon: "key",
-                                     secure: true, invalid: keyDraft.saveFailed) {
-                            Button("Save") {
-                                if keyDraft.save(using: { KeychainStore.save($0, account: keyAccount) }) {
-                                    state.keySaved(account: keyAccount)
-                                }
-                            }
-                            .buttonStyle(ShButtonStyle(compact: true))
-                            .disabled(!keyDraft.canSave)
-                        }
-                    }
-                }
-            }
+            apiKeysSection
         }
     }
 

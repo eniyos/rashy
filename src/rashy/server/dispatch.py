@@ -568,6 +568,10 @@ class SessionBrain(Brain):
                 # planner why and let it try another way on the next turn.
                 self._recoveries += 1
                 self.feedback.append(f"{cmd.raw} did not run ({error.split(':')[0]}): {hint}")
+            elif "not confirmed" in str(timing.extra.get("refused_reason") or error or ""):
+                # The gate asked the user (confirm) and the answer was no or
+                # the countdown ran out: say which, not the generic failure.
+                self.killswitch.trigger("the action was not confirmed")
             else:
                 self.killswitch.trigger("command failed or denied")
         elif cmd.verb == "note":

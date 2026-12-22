@@ -393,6 +393,7 @@ class Brain:
         killswitch: KillSwitch | None = None,
         config: BrainConfig | None = None,
         printer: Printer | Callable[[str], None] | None = None,
+        warn: Callable[[str], None] | None = None,
         cursor: Callable[[], tuple[float, float]] | None = None,
         ax_chain: Callable[[float, float], list] | None = None,
         user_idle: Callable[[], float] | None = None,
@@ -409,6 +410,8 @@ class Brain:
         # no done is judged from, a frame that arrived before the hold.
         self.frames_held = frames_held
         self._verify_held: str | None = None  # why the last done check was not judged
+        self._verify_failure: str | None = None  # why the decider gave no step_done verdict
+        self.last_decider_error: str | None = None  # why the last decider call failed
         self.frame_ready = frame_ready
         # Reads and activates the frontmost app (act/focus.py); the CLI sets
         # it in live mode. None: keyboard lines are never refocused.
@@ -463,6 +466,9 @@ class Brain:
         self.killswitch = killswitch or executor.killswitch
         self.cfg = config or BrainConfig()
         self.print = printer or Printer(clock)
+        # Warnings worth keeping in a server session's log (brain.log); the
+        # CLI's printer prints them like everything else.
+        self.warn = warn or self.print
         self.cursor = cursor
         self.ax_chain = ax_chain
         self.user_idle = user_idle
@@ -591,6 +597,7 @@ class Brain:
     async def _decide(self, questions, *, text: str, images=()) -> list | None:
         if self.decider is None:
             return None
+        self.last_decider_error = None
         t0 = time.perf_counter()
         try:
             # asyncio.timeout, not wait_for: on Python 3.11 wait_for drops a
@@ -598,7 +605,8 @@ class Brain:
             async with asyncio.timeout(8.0):
                 answers = await self.decider.decide(questions, text=text, images=list(images))
         except Exception as exc:
-            self.print(f"decide {','.join(q.name for q in questions)} failed: {type(exc).__name__}: {str(exc)[:120]}")
+            self.last_decider_error = error_text(exc, limit=200)
+            self.warn(f"decide {','.join(q.name for q in questions)} failed: {self.last_decider_error}")
             self._log("decision_error", questions=[q.name for q in questions], error=str(exc)[:300])
             return None
         ms = (time.perf_counter() - t0) * 1000
@@ -1400,6 +1408,8 @@ class Brain:
         else:
             verdict = await self._finalize(cmd, await assessment)
         timing.extra["verdict"] = verdict.action
+        if verdict.action == "deny":
+            timing.extra["refused_reason"] = verdict.reason
         if verdict.fast:
             timing.extra["risk_backend"] = verdict.backend
         if verdict.risk is not None:
@@ -1453,6 +1463,8 @@ class Brain:
             again = await self.gate.assess(cmd, frame, context, allow_fast=False, **(plan or {}))
             verdict = await self._finalize(cmd, again)
             timing.extra["verdict"] = verdict.action
+            if verdict.action == "deny":
+                timing.extra["refused_reason"] = verdict.reason
             timing.extra["risk_backend"] = verdict.backend
             if verdict.risk is not None:
                 timing.extra["risk"] = round(verdict.risk, 3)
@@ -2306,6 +2318,7 @@ class Brain:
             self.feedback.append(f"You wrote done, but {why}. Check the screen and continue, or say what went wrong.")
             return 0.0
         self._verify_held = None
+        self._verify_failure = None
         if self._frames_held_now() and (why := await self._wait_frames()) is not None:
             self.print(f"done not judged: the app is holding screen frames ({why})")
             self._verify_held = why
@@ -2319,6 +2332,7 @@ class Brain:
             images=[frame],
         )
         if not answers or answers[0].probability is None:
+            self._verify_failure = self.last_decider_error
             return None
         p = answers[0].probability
         self.print(f"step_done p={p:.2f} ({answers[0].backend}, {answers[0].latency_ms:.0f} ms)")
@@ -2532,12 +2546,18 @@ class Brain:
                 if self.cfg.verify_done and not self.cfg.dry_run and p is None:
                     # The action may have succeeded. A missing verdict is no reason to repeat it.
                     result.status, result.summary = "unverified", summary
-                    result.error = (
-                        f"model said done but the app held the screen until the deadline ({self._verify_held}), "
-                        "so it was not checked"
-                        if self._verify_held
-                        else "model said done but step_done returned no verdict"
-                    )
+                    if self._verify_held:
+                        result.error = (
+                            f"model said done but the app held the screen until the deadline ({self._verify_held}), "
+                            "so it was not checked"
+                        )
+                    elif self._verify_failure:
+                        result.error = (
+                            "model said done but step_done returned no verdict "
+                            f"(decider failed: {self._verify_failure})"
+                        )
+                    else:
+                        result.error = "model said done but step_done returned no verdict"
                     break
                 if p is not None and p < self.cfg.done_threshold:
                     # Verification already waited for the screen. Count this

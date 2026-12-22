@@ -42,6 +42,11 @@ def env(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test-not-real")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test-not-real")
+
+    async def probe(cfg):
+        return {}
+
+    monkeypatch.setattr(cli, "probe_serve_keys", probe)  # never the network
     return monkeypatch
 
 

@@ -18,7 +18,7 @@ from typing import TextIO
 
 from . import __version__, app_status
 from .identity import BUNDLE_ID
-from .config import Config, ConfigError, load_config, split_spec
+from .config import Config, ConfigError, key_vendor, load_config, split_spec  # noqa: F401  (key_vendor re-exported)
 
 DEFAULT_PING_MODELS = {
     "openai": "openai:gpt-6-luna",
@@ -113,48 +113,7 @@ def _config_from_args(args) -> Config:
     return cfg
 
 
-def _key_vendor(spec: str) -> str | None:
-    """The vendor whose key a spec needs (None = no key needed)."""
-    vendor, rest = split_spec(spec)
-    if vendor in {
-        "local",
-        "heuristic",
-        "none",
-        "fake",
-        "off",  # push to talk turned off (audio/stt.py OffSTT)
-        "nemotron",
-        "ollama",
-        "lmstudio",
-        "vllm",
-        "openai-compatible",
-        "whisper-local",
-        "chatgpt",
-        "codex",
-        "parakeet",
-        "canary",
-        "whisper",
-    }:
-        return None
-    if vendor == "structured":
-        return _key_vendor(rest)
-    if vendor in {"jev", "typesafe"} and rest.startswith("openrouter:"):
-        return "openrouter"
-    return {
-        "openai-decisions": "openai",
-        "decisions": "openai",
-        "jev": "typesafe",
-        "gemini-decision": "gemini",
-        "claude": "anthropic",
-        "google": "gemini",
-        "gemini-live": "gemini",
-        "gemini-duplex": "gemini",
-        "gemini-computer-use": "gemini",
-        "openai-responses": "openai",
-        "openai-realtime": "openai",
-        "realtime": "openai",
-        "qwen": "dashscope",
-        "qwen-omni": "dashscope",
-    }.get(vendor, vendor)
+_key_vendor = key_vendor  # re-exported: callers and tests use cli._key_vendor
 
 
 def _vendor_has_key(cfg: Config, spec: str) -> bool:
@@ -905,7 +864,8 @@ async def _run_async(args, cfg: Config) -> int:
     from .capture.gate import ChangeGate
     from .capture.ring import FrameRing
     from .clock import SessionClock
-    from .decide import get_decider
+    from .decide import guarded_decider
+    from .keycheck import label as key_label
     from .providers import get_provider
     from .providers._http import aclose_all
     from .safety import KillSwitch, SafetyGate, terminal_confirm
@@ -926,7 +886,11 @@ async def _run_async(args, cfg: Config) -> int:
     if not _vendor_has_key(cfg, decider_spec):
         out(f"decider {decider_spec}: key missing, using offline 'local' decider")
         decider_spec = "local"
-    decider = get_decider(decider_spec, cfg)
+
+    def decider_rejected(vendor: str, status: int) -> None:
+        out(f"{key_label(vendor)} rejected the saved API key (HTTP {status}); using offline 'local' decider")
+
+    decider = guarded_decider(decider_spec, cfg, on_reject=decider_rejected)
     out(f"provider={provider.name} decider={getattr(decider, 'name', decider_spec)}")
     tele.event(
         "session",
@@ -1697,29 +1661,77 @@ def _notes_json(args, cfg, store) -> int:
     return 0 if out["ok"] else 1
 
 
-def serve_notes(cfg: Config) -> list[str]:
-    """Adjust cfg for an unattended brain and say what changed, in plain words."""
+def _rejected_status(cfg: Config, spec: str, rejected: dict[str, int] | None) -> int | None:
+    """The HTTP status when the key `spec` reads is in `rejected`, else None."""
+    vendor = _key_vendor(spec)
+    if vendor is None or cfg.api_key(vendor) is None:
+        return None
+    return (rejected or {}).get(vendor)
+
+
+async def probe_serve_keys(cfg: Config) -> dict[str, int]:
+    """Check the decider's and speech-to-text's saved keys once at serve start
+    (one free GET /models each): {vendor: status} for a key the vendor
+    refuses. Other failures (offline, 5xx) return nothing and change nothing."""
+    from .keycheck import refused_keys
+
+    return await refused_keys(cfg, [cfg.decider, cfg.stt])
+
+
+def serve_notes(cfg: Config, rejected: dict[str, int] | None = None) -> list[str]:
+    """Adjust cfg for an unattended brain and say what changed, in plain words.
+
+    `rejected`: key vendors the vendor refused (probe_serve_keys). A rejected
+    key is treated exactly like a missing one: the offline checker and
+    speech-to-text off (this Mac's speech on the app), said once."""
+    from .keycheck import label
+
     notes = list(cfg.kept_local)  # public #1220, applied by load_config
-    if not _vendor_has_key(cfg, cfg.decider):
-        notes.append(f"safety checker {cfg.decider} has no key, using the offline 'local' checker")
+    if rejected:
+        cfg.rejected_keys.update(rejected)
+
+    def usable(spec: str) -> bool:
+        return _vendor_has_key(cfg, spec) and _rejected_status(cfg, spec, rejected) is None
+
+    if not usable(cfg.decider):
+        if (status := _rejected_status(cfg, cfg.decider, rejected)) is not None:
+            vendor = _key_vendor(cfg.decider)
+            notes.append(
+                f"safety checker {cfg.decider}: {label(vendor)} rejected the key (HTTP {status}), "
+                "using the offline 'local' checker"
+            )
+            cfg.rejected_jobs["decider"] = (vendor, status)
+        else:
+            notes.append(f"safety checker {cfg.decider} has no key, using the offline 'local' checker")
         cfg.decider = "local"
-    if (
-        not _vendor_has_key(cfg, cfg.stt)
-        and _key_vendor(cfg.provider) == "deepseek"
-        and _vendor_has_key(cfg, cfg.provider)
-    ):
+    if not usable(cfg.stt) and _key_vendor(cfg.provider) == "deepseek" and _vendor_has_key(cfg, cfg.provider):
         # Only when DeepSeek is the planner: it already gets the screen, so
         # voice never goes to a company the app did not name.
-        notes.append(f"speech-to-text {cfg.stt} has no key, using deepseek:asr")
+        if (status := _rejected_status(cfg, cfg.stt, rejected)) is not None:
+            vendor = _key_vendor(cfg.stt)
+            notes.append(
+                f"speech-to-text {cfg.stt}: {label(vendor)} rejected the key (HTTP {status}), using deepseek:asr"
+            )
+        else:
+            notes.append(f"speech-to-text {cfg.stt} has no key, using deepseek:asr")
         cfg.stt = "deepseek:asr"
-    if not _vendor_has_key(cfg, cfg.stt):
-        # As the checker above: a speech-to-text without its key is never
-        # reported in session.created as a company the app must name (public
-        # #1250), and push to talk says to pick a speech model instead.
-        notes.append(
-            f"speech-to-text {cfg.stt} has no key, so push to talk is off until you pick a speech model "
-            "on this computer or give it its key"
-        )
+    if not usable(cfg.stt):
+        if (status := _rejected_status(cfg, cfg.stt, rejected)) is not None:
+            vendor = _key_vendor(cfg.stt)
+            notes.append(
+                f"speech-to-text {cfg.stt}: {label(vendor)} rejected the key (HTTP {status}), so push to talk "
+                "uses this Mac's speech until you replace or remove the key in Settings > Models"
+            )
+            cfg.rejected_jobs["stt"] = (vendor, status)
+            cfg.stt_key_rejected = vendor
+        else:
+            # As the checker above: a speech-to-text without its key is never
+            # reported in session.created as a company the app must name (public
+            # #1250), and push to talk says to pick a speech model instead.
+            notes.append(
+                f"speech-to-text {cfg.stt} has no key, so push to talk is off until you pick a speech model "
+                "on this computer or give it its key"
+            )
         cfg.stt = "off"
     from_app = os.environ.get(APP_KEYS_ENV)
     key_vendor = _key_vendor(cfg.provider)
@@ -1817,7 +1829,8 @@ def cmd_serve(args):
     print(interpreter_line(), flush=True)
     if cfg.provider_note:
         print(f"note: {cfg.provider_note}", flush=True)
-    for note in serve_notes(cfg):
+    rejected = asyncio.run(probe_serve_keys(cfg))
+    for note in serve_notes(cfg, rejected):
         print(f"note: {note}", flush=True)
     if os.environ.get("RASHY_EXIT_WITH_APP") == "1":
         exit_with_app()

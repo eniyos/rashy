@@ -306,6 +306,14 @@ class Config:
     kept_local: list[str] = field(default_factory=list, repr=False, compare=False)
     # How the app's planner choice and the user's config met (`_app_provider`).
     provider_note: str = field(default="", repr=False, compare=False)
+    # Keys the vendor rejected (HTTP status by vendor) and the jobs that fell
+    # back because of them ("decider"/"stt" -> (vendor, status)), set at serve
+    # start (keycheck.refused_keys) or when a live call is refused. Never read
+    # from a config file or the environment.
+    rejected_keys: dict[str, int] = field(default_factory=dict, repr=False, compare=False)
+    rejected_jobs: dict[str, tuple[str, int]] = field(default_factory=dict, repr=False, compare=False)
+    # The speech-to-text vendor whose key was refused (stt is now "off").
+    stt_key_rejected: str = field(default="", repr=False, compare=False)
 
     # ---- secrets (never stored, read from env at call time) ----
     def api_key(self, vendor: str) -> str | None:
@@ -412,7 +420,9 @@ def _checked_ollama(value: Any) -> dict[str, Any]:
     return dict(value)
 
 
-INTERNAL_FIELDS = frozenset({"named", "kept_local", "provider_note"})
+INTERNAL_FIELDS = frozenset(
+    {"named", "kept_local", "provider_note", "rejected_keys", "rejected_jobs", "stt_key_rejected"}
+)
 
 
 def _apply(cfg: Config, data: dict[str, Any]) -> set[str]:
@@ -623,3 +633,47 @@ def split_spec(spec: str) -> tuple[str, str]:
     if not sep:
         return vendor.strip().lower(), ""
     return vendor.strip().lower(), rest.strip()
+
+
+def key_vendor(spec: str) -> str | None:
+    """The vendor whose key a spec needs (None = no key needed)."""
+    vendor, rest = split_spec(spec)
+    if vendor in {
+        "local",
+        "heuristic",
+        "none",
+        "fake",
+        "off",  # push to talk turned off (audio/stt.py OffSTT)
+        "nemotron",
+        "ollama",
+        "lmstudio",
+        "vllm",
+        "openai-compatible",
+        "whisper-local",
+        "chatgpt",
+        "codex",
+        "parakeet",
+        "canary",
+        "whisper",
+    }:
+        return None
+    if vendor == "structured":
+        return key_vendor(rest)
+    if vendor in {"jev", "typesafe"} and rest.startswith("openrouter:"):
+        return "openrouter"
+    return {
+        "openai-decisions": "openai",
+        "decisions": "openai",
+        "jev": "typesafe",
+        "gemini-decision": "gemini",
+        "claude": "anthropic",
+        "google": "gemini",
+        "gemini-live": "gemini",
+        "gemini-duplex": "gemini",
+        "gemini-computer-use": "gemini",
+        "openai-responses": "openai",
+        "openai-realtime": "openai",
+        "realtime": "openai",
+        "qwen": "dashscope",
+        "qwen-omni": "dashscope",
+    }.get(vendor, vendor)

@@ -181,7 +181,7 @@ For a brain you start yourself, an OpenAI-compatible server uses `openai-compati
 | `structured:<provider string>` | JSON answers from any provider above |
 | `jev` / `jev:openrouter:typesafe/jev-1.14` | TypeSafe, directly or via OpenRouter (same key as the planner) |
 | `nemotron` | NVIDIA Nemotron 3.5 Decision 8B on your own vLLM or SGLang server. No key, text only (`RASHY_NEMOTRON_BASE_URL`, default `http://127.0.0.1:8000/v1`) |
-| `local` | Offline heuristics. Used when no key is set |
+| `local` | Offline heuristics. Used when no key is set, or when the company refuses the saved key |
  
 **Speech-to-text** (`--stt`): `openai:gpt-4o-mini-transcribe` (default), `deepseek:asr`, `gemini:<model>`, or on-device with no key:
  
@@ -197,6 +197,8 @@ Push to talk always has a way to hear you. When the configured speech-to-text ha
 In the app, download a model under Settings > Voice and pick **Cloud** or the model in **Speech recognition**; the Voice step of onboarding offers the same choice. From the CLI: `rashy speech-model install parakeet:v3`, then `rashy serve --stt parakeet:v3`. Remove one with `rashy speech-model remove <model>`.
  
 Keys are read from environment variables (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `DEEPSEEK_API_KEY`, ...) at call time and never written to disk. Rename one with `--key-env anthropic=MY_CLAUDE_KEY`. See `.env.example`.
+
+A saved key the company refuses (HTTP 401/403) is treated like no key. `rashy serve` checks the safety checker's and speech-to-text's keys once at start with one free models request (and a live call that is refused switches too): the offline checker and speech on this Mac take over, the log says why once, and the app shows it in **What happened** and under **Settings > Models > API keys** until the key is replaced or removed. Keys pasted in Settings > Models are checked before they are saved; onboarding already did this.
  
 ## Command line
  

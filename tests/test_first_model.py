@@ -136,6 +136,11 @@ def test_a_brain_started_without_a_provider_never_picks_a_company(no_keys, empty
 
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
     monkeypatch.setattr(accounts, "check", lambda cli_: accounts.SIGNED_IN)
+
+    async def probe(cfg):
+        return {}
+
+    monkeypatch.setattr(cli, "probe_serve_keys", probe)  # never the network
     monkeypatch.setattr(cli, "load_config", lambda path, overrides: load_config(empty_config, overrides))
     seen = []
 
