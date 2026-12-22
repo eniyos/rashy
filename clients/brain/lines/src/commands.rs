@@ -159,8 +159,6 @@ pub(crate) use args;
 pub(crate) struct Res {
     pub prefix: PyRe,
     pub call: PyRe,
-    pub smart: PyRe,
-    pub lead_ws: PyRe,
     pub verb: PyRe,
     pub num: PyRe,
     pub element: PyRe,
@@ -183,8 +181,6 @@ pub(crate) fn res() -> &'static Res {
         Res {
             prefix: PyRe::plain(r"^\s*(?:[-*•>]+\s*|\d+[.)]\s+|`+)?"),
             call: PyRe::plain(r"^([A-Za-z_]+)\((.*)\)\s*;?$"),
-            smart: PyRe::new(r"^([A-Za-z_]+)(\b.*)$", dotall),
-            lead_ws: PyRe::plain(r"^(\s*)"),
             verb: PyRe::plain(r"([A-Za-z_]+)\b(.*)$"),
             num: PyRe::plain(NUM),
             element: PyRe::new(r"#(\d{1,6})\b(.*)$", dotall),
@@ -265,104 +261,21 @@ fn unterminated_quote(text: &str) -> bool {
     true
 }
 
-fn translate_smart(s: &str) -> String {
-    s.chars()
+fn clean(line: &str) -> String {
+    let s: String = line
+        .chars()
         .map(|c| match c {
             '“' | '”' | '„' => '"',
             '‘' | '’' => '\'',
             c => c,
         })
-        .collect()
-}
-
-/// `_normalize_typed_text`: curly quotes around the whole typed text are
-/// delimiters, while curly punctuation inside the user's words stays as written.
-fn normalize_typed_text(text: &str) -> String {
-    let mut chars = text.chars();
-    let Some(first) = chars.next() else {
-        return text.to_string();
-    };
-    let (close, quote) = match first {
-        '“' => ('”', '"'),
-        '‘' => ('’', '\''),
-        _ => return text.to_string(),
-    };
-    let rest: Vec<char> = chars.collect();
-    let mut out = String::new();
-    out.push(quote);
-    let closed = !rest.is_empty() && rest.last() == Some(&close);
-    let end = if closed { rest.len() - 1 } else { rest.len() };
-    out.extend(&rest[..end]);
-    if closed {
-        out.push(quote);
-    }
-    out
-}
-
-/// `_smart`: normalize smart quotes as syntax without touching typed text.
-fn smart(line: &str) -> String {
+        .collect();
     let r = res();
-    let Some(m) = r.smart.match_(line) else {
-        return translate_smart(line);
-    };
-    let word = group(&m, 1).to_string();
-    let lower = word.to_ascii_lowercase();
-    if lower != "type" && lower != "write" {
-        return translate_smart(line);
-    }
-    let mut lead = String::new();
-    let mut tail = group(&m, 2).to_string();
-    let gap = r
-        .lead_ws
-        .match_(&tail)
-        .map(|c| group(&c, 1).to_string())
-        .unwrap_or_default();
-    lead.push_str(&gap);
-    tail = tail[gap.len()..].to_string();
-    if let Some(rest) = tail.strip_prefix(':') {
-        tail = rest.to_string();
-        let gap = r
-            .lead_ws
-            .match_(&tail)
-            .map(|c| group(&c, 1).to_string())
-            .unwrap_or_default();
-        lead.push(':');
-        lead.push_str(&gap);
-        tail = tail[gap.len()..].to_string();
-    } else if let Some(em) = r.element.match_(&tail) {
-        let after = group(&em, 2).to_string();
-        let gap = r
-            .lead_ws
-            .match_(&after)
-            .map(|c| group(&c, 1).to_string())
-            .unwrap_or_default();
-        lead.push('#');
-        lead.push_str(group(&em, 1));
-        lead.push_str(&gap);
-        tail = after[gap.len()..].to_string();
-        if let Some(rest) = tail.strip_prefix(':') {
-            tail = rest.to_string();
-            let gap = r
-                .lead_ws
-                .match_(&tail)
-                .map(|c| group(&c, 1).to_string())
-                .unwrap_or_default();
-            lead.push(':');
-            lead.push_str(&gap);
-            tail = tail[gap.len()..].to_string();
-        }
-    }
-    format!("{word}{lead}{}", normalize_typed_text(&tail))
-}
-
-fn clean(line: &str) -> String {
-    let r = res();
-    let s = strip(line).to_string();
+    let s = strip(&s).to_string();
     let s = r.prefix.sub(&s, 1, |_| String::new());
     let s = strip(s.trim_end_matches('`')).to_string();
     // click(10, 20) / click 10,20 -> click 10 20
-    let s = r.call.sub(&s, 0, |c| format!("{} {}", group(c, 1), group(c, 2)));
-    smart(&s)
+    r.call.sub(&s, 0, |c| format!("{} {}", group(c, 1), group(c, 2)))
 }
 
 /// A number token: `float()` then `round()`, within a 32-bit int, or None.

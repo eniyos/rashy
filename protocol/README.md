@@ -85,8 +85,3 @@ confirmation and client acknowledgment. An unresolved step passes the
 original request and progress to the configured planner. A denial, a stop
 or an uncertain acknowledgment ends the run. Guide never acts. Clients
 without this capability keep the ordinary task flow.
-Clients advertising `open.browser` in `session.create` accept the optional
-`open "https://example.com" in brave` command form. The target must be an
-HTTP(S) URL and the final token a supported browser name. Clients without the
-capability continue to receive the original forms, such as `open "Safari"`
-and `open "https://example.com"`.
