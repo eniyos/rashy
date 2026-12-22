@@ -60,11 +60,20 @@ extension AppState {
     /// key's provider, so Demo never silently stays on; then the brain restarts.
     func keySaved(account: String) {
         AppState.keyPresence.clear()
+        keyProblem = nil
         if let name = ModelChoice.providerAfterSavingKey(current: provider, account: account) {
             provider = name
             model = ModelChoice.preselectedModel(provider: name)
         }
-        brainSettingsChanged()
+        applyBrainSettings()
+    }
+
+    /// A key was removed in Settings > Models: forget it (and the warning the
+    /// brain showed for it) and restart the brain without it.
+    func keyRemoved(account: String) {
+        AppState.keyPresence.clear()
+        keyProblem = nil
+        applyBrainSettings()
     }
 
     /// Look for the Codex CLI and ask it whether it is signed in. Runs only

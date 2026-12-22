@@ -26,12 +26,13 @@ from ..brain import BrainConfig
 from ..brain.loop import REFUSED_STUCK
 from ..brain.prompt import BACKGROUND_HINT
 from ..commands import PIXELS
-from ..config import split_spec
+from ..config import key_vendor, split_spec
 from ..platforms import PLATFORMS, resolve_platform  # `platform` in session.create (platforms.py)
 from ..capture.ring import FrameRing
 from ..clock import SessionClock
 from ..commands import MAX_TYPE_CHARS, quote
-from ..decide import Question, get_decider
+from ..decide import Question, get_decider, guard_decider
+from ..keycheck import STTKeyRejected, auth_rejection, label as key_label, rejection_notice
 from ..providers import get_provider
 from ..redact import error_text, redact
 from ..safety.acting import AgentActing, LockUnavailable
@@ -281,6 +282,7 @@ class Session:
         self.audio = bytearray()
         # Push to talk ran past MAX_TALK_S: the rest is dropped and input.audio.end says so.
         self.audio_overflow = False
+        self._key_notices: set[str] = set()
         self.job = None
         # A Live `act` or `draw` batch holds the turn (live_turn). idle()
         # watches this as well as `job`: Live does not use `job`, and a second
@@ -505,6 +507,7 @@ class Session:
             **({"owner_proof": self.owner_proof} if self.owner_proof else {}),
         )
         await self.emit("computer.label.updated", label=self.status)
+        await self.notify_key_problems()
         if self.warming is None and split_spec(self.cfg.provider)[0] in WARM_VENDORS:
             self.warming = asyncio.create_task(self.warm_provider())
 
@@ -612,12 +615,39 @@ class Session:
     def feed_early(self, payload):
         if self.early is None:
             try:
-                if not early_enabled(self.cfg):
+                vendor = key_vendor(self.cfg.stt)
+                if (
+                    self.cfg.stt_key_rejected
+                    or (vendor and self.cfg.rejected_keys.get(vendor))
+                    or not early_enabled(self.cfg)
+                ):
                     return
                 self.early = EarlyTranscriber(make_stt(self.cfg.stt, self.cfg), 24000)
             except Exception:
                 return  # a bad setting or STT: transcribe at release as before
         self.early.feed(payload, self.audio)
+
+    def note_stt_rejected(self, vendor: str, status: int) -> bool:
+        """Remember that the vendor refused the speech-to-text key: push to
+        talk uses this Mac from now on. True the first time."""
+        first = self.cfg.rejected_jobs.get("stt") != (vendor, status)
+        self.cfg.rejected_keys[vendor] = status
+        self.cfg.rejected_jobs["stt"] = (vendor, status)
+        self.cfg.stt_key_rejected = vendor
+        if key_vendor(self.cfg.stt) == vendor:
+            self.cfg.stt = "off"
+        if first:
+            log(f"{key_label(vendor)} API key rejected (HTTP {status}); push to talk uses speech on this Mac")
+        return first
+
+    async def notify_key_problems(self) -> None:
+        """Tell the app, once, that a saved key was refused and what fell
+        back (the What happened card)."""
+        message = rejection_notice(self.cfg.rejected_jobs)
+        if not message or message in self._key_notices:
+            return
+        self._key_notices.add(message)
+        await self.emit("error", code="key_rejected", message=message)
 
     async def transcribe(self, pcm: bytes) -> str:
         """The configured speech-to-text. When it cannot transcribe (no key,
@@ -625,20 +655,33 @@ class Session:
         downloaded on this computer is tried next. If that fails too, the
         error tells the app (`speech_fallback`), which can use Apple's
         on-device speech. Nothing is sent anywhere on the fallback path."""
+        if self.cfg.stt_key_rejected:
+            vendor = self.cfg.stt_key_rejected
+            raise STTKeyRejected(vendor, self.cfg.rejected_keys.get(vendor, 401))
+        spec = self.cfg.stt
+        vendor = key_vendor(spec)
+        if vendor and (status := self.cfg.rejected_keys.get(vendor)):
+            raise STTKeyRejected(vendor, status)
         try:
-            return await make_stt(self.cfg.stt, self.cfg).transcribe(pcm, 24000)
+            return await make_stt(spec, self.cfg).transcribe(pcm, 24000)
         except AudioTooLong:
             raise
         except Exception as exc:
-            spec = local_speech.downloaded(exclude=self.cfg.stt)
-            if spec is None:
+            status = auth_rejection(exc, vendor) if vendor else None
+            if status is not None and vendor not in self.cfg.rejected_keys:
+                self.note_stt_rejected(vendor, status)
+                await self.notify_key_problems()
+            local = local_speech.downloaded(exclude=spec)
+            if local is None:
+                if status is not None:
+                    raise STTKeyRejected(vendor, status) from None
                 raise
-            log(
-                f"push to talk: {self.cfg.stt} could not transcribe ({type(exc).__name__}); using {spec} on this computer"
-            )
+            log(f"push to talk: {spec} could not transcribe ({type(exc).__name__}); using {local} on this computer")
             try:
-                return await make_stt(spec, self.cfg).transcribe(pcm, 24000)
+                return await make_stt(local, self.cfg).transcribe(pcm, 24000)
             except Exception:
+                if status is not None:
+                    raise STTKeyRejected(vendor, status) from None
                 raise exc from None
 
     async def heard(self, text: str) -> None:
@@ -695,6 +738,8 @@ class Session:
                 "choose one. Nothing was sent. You can still type.",
                 fallback=True,
             )
+        except STTKeyRejected as exc:
+            await self.audio_key_rejected(exc.vendor, exc.status)
         except AudioTooLong as exc:
             # DeepSeek takes 120 s at most: say so instead of failing silently.
             await self.audio_error(
@@ -716,14 +761,29 @@ class Session:
                 fallback=failure is None,  # only when transcription itself failed
             )
 
-    async def audio_error(self, short: str, detail: str, fallback: bool = False) -> None:
+    async def audio_key_rejected(self, vendor: str, status: int | None = None) -> None:
+        """Speech-to-text is skipped because the vendor rejected the saved
+        key: the app transcribes on device (speech_fallback). Not logged on
+        every utterance: the rejection itself was logged once."""
+        status = status or self.cfg.rejected_keys.get(vendor, 401)
+        name = key_label(vendor)
+        await self.audio_error(
+            _fit(f"{name} key rejected. See Settings.", f"{name} key rejected"),
+            f"{name} rejected the saved API key (HTTP {status}). Replace or remove it in Settings > Models; "
+            "push to talk uses speech on this Mac instead.",
+            fallback=True,
+            log_line=False,
+        )
+
+    async def audio_error(self, short: str, detail: str, fallback: bool = False, *, log_line: bool = True) -> None:
         """A push-to-talk failure: `short` is the whole line the app's overlay
         shows (at most OVERLAY_CHARS), `detail` the reason, kept for brain.log.
         `fallback`: this computer's speech-to-text could not transcribe the
         recording, so the app may transcribe its own copy on device
         (`speech_fallback`, Apple's on-device speech on macOS)."""
         self.last_error = detail
-        log(f"push to talk: {short} {redact(detail)}" if detail != short else f"push to talk: {short}")
+        if log_line:
+            log(f"push to talk: {short} {redact(detail)}" if detail != short else f"push to talk: {short}")
         await self.emit("error", code="audio", message=short, **({"speech_fallback": True} if fallback else {}))
 
     async def receive(self, msg):
@@ -981,15 +1041,29 @@ class Session:
 
         return get_pointer(self.cfg.pointer, self.cfg)
 
+    def _decider(self, spec=None):
+        """The decider for `spec` (default: the configured one), guarded so a
+        key the vendor refuses falls back to the offline checker (as if no
+        key were set) and tells this session, once."""
+        spec = spec or self.cfg.decider
+        return guard_decider(get_decider(spec, self.cfg), spec, self.cfg, on_reject=self._decider_rejected)
+
+    async def _decider_rejected(self, vendor: str, status: int) -> None:
+        self.cfg.rejected_jobs["decider"] = (vendor, status)
+        if key_vendor(self.cfg.decider) == vendor:
+            self.cfg.decider = "local"
+        log(f"{key_label(vendor)} API key rejected (HTTP {status}); using the offline 'local' safety checker")
+        await self.notify_key_problems()
+
     def brain(self, provider=None, decider=None, planning=False, model=None):
         """planning=True: the provider writes the lines (a task), not the owner (`act`).
         model: a provider object to use instead of building one (instant commands)."""
         cfg = self.cfg
         if model is None:
-            decision = get_decider(decider or cfg.decider, cfg)
+            decision = self._decider(decider or cfg.decider)
         else:
             try:
-                decision = get_decider(decider or cfg.decider, cfg)
+                decision = self._decider(decider or cfg.decider)
             except Exception:
                 decision = None  # no key yet: the gate's offline checker answers
         sink = WireSink(self, scripted=planning and scripted(provider or cfg.provider))
@@ -1004,6 +1078,7 @@ class Session:
             tasks=self.tasks,
             gate=WireGate(self, decision),
             printer=lambda _: None,
+            warn=log,
             pointer=None if guide else self.pointer(),  # the pointer lane clicks: never in Guide
             elements=self.elements if self.target_app and not self.local else None,
             app_notes=AppNotes.in_data_dir(cfg.data_dir) if self.app_notes and getattr(cfg, "data_dir", "") else None,
@@ -1086,9 +1161,7 @@ class Session:
 
     def require_key(self, spec):
         """Raise MissingKey when `spec` needs an API key that is not set."""
-        from ..cli import _key_vendor
-
-        vendor = _key_vendor(spec)
+        vendor = key_vendor(spec)
         if vendor is not None and self.cfg.api_key(vendor) is None:
             envs = self.cfg.key_envs.get(vendor) or [vendor.upper() + "_API_KEY"]
             raise MissingKey(vendor, envs[0], self.platform)
@@ -1498,7 +1571,7 @@ class Session:
                     except Exception:
                         grounder = None
                 ax = self.ax_query if "ax.query" in self.capabilities else None
-                decider = get_decider(cfg.decider, cfg)
+                decider = self._decider(cfg.decider)
                 elements = self.elements if self.target_app and not self.local else None
                 resolver = Resolver(ax, grounder, self.ring.newest, chooser=decider, elements=elements, ring=self.ring)
                 agent = LiveAgent(self, backend, resolver, decider, speak=speak)
@@ -1806,7 +1879,7 @@ class Session:
                     await self.label("Thinking")
                 try:
                     await self.fresh()
-                    answers = await get_decider(self.cfg.decider, self.cfg).decide(
+                    answers = await self._decider(self.cfg.decider).decide(
                         [Question(**q) for q in args["questions"]],
                         images=self.ring.latest(),
                     )

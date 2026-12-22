@@ -51,6 +51,24 @@ import Testing
         #expect(CompanionNotice.error(code: "task", message: "Blocked for safety").full == "Blocked for safety")
     }
 
+    /// The brain refused a saved key and fell back: say so, do not blame the model.
+    @Test func aRefusedSavedKeySaysWhatHappened() {
+        let message = "OpenAI rejected the saved API key (HTTP 401); the safety check uses the offline checker "
+            + "and speech-to-text uses this Mac instead. Replace or remove the key in Settings > Models."
+        let n = CompanionNotice.error(code: "key_rejected", message: message)
+        #expect(n.short == "Saved API key refused" && n.short.count <= CompanionNotice.limit)
+        #expect(n.full == message)  // already says what to do
+    }
+
+    /// A stopped task whose reason is longer than the overlay line still
+    /// updates What happened (for example a confirmation that timed out).
+    @Test func aStoppedTaskReasonLongerThanTheOverlayStillReachesTheCard() {
+        let message = "Task stopped: the action was not confirmed"
+        let n = CompanionNotice.error(code: "stopped", message: message)
+        #expect(n.short == "Task stopped: the action was not…" && n.short.count <= CompanionNotice.limit)
+        #expect(n.full == message)
+    }
+
     @Test func aShortErrorIsShownAsItIs() {
         let n = CompanionNotice.error(code: "audio_empty", message: "No audio: hold the talk keys")
         #expect(n.short == "No audio: hold the talk keys" && n.full == n.short)
