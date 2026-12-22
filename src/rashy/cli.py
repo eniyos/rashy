@@ -773,7 +773,7 @@ async def _run_async(args, cfg: Config) -> int:
     from .brain import Brain, BrainConfig, Printer, timing_table
     from .capture.backends import make_backend
     from .capture.capturer import Capturer
-    from .capture.displays import cursor_position, pick_display
+    from .capture.displays import cursor_position, list_displays, pick_display
     from .capture.gate import ChangeGate
     from .capture.ring import FrameRing
     from .clock import SessionClock
@@ -843,6 +843,7 @@ async def _run_async(args, cfg: Config) -> int:
         jpeg_quality=cfg.jpeg_quality,
         gate=ChangeGate(cfg.change_threshold, cfg.heartbeat_s),
         on_capture_lost=capture_lost,
+        displays=list_displays,
     )
     out(
         f"capture: {backend.name} display {display.display_id} {display.width_pt:.0f}x{display.height_pt:.0f} pt "
