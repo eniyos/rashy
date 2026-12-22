@@ -28,7 +28,6 @@ struct SettingsView: View {
     @StateObject var appNotes = AppNotesModel()
     @ViewState var noteApp = ""
     @ViewState var noteText = ""
-    @ViewState var editingCustomEndpoint = false
     /// The app whose notes Remove is about to delete (asks first).
     @ViewState var removeNotesApp: String?
     @ViewState var showLicenses = false
@@ -97,7 +96,6 @@ struct SettingsView: View {
                 }
                 Toggle("Show the companion", isOn: $state.showBuddy)
                 Toggle("Follow my cursor when idle", isOn: $state.followCursor)
-                Toggle("Show Rashy in the Dock", isOn: $state.showInDock)
             }
             Section(header: FormHeader("Drawing on screen")) {
                 Toggle(isOn: $state.drawingOn) {
@@ -152,19 +150,6 @@ struct SettingsView: View {
                     Text("Drive uses your real mouse and keyboard. Press Esc twice to stop.").font(T.callout).foregroundStyle(P.ink2)
                 }
             }
-            if state.driveConsent && !state.postEventAccess {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Drive is waiting for \(ControlPermission.name()) for Rashy")
-                        .font(T.callout).foregroundStyle(P.ink)
-                    Text(PostEventAccess.refusal())
-                        .font(T.callout).foregroundStyle(P.ink2).fixedSize(horizontal: false, vertical: true)
-                    HStack(spacing: 8) {
-                        Button("Open Settings") { state.openDriveAccessSettings() }
-                        Button("Check Again") { state.refreshPostEventAccess() }
-                    }
-                }
-                .accessibilityElement(children: .combine)
-            }
             LabeledContent("Stop") { Text("Esc twice, always on").foregroundStyle(P.ink2) }
             VStack(alignment: .leading, spacing: 4) {
                 LabeledContent("Pointer tolerance") {
@@ -179,49 +164,37 @@ struct SettingsView: View {
 
     var brainSection: some View {
         Section(header: FormHeader("Brain")) {
-            if settingsProvider != CustomEndpoint.providerName { brainConnectionFields }
+            brainConnectionFields
             VStack(alignment: .leading, spacing: Theme.Space.s6) {
                 HStack(alignment: .top, spacing: Theme.Space.s12) {
                     ShField("Provider") {
                         ShDropdown("Provider", items: BrainLaunch.providers.map { .init($0.name, $0.name) },
-                                   selection: settingsProvider, placeholder: settingsProvider) { name in
-                            editingCustomEndpoint = name == CustomEndpoint.providerName
-                            if !editingCustomEndpoint && name != state.provider { state.selectSettingsProvider(name) }
+                                   selection: state.provider, placeholder: state.provider) { name in
+                            if name != state.provider { state.selectSettingsProvider(name) }
                         }
                     }
-                    .frame(width: settingsProvider == CustomEndpoint.providerName ? 185 : 142)
-                    if settingsProvider != CustomEndpoint.providerName {
-                        ShField("Model") {
-                            HStack(spacing: Theme.Space.s8) {
-                                ShInput("Model ID", text: $state.model, mono: true)
-                                    .onSubmit { state.brainSettingsChanged() }
-                                // Keep substring search for long, namespaced model IDs.
-                                ShSelect("Model suggestions", choices: state.settingsModelChoices(), selection: nil,
-                                         placeholder: "Browse", searchable: true) { model in
-                                    state.model = model
-                                    state.brainSettingsChanged()
-                                }
-                                .frame(width: 96)
-                                .shTooltip("Browse models for \(state.provider)")
+                    .frame(width: 142)
+                    ShField("Model") {
+                        HStack(spacing: Theme.Space.s8) {
+                            ShInput("Model ID", text: $state.model, mono: true)
+                                .onSubmit { state.brainSettingsChanged() }
+                            // Keep substring search for long, namespaced model IDs.
+                            ShSelect("Model suggestions", choices: state.settingsModelChoices(), selection: nil,
+                                     placeholder: "Browse", searchable: true) { model in
+                                state.model = model
+                                state.brainSettingsChanged()
                             }
+                            .frame(width: 96)
+                            .shTooltip("Browse models for \(state.provider)")
                         }
                     }
                 }
-                if settingsProvider != CustomEndpoint.providerName {
-                    Text("Choose a suggestion or enter a model ID and press Return.").font(T.callout).foregroundStyle(P.ink2)
-                }
+                Text("Choose a suggestion or enter a model ID and press Return.").font(T.callout).foregroundStyle(P.ink2)
             }
-            if settingsProvider == CustomEndpoint.providerName {
-                CustomEndpointFields(state: state, draftBaseURL: state.customEndpoint.baseURL, draftModel: state.customEndpoint.model)
-                brainConnectionFields
-            } else {
-                ModelPicksNote(provider: state.provider, model: state.model)
-                ChatGPTPlanRow(state: state)
-            }
+            ModelPicksNote(provider: state.provider, model: state.model)
+            ChatGPTPlanRow(state: state)
         }
     }
-
-    var settingsProvider: String { editingCustomEndpoint ? CustomEndpoint.providerName : state.provider }
 
     @ViewBuilder var brainConnectionFields: some View {
         let invalid = BrainLaunch.sessionURL(state.brainURL) == nil
@@ -325,20 +298,8 @@ struct SettingsView: View {
                     Text(Disclosure.appNotesLine(recipient: state.notesRecipient))
                         .font(T.callout).foregroundStyle(P.ink2)
                 }
-                Text(Disclosure.pushToTalkScope)
+                Text(Disclosure.onDeviceSpeech)
                     .font(T.callout).foregroundStyle(P.ink2).fixedSize(horizontal: false, vertical: true)
-            }
-            Section(header: FormHeader("External dictation")) {
-                Text(state.companion.dictationEnabled
-                     ? Disclosure.externalDictation(recipients: state.shownRecipients,
-                                                    provider: state.companion.dictationProvider.displayName)
-                     : Disclosure.externalDictationRow)
-                    .font(T.callout).foregroundStyle(P.ink2).fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
-                if state.companion.dictationEnabled {
-                    Text(Disclosure.externalDictationRow)
-                        .font(T.callout).foregroundStyle(P.ink2).fixedSize(horizontal: false, vertical: true)
-                }
             }
             Section(header: FormHeader("What the model sees")) {
                 Toggle("Let the model see Rashy", isOn: $state.letModelSeeRashy)
@@ -359,9 +320,6 @@ struct SettingsView: View {
                 }
                 if let stale = InputReadiness.staleGrantNote(granted) {
                     Text(stale).font(T.callout).foregroundStyle(P.ink2)
-                }
-                if let issue = granted.captureIssue, issue != .screenRecording || granted.screenRecordingWorks {
-                    Text(InputReadiness.problem(for: issue).full).font(T.callout).foregroundStyle(P.ink2)
                 }
                 permissionRow("Microphone", mic.status == .authorized,
                               button: mic.status == .notDetermined ? "Allow" : "Open") {
@@ -404,28 +362,16 @@ struct SettingsView: View {
                 }
                 LabeledContent("Open the command box") {
                     ShortcutRecorder(current: state.companion.open,
-                                     others: [state.companion.talk, state.companion.stop, state.companion.dictate],
+                                     others: [state.companion.talk, state.companion.stop],
                                      clearable: true) { s in
                         state.companion.open = s
                     }
                 }
                 if let note = state.openShortcutNote { Text(note).font(T.callout).foregroundStyle(P.ink) }
-                LabeledContent("Dictate with Wispr Flow (hold)") {
-                    ShortcutRecorder(current: state.companion.dictate,
-                                     others: [state.companion.talk, state.companion.stop, state.companion.open],
-                                     clearable: true) { s in
-                        state.companion.dictate = s
-                    }
-                }
-                if let note = state.dictateShortcutNote { Text(note).font(T.callout).foregroundStyle(P.ink) }
-                if !state.companion.dictationEnabled {
-                    Text("Turn on Dictate with Wispr Flow in Settings > Voice to use this key.")
-                        .font(T.callout).foregroundStyle(P.ink2)
-                }
                 LabeledContent("Stop everything") { Keycap(text: "Esc Esc") }
                 LabeledContent("Also stop with") {
                     ShortcutRecorder(current: state.companion.stop,
-                                     others: [state.companion.talk, state.companion.open, state.companion.dictate],
+                                     others: [state.companion.talk, state.companion.open],
                                      clearable: true) { s in
                         state.companion.stop = s
                     }
@@ -445,7 +391,7 @@ struct SettingsView: View {
 
     var talkShortcutRecorder: some View {
         ShortcutRecorder(current: state.companion.talk,
-                         others: [state.companion.stop, state.companion.open, state.companion.dictate],
+                         others: [state.companion.stop, state.companion.open],
                          clearable: false) { s in
             if let s { state.companion.talk = s }
         }
@@ -455,7 +401,7 @@ struct SettingsView: View {
     var voice: some View {
         Form {
             Section(header: FormHeader("Voice")) {
-                Text(Disclosure.pushToTalkScope)
+                Text(Disclosure.onDeviceSpeech)
                     .font(T.callout).foregroundStyle(P.ink2).fixedSize(horizontal: false, vertical: true)
                 LabeledContent("Push-to-talk shortcut") { talkShortcutRecorder }
                 LabeledContent("Microphone") {
@@ -472,15 +418,6 @@ struct SettingsView: View {
                     .font(T.callout).foregroundStyle(P.ink2)
             }
             Section(header: FormHeader("Speech to text")) {
-                if state.appleOnlySpeech {
-                    Text("Apple’s on-device speech is active when it’s available. Audio is not sent off this Mac.")
-                        .font(T.callout).foregroundStyle(P.ink2)
-                    Button("Use configured speech service") {
-                        state.onboardingSpeechChoice = "cloud"
-                        state.applyBrainSettings()
-                    }
-                    Text("A cloud speech service sends audio off this Mac.").font(T.callout).foregroundStyle(P.ink2)
-                }
                 Toggle(isOn: Binding(get: { state.voiceLocal }, set: { on in state.setVoiceLocal(on) })) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Voice stays on this Mac")
@@ -503,7 +440,6 @@ struct SettingsView: View {
                     .font(T.callout).foregroundStyle(P.ink2)
             }
             SpeechRecognitionSection(state: state)
-            dictationSection
             Section(header: FormHeader("Spoken replies")) {
                 Toggle(isOn: $state.voiceOn) {
                     VStack(alignment: .leading, spacing: 2) {
@@ -548,54 +484,6 @@ struct SettingsView: View {
             }
         }
         .onAppear { microphoneList = state.microphones.inputDevices() }
-    }
-
-    private var dictationSection: some View {
-        let kind = state.companion.dictationProvider
-        let provider = state.dictationProvider
-        let key = state.companion.dictate?.display ?? "the dictation key"
-        return Section(header: FormHeader("Dictation with \(kind.displayName)")) {
-            Text("Hold \(key) to talk to Rashy through \(kind.displayName). Rashy opens its capture box, triggers \(kind.displayName), and acts on the finished text as your spoken request. Off by default.")
-                .font(T.callout).foregroundStyle(P.ink2).fixedSize(horizontal: false, vertical: true)
-            Text(Disclosure.externalDictation(recipients: state.shownRecipients, provider: kind.displayName))
-                .font(T.callout).foregroundStyle(P.ink2).fixedSize(horizontal: false, vertical: true)
-                .textSelection(.enabled)
-            Text(Disclosure.externalDictationRow)
-                .font(T.callout).foregroundStyle(P.ink2).fixedSize(horizontal: false, vertical: true)
-            Toggle(isOn: $state.companion.dictationEnabled) {
-                Text("Use \(kind.displayName) dictation")
-            }
-            LabeledContent("Status") {
-                HStack(spacing: 8) {
-                    Image(systemName: provider.isInstalled ? (provider.isRunning ? "checkmark.circle.fill" : "circle") : "xmark.circle")
-                        .foregroundStyle(provider.isInstalled ? (provider.isRunning ? P.landed : P.ink3) : P.cutaway)
-                    Text(dictationStatusText(provider, kind: kind))
-                        .font(T.callout).foregroundStyle(P.ink2)
-                        .multilineTextAlignment(.trailing)
-                    if provider.isInstalled {
-                        Button("Open \(kind.displayName)") { state.openDictationApp() }
-                    } else {
-                        Button("Open download page") { state.openDictationDownloadPage() }
-                    }
-                }
-            }
-            Text(kind.triggerNote)
-                .font(T.callout).foregroundStyle(P.ink2).fixedSize(horizontal: false, vertical: true)
-            LabeledContent("Hold key") {
-                ShortcutRecorder(current: state.companion.dictate,
-                                 others: [state.companion.talk, state.companion.stop, state.companion.open],
-                                 clearable: true) { s in state.companion.dictate = s }
-            }
-            if let note = state.dictateShortcutNote { Text(note).font(T.callout).foregroundStyle(P.ink) }
-            Text("Hold \(key) while you speak, then release. A tap shorter than half a second is ignored by \(kind.displayName). Esc or Stop cancels and sends nothing. Rashy never opens its own microphone for dictation; \(kind.displayName) needs Microphone, Accessibility and Input Monitoring permission.")
-                .font(T.callout).foregroundStyle(P.ink2).fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    private func dictationStatusText(_ provider: any DictationProvider, kind: DictationProviderKind) -> String {
-        if !provider.isInstalled { return "\(kind.displayName) not found in /Applications." }
-        if provider.isRunning { return "\(kind.displayName) is installed and running." }
-        return "\(kind.displayName) is installed but not running. Rashy tries to open it when you first hold the key."
     }
 
     @ViewState var launchAtLogin = false

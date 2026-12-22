@@ -128,24 +128,11 @@ enum Connect {
 
 /// `rashy-client doctor`: permissions, displays, keyboard layout. Prompts for nothing.
 enum Doctor {
-    /// `requestPostEvents`: ask macOS for the grant Drive needs, right now.
-    /// The status line alone only preflights; on macOS 26 and later that can
-    /// stay false until something asks.
-    static func run(requestPostEvents: Bool = false) {
-        if requestPostEvents {
-            let granted = CGEventPoster.requestPostAccess()
-            print("Post events: asked macOS, \(granted ? "granted" : "not granted")")
-        }
+    static func run() {
         func line(_ k: String, _ ok: Bool, _ note: String = "") { print("\(ok ? "ok  " : "MISS") \(k)\(note.isEmpty ? "" : "  (\(note))")") }
         line("Screen Recording", CGPreflightScreenCaptureAccess())
         line("Accessibility", AXPermission.trusted)
-        let canPost = CGPreflightPostEventAccess()
-        line("Post events", canPost, "needed for Drive (real mouse and keyboard)")
-        if !canPost {
-            print("     \(PostEventAccess.refusal())")
-            print("     This binary can ask with `rashy-client doctor --request-post-events`; "
-                + "the grant follows the program that asked, so in the app use Settings > Allow Drive mode.")
-        }
+        line("Post events", CGPreflightPostEventAccess())
         line("Listen to input", CGPreflightListenEventAccess(), "needed to stop when you touch the mouse or keyboard")
         let mic = AVCaptureDevice.authorizationStatus(for: .audio)
         line("Microphone", mic == .authorized, mic == .notDetermined ? "not asked yet" : "")

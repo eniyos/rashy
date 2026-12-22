@@ -53,8 +53,6 @@ public enum BrainLaunch {
                  defaultModel: "deepseek-flash", keyHint: "platform.deepseek.com/api_keys"),
         Provider(name: "Local", vendor: "ollama", keyAccount: nil,
                  defaultModel: "qwen3-vl:4b-instruct", keyHint: "Runs on this Mac with Ollama, no key needed"),
-        Provider(name: CustomEndpoint.providerName, vendor: "custom", keyAccount: nil,
-                 defaultModel: "", keyHint: "Enter an API key only if your server requires one"),
         Provider(name: ChatGPTPlan.providerName, vendor: "chatgpt", keyAccount: nil,
                  defaultModel: "default", keyHint: "Uses your own Codex CLI (codex login), no API key"),
         Provider(name: "Demo", vendor: "fake", keyAccount: nil,
@@ -99,13 +97,12 @@ public enum BrainLaunch {
     /// leaves a brain with stale keys behind. A brain started by hand keeps
     /// its own environment; this is only the app's launch.
     public static func childEnvironment(base: [String: String], keys: [String: String],
-                                        ownerToken: String? = nil, customBaseURL: String? = nil) -> [String: String] {
+                                        ownerToken: String? = nil) -> [String: String] {
         var env = base.filter { !isInheritedAPIKeyEnv($0.key) }
         env.removeValue(forKey: ownerTokenEnv)  // only the token made for this launch
         let given = keys.filter { !$0.value.isEmpty }
         for (k, v) in given { env[k] = v }
         if let ownerToken { env[ownerTokenEnv] = ownerToken }
-        if let customBaseURL { env[CustomEndpoint.baseURLEnv] = customBaseURL }
         env["RASHY_APP_KEYS"] = given.keys.sorted().joined(separator: ",")
         env["RASHY_EXIT_WITH_APP"] = "1"
         env["PYTHONUNBUFFERED"] = "1"

@@ -21,13 +21,11 @@ extension OnboardingView {
     var chosen: BrainLaunch.Provider { BrainLaunch.provider(named: setupProvider ?? state.provider) }
     var hasKey: Bool { chosen.keyAccount.map { state.keyIsSaved($0) } ?? true }
     var checkingAccounts: Bool { state.agentAccounts.isEmpty || state.agentAccounts.values.contains(.checking) }
-    var configuredEndpoint: CustomEndpoint? { state.customEndpoint.normalized(allowCleartext: state.customCleartextAllowed) }
 
     var agentCanContinue: Bool {
         guard let agentSelection, agentSelection == state.provider else { return false }
         if agentSelection == "Demo" { return true }
         if agentSelection == ChatGPTPlan.providerName { return state.chatgptSignIn.usable }
-        if agentSelection == CustomEndpoint.providerName { return state.selectedCustomEndpoint != nil }
         if agentSelection == "Local" { return ollamaModels.contains(state.model) }
         return BrainLaunch.provider(named: agentSelection).keyAccount.map { state.keyIsSaved($0) } ?? false
     }
@@ -44,8 +42,7 @@ extension OnboardingView {
 
     func pick(_ name: String) {
         agentSelection = name
-        if name == CustomEndpoint.providerName, let endpoint = configuredEndpoint { state.applyCustomEndpoint(endpoint) }
-        else { state.chooseModel(name) }
+        state.chooseModel(name)
     }
 
     func configure(_ name: String) {
@@ -118,7 +115,6 @@ extension OnboardingView {
             VStack(alignment: .leading, spacing: 8) {
                 OB.Eyebrow("Other options").accessibilityAddTraits(.isHeader)
                 VStack(spacing: 0) {
-                    providerRow(CustomEndpoint.providerName, "OpenAI-compatible endpoint", "Use GMI or another compatible server.", "point.3.connected.trianglepath.dotted")
                     providerRow("Local", "Ollama", "Use a vision model served by Ollama.", "desktopcomputer")
                     agentRow("Demo", "Demo model", Self.demoLine, "play.rectangle", .usable)
                 }
@@ -201,9 +197,7 @@ extension OnboardingView {
     }
 
     @ViewBuilder func providerRow(_ name: String, _ title: String, _ detail: String, _ icon: String) -> some View {
-        let status: OnboardingAgentAvailability = if name == CustomEndpoint.providerName {
-            configuredEndpoint == nil ? .setup : .usable
-        } else if name == "Local" {
+        let status: OnboardingAgentAvailability = if name == "Local" {
             ollamaModels.isEmpty ? .setup : .usable
         } else {
             (BrainLaunch.provider(named: name).keyAccount.map { state.keyIsSaved($0) } ?? false) ? .usable : .needsKey
@@ -234,7 +228,7 @@ extension OnboardingView {
                 .onKeyPress(keys: [.upArrow, .downArrow]) { key in moveAgentFocus(from: title, forward: key.key == .downArrow) }
                 .obControl(title == "Demo model" ? "Use the Demo model" : "Use \(title)", hint: hint, value: selected ? "Selected, ready" : "Not selected, ready")
                 .accessibilityAddTraits(selected ? .isSelected : [])
-                if name == "Local" || name == CustomEndpoint.providerName || Self.manualProviders.contains(where: { $0.value == name }) {
+                if name == "Local" || Self.manualProviders.contains(where: { $0.value == name }) {
                     Button("Configure") { configure(name) }.buttonStyle(OBTextButton(accent: true))
                         .obControl("Configure \(title)", hint: "Shows advanced settings for this agent.")
                 }
@@ -258,7 +252,6 @@ extension OnboardingView {
         if state.agentAccounts[.codex] == .signedIn { entries.append(("ChatGPT", ChatGPTPlan.providerName)) }
         if state.agentAccounts[.claude] == .signedIn && saved("Anthropic") { entries.append(("Claude", "Anthropic")) }
         if state.agentAccounts[.antigravity] == .signedIn && saved("Gemini") { entries.append(("Antigravity", "Gemini")) }
-        if configuredEndpoint != nil { entries.append(("OpenAI-compatible endpoint", CustomEndpoint.providerName)) }
         if !ollamaModels.isEmpty { entries.append(("Ollama", "Local")) }
         entries.append(("Demo model", "Demo"))
         if manualOpen == true { entries += Self.manualProviders.filter { $0.value != "Local" && saved($0.value) }.map { ($0.title, $0.value) } }
@@ -304,14 +297,7 @@ extension OnboardingView {
 
     @ViewBuilder var providerFields: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if chosen.name == CustomEndpoint.providerName {
-                if isStatic { Text("Enter your base URL and model ID.").font(.callout) }
-                else {
-                    CustomEndpointFields(state: state, draftBaseURL: state.customEndpoint.baseURL, draftModel: state.customEndpoint.model) {
-                        agentSelection = CustomEndpoint.providerName
-                    }
-                }
-            } else if chosen.name == "Local" {
+            if chosen.name == "Local" {
                 Text(BrainLaunch.localPullHint(model: state.model)).font(.callout).foregroundStyle(OB.ink2)
                     .fixedSize(horizontal: false, vertical: true)
                 Button("Check Ollama again") { refreshOllama() }.buttonStyle(OBSecondaryButton())

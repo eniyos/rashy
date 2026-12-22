@@ -200,29 +200,6 @@ public enum PointerTolerance: String, CaseIterable, Codable, Sendable {
     }
 }
 
-/// A frame's coarse luma fingerprint: `cols` x `rows` samples over a
-/// `width` x `height` frame in frame pixels (the same grid FrameGate samples
-/// to detect change). Kept on the client: it lets a stale-target check compare
-/// the patch around the target between the frame the command was written
-/// against and the newest frame, instead of trusting a screen-wide bounding
-/// box of every changed cell (a playing video would cover the whole screen).
-public struct FrameLuma: Equatable, Sendable {
-    public let width: Int
-    public let height: Int
-    public let cols: Int
-    public let rows: Int
-    public let values: [UInt8]
-
-    public init?(width: Int, height: Int, cols: Int, rows: Int, values: [UInt8]) {
-        guard width > 0, height > 0, cols > 0, rows > 0, values.count == cols * rows else { return nil }
-        self.width = width
-        self.height = height
-        self.cols = cols
-        self.rows = rows
-        self.values = values
-    }
-}
-
 /// Stale-target check (PROTOCOL.md "Ordering and freshness"): drop a command
 /// whose frame is older than `staleMs` when the screen changed since.
 public struct FrameHistory: Sendable {
@@ -230,14 +207,6 @@ public struct FrameHistory: Sendable {
         public var seq: UInt32
         public var ts: Double
         public var changedRect: [Int]?
-        public var luma: FrameLuma?
-
-        public init(seq: UInt32, ts: Double, changedRect: [Int]?, luma: FrameLuma? = nil) {
-            self.seq = seq
-            self.ts = ts
-            self.changedRect = changedRect
-            self.luma = luma
-        }
     }
 
     public var staleMs: Double
@@ -249,40 +218,22 @@ public struct FrameHistory: Sendable {
         self.capacity = capacity
     }
 
-    public mutating func record(seq: UInt32, ts: Double, changedRect: [Int]?, luma: FrameLuma? = nil) {
-        entries.append(Entry(seq: seq, ts: ts, changedRect: changedRect, luma: luma))
+    public mutating func record(seq: UInt32, ts: Double, changedRect: [Int]?) {
+        entries.append(Entry(seq: seq, ts: ts, changedRect: changedRect))
         if entries.count > capacity { entries.removeFirst(entries.count - capacity) }
     }
 
     public var latest: Entry? { entries.last }
 
-    /// How far around the click point the luma patch reaches: the target the
-    /// click lands on lives here. Animations beyond it (a video right below a
-    /// header search box, a spinner across the window) must not block the
-    /// click. The brain also compares the raw pixels ±8 px at dispatch.
-    public static let patchRadius = 16
-
     /// True when the command written against `seq` should be dropped. `point`
-    /// is the command's target in frame pixels; when given, only changes in a
-    /// small patch around it count. With luma fingerprints on both the base
-    /// and the newest frame, that patch is compared cell by cell: an
-    /// animation elsewhere on the screen (a video, a spinner, a ticker) never
-    /// touches it. Without fingerprints, the older changed-rect check applies
-    /// with `radius`.
-    public func isStale(seq: UInt32?, now: Double, point: (x: Int, y: Int)? = nil, radius: Int = 48, threshold: Int = 6)
-        -> Bool
-    {
+    /// is the command's target in frame pixels; when given, only changes that
+    /// touch a small box around it count.
+    public func isStale(seq: UInt32?, now: Double, point: (x: Int, y: Int)? = nil, radius: Int = 48) -> Bool {
         guard let seq, let base = entries.first(where: { $0.seq == seq }) else { return false }
         guard (now - base.ts) * 1000 > staleMs else { return false }
         let later = entries.filter { $0.seq > seq }
-        guard let latest = later.last else { return false }
+        guard !later.isEmpty else { return false }
         guard let p = point else { return true }
-        if let a = base.luma, let b = latest.luma {
-            // A different frame size or crop: the point the command names no
-            // longer maps to the same screen place.
-            guard a.width == b.width, a.height == b.height else { return true }
-            return Self.patchChanged(a, b, x: p.x, y: p.y, radius: min(radius, Self.patchRadius), threshold: threshold)
-        }
         for e in later {
             guard let r = e.changedRect else { return true }  // unknown region: assume it changed
             if r.isEmpty { continue }  // heartbeat: nothing changed since the previous frame
@@ -291,44 +242,5 @@ public struct FrameHistory: Sendable {
             if hit { return true }
         }
         return false
-    }
-
-    /// Whether the target patch in `a` differs from `b`. A lone blinking caret
-    /// changes only a few grid cells (about one column by a few rows), while a
-    /// moved, covered or replaced target changes a meaningful share (15%) of
-    /// the patch; changes under that floor do not make the target stale.
-    static func patchChanged(_ a: FrameLuma, _ b: FrameLuma, x: Int, y: Int, radius: Int, threshold: Int) -> Bool {
-        let fx = Double(x), fy = Double(y), r = Double(max(0, radius))
-        guard fx + r >= 0, fx - r <= Double(a.width - 1), fy + r >= 0, fy - r <= Double(a.height - 1) else { return false }
-        guard let cols = patchCells(point: fx, radius: r, size: a.width, cells: a.cols),
-              let rows = patchCells(point: fy, radius: r, size: a.height, cells: a.rows)
-        else { return false }
-        let cells = (cols.hi - cols.lo + 1) * (rows.hi - rows.lo + 1)
-        let minimum = max(2, (cells * 3 + 19) / 20)  // ceil(15% of the patch)
-        var changed = 0
-        for row in rows.lo...rows.hi {
-            let base = row * a.cols
-            for c in cols.lo...cols.hi where abs(Int(a.values[base + c]) - Int(b.values[base + c])) > threshold {
-                changed += 1
-                if changed >= minimum { return true }
-            }
-        }
-        return false
-    }
-
-    /// Grid cells whose sampled pixel (FrameGate.grid samples cell centers)
-    /// lies within `radius` of `point` along one axis, or nil when the patch
-    /// is off the frame.
-    static func patchCells(point: Double, radius: Double, size: Int, cells: Int) -> (lo: Int, hi: Int)? {
-        guard size > 0, cells > 0 else { return nil }
-        let lo = max(0.0, point - radius), hi = min(Double(size - 1), point + radius)
-        guard lo <= hi else { return nil }
-        func sample(_ c: Int) -> Int { min(size - 1, (c * size + size / 2) / cells) }
-        var c0 = min(cells - 1, max(0, Int(lo * Double(cells) / Double(size))))
-        var c1 = min(cells - 1, max(0, Int(hi * Double(cells) / Double(size))))
-        while c0 < c1, Double(sample(c0)) < lo { c0 += 1 }
-        while c1 > c0, Double(sample(c1)) > hi { c1 -= 1 }
-        guard Double(sample(c0)) >= lo, Double(sample(c1)) <= hi else { return nil }
-        return (c0, c1)
     }
 }

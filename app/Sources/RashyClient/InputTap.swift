@@ -76,7 +76,6 @@ public final class UserInputTap {
     /// returns false (and sets `error`) when the system refuses.
     @discardableResult
     public func start() -> Bool {
-        error = nil
         let ref = Unmanaged.passUnretained(self).toOpaque()
         let cb: CGEventTapCallBack = { _, type, event, refcon in
             guard let refcon else { return Unmanaged.passUnretained(event) }
@@ -106,61 +105,5 @@ public final class UserInputTap {
         if let s = source { CFRunLoopRemoveSource(CFRunLoopGetMain(), s, .commonModes) }
         tap = nil
         source = nil
-    }
-}
-
-/// Watches that the push-to-talk keys are still held. A Carbon hotkey can miss
-/// its release (a secure-input field, the lock screen, another app taking the
-/// keyboard, or the shortcut re-registered while held); polling the system key
-/// state recovers instead of leaving the microphone open. Pure and
-/// clock-injected, so the polling schedule is tested without waiting.
-public struct TalkKeyWatch: Equatable, Sendable {
-    public struct State: Equatable, Sendable {
-        public var keyDown: Bool
-        public var modifiers: UInt64  // CGEventFlags raw bits
-        public init(keyDown: Bool, modifiers: UInt64) {
-            self.keyDown = keyDown
-            self.modifiers = modifiers
-        }
-    }
-
-    public let shortcut: Shortcut
-    public var interval: Double
-    private var nextCheck: Double?
-
-    public init(shortcut: Shortcut, interval: Double = 0.25) {
-        self.shortcut = shortcut
-        self.interval = max(0.05, interval)
-    }
-
-    public var requiredFlags: UInt64 {
-        let m = shortcut.modifiers
-        var flags: UInt64 = 0
-        if m.contains(.control) { flags |= CGEventFlags.maskControl.rawValue }
-        if m.contains(.option) { flags |= CGEventFlags.maskAlternate.rawValue }
-        if m.contains(.shift) { flags |= CGEventFlags.maskShift.rawValue }
-        if m.contains(.cmd) { flags |= CGEventFlags.maskCommand.rawValue }
-        return flags
-    }
-
-    /// Start watching at `now`; the first check waits one interval so the
-    /// key-down event has reached the system by then.
-    public mutating func begin(now: Double) { nextCheck = now + interval }
-    public mutating func end() { nextCheck = nil }
-
-    /// True while the talk key and its modifiers are held, false once they
-    /// are not, nil when it is not time to check yet (or not watching).
-    public mutating func stillHeld(now: Double, state: () -> State) -> Bool? {
-        guard let next = nextCheck, now >= next else { return nil }
-        nextCheck = now + interval
-        let s = state()
-        return s.keyDown && (s.modifiers & requiredFlags) == requiredFlags
-    }
-
-    /// The system's current key and modifier state (combined session).
-    public static func systemState(_ shortcut: Shortcut) -> State {
-        let flags = CGEventSource.flagsState(.combinedSessionState).rawValue
-        let down = CGEventSource.keyState(.combinedSessionState, key: CGKeyCode(shortcut.keyCode))
-        return State(keyDown: down, modifiers: flags)
     }
 }

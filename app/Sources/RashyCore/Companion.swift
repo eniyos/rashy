@@ -15,14 +15,6 @@ public struct CompanionSettings: Codable, Equatable, Sendable {
     public var microphoneUID: String?
     /// Remember recent tasks and stated preferences (~/.rashy/memory.json).
     public var memoryEnabled = true
-    /// Dictation through an external dictation app (Wispr Flow). Off by
-    /// default; the disclosure copy is shown inline at the toggle.
-    public var dictationEnabled = false
-    /// Hold to dictate: Rashy focuses its capture field and triggers the
-    /// dictation app (default ⌃⌘D; nil = none).
-    public var dictate: Shortcut? = Shortcut.defaultDictate
-    /// Which external dictation app. Wispr Flow is the only provider for now.
-    public var dictationProvider: DictationProviderKind = .wisprFlow
 
     public init() {}
 
@@ -59,10 +51,7 @@ public struct CompanionSettings: Codable, Equatable, Sendable {
         if let data = try? JSONEncoder().encode(self) { d.set(data, forKey: Self.defaultsKey) }
     }
 
-    enum CodingKeys: String, CodingKey {
-        case talk, stop, open, microphoneUID, memoryEnabled
-        case dictationEnabled, dictate, dictationProvider
-    }
+    enum CodingKeys: String, CodingKey { case talk, stop, open, microphoneUID, memoryEnabled }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -73,16 +62,10 @@ public struct CompanionSettings: Codable, Equatable, Sendable {
         open = c.contains(.open) ? (try? c.decodeIfPresent(Shortcut.self, forKey: .open)) ?? nil : Shortcut.defaultOpen
         microphoneUID = try? c.decodeIfPresent(String.self, forKey: .microphoneUID)
         memoryEnabled = (try? c.decodeIfPresent(Bool.self, forKey: .memoryEnabled)) ?? true
-        dictationEnabled = (try? c.decodeIfPresent(Bool.self, forKey: .dictationEnabled)) ?? false
-        // Settings saved before dictation existed get the default; an
-        // explicit "none" (null) stays none.
-        dictate = c.contains(.dictate) ? (try? c.decodeIfPresent(Shortcut.self, forKey: .dictate)) ?? nil : Shortcut.defaultDictate
-        dictationProvider = (try? c.decodeIfPresent(DictationProviderKind.self, forKey: .dictationProvider)) ?? .wisprFlow
         // A saved shortcut that became unsafe (rules tightened) falls back.
         if !ShortcutRules.allowed(talk) { talk = Shortcut.defaultTalk }
         if let s = stop, !ShortcutRules.allowed(s, other: talk) { stop = nil }
         if let o = open, !ShortcutRules.allowed(o, others: [talk, stop].compactMap { $0 }) { open = nil }
-        if let d = dictate, !ShortcutRules.allowed(d, others: [talk, stop, open].compactMap { $0 }) { dictate = nil }
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -92,9 +75,6 @@ public struct CompanionSettings: Codable, Equatable, Sendable {
         try c.encode(open, forKey: .open)  // null when turned off, so it is not reset to the default
         try c.encodeIfPresent(microphoneUID, forKey: .microphoneUID)
         try c.encode(memoryEnabled, forKey: .memoryEnabled)
-        try c.encode(dictationEnabled, forKey: .dictationEnabled)
-        try c.encode(dictate, forKey: .dictate)  // null when turned off, so it is not reset to the default
-        try c.encode(dictationProvider, forKey: .dictationProvider)
     }
 }
 

@@ -41,13 +41,9 @@ struct TaskRecord: Identifiable, Codable, Equatable {
 struct PendingText: Equatable, ExpressibleByStringLiteral {
     var text: String
     var replay = false
-    /// True for a dictated transcript: sent as the user's spoken utterance
-    /// (`sendSpokenText`) instead of a typed request.
-    var spoken = false
-    init(text: String, replay: Bool = false, spoken: Bool = false) {
+    init(text: String, replay: Bool = false) {
         self.text = text
         self.replay = replay
-        self.spoken = spoken
     }
     init(stringLiteral value: String) { self.init(text: value) }
 }
@@ -141,14 +137,13 @@ final class AppState: ObservableObject {
     static var memoryDirectory = MemoryStore.defaultDirectory
     static let shared = AppState(memory: MemoryStore(directory: memoryDirectory))
 
+    // MARK: - Design surface (AppState+Design.swift)
     @MainActor private(set) lazy var toasts = ShToastQueue()
 
     @Published var mode: InputMode {
         didSet {
             defaults.set(mode.rawValue, forKey: "mode")
             if mode != oldValue, let active = session {
-                if listening { cancelListening() }
-                cancelDictation()
                 active.close()
                 session = nil
                 status = .off
@@ -160,9 +155,6 @@ final class AppState: ObservableObject {
         }
     }
     @Published var brainURL: String { didSet { defaults.set(brainURL, forKey: "brainURL") } }
-    @Published var customEndpoint: CustomEndpoint {
-        didSet { defaults.set(["baseURL": customEndpoint.baseURL, "model": customEndpoint.model], forKey: "customEndpoint") }
-    }
     @Published var provider: String {
         didSet {
             defaults.set(provider, forKey: "provider")
@@ -183,19 +175,7 @@ final class AppState: ObservableObject {
         set { defaults.set(newValue, forKey: "providerPickedForMe") }
     }
     var pickingFirstModel = false
-    @Published var driveConsent: Bool {
-        didSet {
-            defaults.set(driveConsent, forKey: "driveConsent")
-            if !driveConsent && mode == .drive { mode = .background }
-            if driveConsent { requestDriveAccessIfNeeded() }
-        }
-    }
-    /// Whether macOS lets this app post real mouse and keyboard events.
-    /// Preflight only: a status, never a prompt.
-    @Published var postEventAccess = CGEventPoster.canPost
-    /// Replaceable in tests: the status and the one prompt.
-    var canPostEvents: () -> Bool = { CGEventPoster.canPost }
-    var requestPostEvents: () -> Bool = { CGEventPoster.requestPostAccess() }
+    @Published var driveConsent: Bool { didSet { defaults.set(driveConsent, forKey: "driveConsent"); if !driveConsent && mode == .drive { mode = .background } } }
     /// Ask before sending, deleting, paying or entering credentials (default
     /// on). Off: Rashy asks only before quitting an app or closing a window
     /// or tab. Sent to the brain in session.create.
@@ -212,16 +192,8 @@ final class AppState: ObservableObject {
         }
     }
     @Published var showBuddy: Bool { didSet { defaults.set(showBuddy, forKey: "showBuddy"); overlay.model.visible = showBuddy } }
-    @Published var showInDock: Bool {
-        didSet {
-            defaults.set(showInDock, forKey: "showInDock")
-            if oldValue != showInDock { dockPreferenceChanged(activationPolicy) }
-        }
-    }
-    var activationPolicy: NSApplication.ActivationPolicy { showInDock ? .regular : .accessory }
-    var dockPreferenceChanged: (NSApplication.ActivationPolicy) -> Void = { _ in }
     @Published var followCursor: Bool { didSet { defaults.set(followCursor, forKey: "followCursor"); overlay.model.followPointer = followCursor } }
-    /// The companion character picked in Settings > General. Lufy, the
+    /// The companion character picked in Settings > Companion. Lufy, the
     /// original supplied cursor pack, stays the default; the choice drives
     /// the overlay, onboarding art and draw-shots through `overlay.model`.
     @Published var companionCharacter: CursorCharacter {
@@ -337,14 +309,7 @@ final class AppState: ObservableObject {
     @Published var companion: CompanionSettings {
         didSet {
             companion.save(to: defaults)
-            if companion.dictationEnabled != oldValue.dictationEnabled, !companion.dictationEnabled {
-                cancelDictation()
-            }
-            if companion.dictationProvider != oldValue.dictationProvider { cancelDictation() }
-            if companion.talk != oldValue.talk || companion.stop != oldValue.stop || companion.open != oldValue.open
-                || companion.dictate != oldValue.dictate
-                || companion.dictationEnabled != oldValue.dictationEnabled
-                || companion.dictationProvider != oldValue.dictationProvider {
+            if companion.talk != oldValue.talk || companion.stop != oldValue.stop || companion.open != oldValue.open {
                 shortcutsChanged?()
             }
             if companion.memoryEnabled != oldValue.memoryEnabled { sendMemory() }
@@ -357,9 +322,6 @@ final class AppState: ObservableObject {
     /// Why the open shortcut does not work on this Mac (set when shortcuts
     /// are registered); nil when it works. Settings and onboarding show it.
     @Published var openShortcutNote: String?
-    /// Why the dictation shortcut does not work on this Mac (another app
-    /// holds it, or macOS switches input sources on it); nil when it works.
-    @Published var dictateShortcutNote: String?
     /// The open shortcut, only when it works on this Mac.
     var workingOpenShortcut: Shortcut? { openShortcutNote == nil ? companion.open : nil }
     /// Set on the launch where a saved ⌃Space was changed to ⌃⇧Space.
@@ -409,16 +371,6 @@ final class AppState: ObservableObject {
         get { defaults.string(forKey: "onboardingStep") }
         set { defaults.set(newValue, forKey: "onboardingStep") }
     }
-
-    @Published var onboardingSpeechChoice: String? {
-        didSet {
-            defaults.set(onboardingSpeechChoice, forKey: "onboardingSpeechChoice")
-            // Apple-only speech never streams the mic to Live's model: end Live
-            // when the choice switches to it while Live is on.
-            if appleOnlySpeech && live { endLive(notify: true) }
-        }
-    }
-
     lazy var onboardingSpeechModels = SpeechModels()
     var onboardingMicTest: OnboardingMicTest?
     var onboardingVisible = false
@@ -476,16 +428,6 @@ final class AppState: ObservableObject {
     }
     /// Writes what the app found for `rashy-client doctor`; replaced in tests so no file is written.
     var recordReadiness: (InputReadiness.Status) -> Void = { InputReadiness.write($0) }
-    /// Facts last written to readiness.json, so identical periodic checks skip the write.
-    var lastReadinessStatus: InputReadiness.Status?
-    var lastReadinessWrite = Date.distantPast
-    var readinessTimer: Timer?
-    var readinessObservers: [NSObjectProtocol] = []
-    /// True while the real app runs its periodic readiness watch (tests call
-    /// `refreshReadiness` directly and never start timers).
-    var readinessWatchActive = false
-    static let readinessInterval: TimeInterval = 5
-    static let readinessHeartbeat: TimeInterval = 30
     /// `--self-test` sessions: no screen capture (plain gray frames instead),
     /// no input tap, no Drop flight and no voice, so its dry run asks for no
     /// permission, records nothing, draws nothing on screen and stays silent.
@@ -494,9 +436,6 @@ final class AppState: ObservableObject {
     var forcedMode: InputMode?
     var session: ClientSession?
     let mic: any MicrophoneStreaming
-    /// The talk keys' system state for the lost-key-up watch; replaced in tests.
-    var talkKeyState: (Shortcut) -> TalkKeyWatch.State = { TalkKeyWatch.systemState($0) }
-    private var talkWatch: TalkKeyWatch?
     var audioSeq: UInt32 = 0
     /// Monotonic clock for the microphone arrival watchdog; replaced in tests.
     var audioClock: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
@@ -540,13 +479,9 @@ final class AppState: ObservableObject {
         }
         mode = InputMode(rawValue: d.string(forKey: "mode") ?? "") ?? .background
         brainURL = d.string(forKey: "brainURL") ?? Rashy.defaultBrainURL
-        let endpoint = d.dictionary(forKey: "customEndpoint")
-        let savedEndpoint = CustomEndpoint(baseURL: endpoint?["baseURL"] as? String ?? "", model: endpoint?["model"] as? String ?? "")
-        customEndpoint = savedEndpoint
         if let saved = d.string(forKey: "provider") {
             provider = saved
-            model = saved == CustomEndpoint.providerName ? savedEndpoint.model
-                : d.string(forKey: "model") ?? BrainLaunch.provider(named: saved).defaultModel
+            model = d.string(forKey: "model") ?? BrainLaunch.provider(named: saved).defaultModel
         } else if Self.existingInstall(d) {
             // An install from before the first-model pick saved the provider
             // only when it changed: its implicit choice was OpenAI. Keep it
@@ -576,7 +511,6 @@ final class AppState: ObservableObject {
         let storedCountdown = d.object(forKey: "countdown") as? Int ?? 3
         countdown = min(10, max(1, storedCountdown))
         showBuddy = d.object(forKey: "showBuddy") as? Bool ?? true
-        showInDock = d.object(forKey: "showInDock") as? Bool ?? true
         followCursor = d.object(forKey: "followCursor") as? Bool ?? true
         companionCharacter = CursorCharacter(rawValue: d.string(forKey: "companionCharacter") ?? "") ?? .luffy
         speed = d.object(forKey: "speed") as? Double ?? 0.5
@@ -585,7 +519,7 @@ final class AppState: ObservableObject {
         drawingsVisible = d.object(forKey: "drawingsVisible") as? Bool ?? true
         cursorSpeed = Theme.Buddy.Speed(rawValue: d.string(forKey: "cursorSpeed") ?? "") ?? .normal
         onboarded = d.bool(forKey: "onboarded")
-        captureMode = CaptureMode(rawValue: d.string(forKey: "captureMode") ?? "") ?? (d.bool(forKey: "onboarded") ? .defaultMode : .app)
+        captureMode = CaptureMode(rawValue: d.string(forKey: "captureMode") ?? "") ?? .defaultMode
         privateApp = d.string(forKey: "privateApp") ?? ""
         consent = Disclosure.Consent()
         speechModel = LocalSpeechModel.named(d.string(forKey: "speechModel"))?.id ?? ""
@@ -593,7 +527,6 @@ final class AppState: ObservableObject {
         autoStartBrain = d.object(forKey: "autoStartBrain") as? Bool ?? true
         updateDaily = d.bool(forKey: "updateDailyCheck")  // off unless turned on
         voiceLocal = d.bool(forKey: "voiceLocal")
-        onboardingSpeechChoice = d.string(forKey: "onboardingSpeechChoice")
         voiceLanguage = d.string(forKey: "voiceLanguage") ?? ""
         // Answers are written on screen; speaking them is opt-in (off until turned on).
         voiceOn = d.object(forKey: "voiceOn") as? Bool ?? false
@@ -628,59 +561,13 @@ final class AppState: ObservableObject {
             UserDefaults(suiteName: "com.apple.HIToolbox")?.array(forKey: "AppleEnabledInputSources") as? [[String: Any]])
     }
 
-    var providerSpec: String {
-        BrainLaunch.spec(provider: provider, model: provider == CustomEndpoint.providerName ? customEndpoint.model : model)
-    }
-
-    func selectSettingsProvider(_ name: String) {
-        guard name != CustomEndpoint.providerName else {
-            applyCustomEndpoint(customEndpoint)
-            return
-        }
-        provider = name
-        model = ModelChoice.preselectedModel(provider: name)
-        brainSettingsChanged()
-    }
-
-    var customCleartextAllowed: Bool { ProcessInfo.processInfo.environment["RASHY_ALLOW_CLEARTEXT_BASE_URL"] == "1" }
-
-    var selectedCustomEndpoint: CustomEndpoint? {
-        guard provider == CustomEndpoint.providerName else { return nil }
-        return customEndpoint.normalized(allowCleartext: customCleartextAllowed)
-    }
-
-    func applyCustomEndpoint(_ endpoint: CustomEndpoint) {
-        guard let endpoint = endpoint.normalized(allowCleartext: customCleartextAllowed) else { return }
-        customEndpoint = endpoint
-        provider = CustomEndpoint.providerName
-        model = endpoint.model
-        applyBrainSettings()
-    }
-
-    func settingsModelChoices(picks: ModelPicks = .shared) -> [ShChoice<String>] {
-        let current = BrainLaunch.provider(named: provider)
-        let names = [ModelChoice.preselectedModel(provider: provider, picks: picks), current.defaultModel]
-            + picks.models.filter { $0.provider == current.vendor && $0.safe }.map(\.model)
-        var seen = Set<String>()
-        return names.filter { !$0.isEmpty && seen.insert($0).inserted }.map { ShChoice($0, $0, keywords: [provider]) }
-    }
+    var providerSpec: String { BrainLaunch.spec(provider: provider, model: model) }
 
     /// Voice flags for the brain we start (a brain someone else runs keeps its own).
     /// The voice is set to stay on this Mac: the Whisper server or a speech
     /// model downloaded in Settings > Voice. Live, which streams the mic, stays off.
     var voiceKeptLocal: Bool { voiceLocal || !speechModel.isEmpty }
-    var appleOnlySpeech: Bool { (onboardingSpeechChoice != nil || onboardingVisible && !onboarded) && onboardingSpeechChoice != "cloud" && !voiceKeptLocal }
-    var onboardingVoiceMode: OnboardingVoiceMode {
-        if onboardingSpeechChoice == "cloud" { return .cloud }
-        if voiceKeptLocal || onboardingSpeechChoice.flatMap(LocalSpeechModel.named) != nil { return .onDevice }
-        return .none
-    }
-    var brainArguments: [String] {
-        // Apple-only speech transcribes on this Mac and sends only text, so the
-        // brain runs without its own speech-to-text (no cloud STT is set up).
-        if appleOnlySpeech { return ["--stt", "off"] }
-        return BrainLaunch.Voice(local: voiceLocal, language: voiceLanguage, model: speechModel).serveArguments
-    }
+    var brainArguments: [String] { BrainLaunch.Voice(local: voiceLocal, language: voiceLanguage, model: speechModel).serveArguments }
 
     /// What the connected brain says about its speech-to-text
     /// (`session.created.voice_local`); nil before it says so or for an older brain.
@@ -740,29 +627,16 @@ final class AppState: ObservableObject {
     /// its config file); nil for the company's own API. The onboarding key
     /// check sends the key there, as the brain will.
     func brainBaseURL(vendor: String) -> String? {
-        if vendor == "custom" {
-            guard autoStartBrain, BrainLaunch.localEndpoint(brainURL) != nil else { return nil }
-            if firstLook { return nil }
-            if let endpoint = selectedCustomEndpoint { return endpoint.baseURL }
-        }
-        return Disclosure.baseURL(vendor: vendor, env: ProcessInfo.processInfo.environment, configText: brainConfigText)
+        Disclosure.baseURL(vendor: vendor, env: ProcessInfo.processInfo.environment, configText: brainConfigText)
     }
 
     /// Who receives per-app notes (the planner only), named like the disclosure.
     var notesRecipient: String? {
-        if provider == CustomEndpoint.providerName {
-            return Disclosure.recipient(spec: providerSpec, baseURL: { self.brainBaseURL(vendor: $0) })
-        }
-        return Disclosure.notesRecipient(provider: provider, model: model, localBaseURL: localBaseURL)
+        Disclosure.notesRecipient(provider: provider, model: model, localBaseURL: localBaseURL)
     }
 
     var disclosureText: String {
-        Disclosure.firstRun(recipients: shownRecipients, voiceLocal: voiceStaysLocal || appleOnlySpeech,
-                            memoryOn: companion.memoryEnabled,
-                            externalDictation: companion.dictationEnabled
-                                ? Disclosure.externalDictation(recipients: shownRecipients,
-                                                               provider: companion.dictationProvider.displayName)
-                                : nil)
+        Disclosure.firstRun(recipients: shownRecipients, voiceLocal: voiceStaysLocal, memoryOn: companion.memoryEnabled)
     }
 
     /// The app Private mode shares, nil when none is picked.
@@ -775,7 +649,7 @@ final class AppState: ObservableObject {
     /// The streaming indicator line, while connected.
     var sendingText: String {
         Disclosure.indicator(capture: captureMode, targetApp: sharedApp, recipients: recipients(includeLive: live),
-                             active: menuBarActivity.isActive, voiceLocal: voiceStaysLocal || appleOnlySpeech)
+                             active: menuBarActivity.isActive, voiceLocal: voiceStaysLocal)
     }
 
     /// Apps Private mode can share: running apps with a Dock icon, not Rashy.
@@ -822,26 +696,6 @@ final class AppState: ObservableObject {
         BrainLaunch.effectiveMode(requested: forcedMode ?? mode, provider: provider, driveConsent: driveConsent)
     }
 
-    /// Ask macOS for post-event access when the user turns Drive on, and
-    /// refresh the status. The consent stays on when the grant does not arrive
-    /// yet: macOS can need a relaunch, and Settings offers the fix.
-    @discardableResult
-    func requestDriveAccessIfNeeded() -> Bool {
-        if !postEventAccess {
-            _ = PostEventAccess.ensure(preflight: canPostEvents, request: requestPostEvents)
-            postEventAccess = canPostEvents()
-        }
-        return postEventAccess
-    }
-
-    func refreshPostEventAccess() { postEventAccess = canPostEvents() }
-
-    /// Settings' fix: ask again, then open the page the refusal names.
-    func openDriveAccessSettings() {
-        requestDriveAccessIfNeeded()
-        PermissionsModel.open("Privacy_PostEvents")
-    }
-
     /// Keychain accounts handed to the brain we start, as environment variables
     /// of that process only: the selected provider's, the Live model's, and
     /// OpenAI's (speech-to-text, safety checker). Read only for our own brain.
@@ -851,9 +705,6 @@ final class AppState: ObservableObject {
 
     /// What to say when the app uses a brain it did not start.
     var externalBrainNote: String {
-        if provider == CustomEndpoint.providerName {
-            return "Using the brain already running at \(brainURL). It uses its own endpoint, model, and key."
-        }
         let account = BrainLaunch.provider(named: provider).keyAccount
         return BrainLaunch.externalBrainNote(brainURL: brainURL, provider: provider,
                                              keySaved: account.map { KeychainStore.has(account: $0) } ?? false)
@@ -869,72 +720,22 @@ final class AppState: ObservableObject {
         return InputReadiness.blocking(permissions, for: input)
     }
 
-    /// The grants macOS reports, whether this session's capture just
-    /// delivered a real frame (the Screen Recording preflight can say no while
-    /// capture works, and a frame is the better evidence), and why capture is
-    /// not delivering frames right now (locked screen, display asleep, no
-    /// display, permission off, or capture stalled).
+    /// The grants macOS reports, plus whether this session's capture just
+    /// delivered a real frame: the Screen Recording preflight can say no
+    /// while capture works, and a frame is the better evidence.
     func currentPermissions(now: Date = Date()) -> InputReadiness.Permissions {
         var p = readPermissions()
         p.screenFramesSeen = InputReadiness.framesSeen(lastFrame: session?.lastScreenFrameAt, now: now)
-        p.captureIssue = session?.captureIssue(now: now)
         return p
     }
 
-    func makeStatus(_ permissions: InputReadiness.Permissions, now: Date = Date()) -> InputReadiness.Status {
-        let account = BrainLaunch.provider(named: provider).keyAccount
-        let key = if let endpoint = selectedCustomEndpoint {
-            keyIsSaved(endpoint.keychainAccount) ? "saved" : "not-needed"
-        } else {
-            account.map { keyIsSaved($0) ? "saved" : "missing" } ?? "not-needed"
-        }
-        return InputReadiness.Status(checkedAt: now, appPath: Bundle.main.bundlePath,
-                                     permissions: permissions, provider: provider,
-                                     modelKey: key, talkShortcutProblem: shortcutNote)
-    }
-
     /// Writes the status file `rashy-client doctor` reads (no keys, no text).
-    func recordStatus(_ permissions: InputReadiness.Permissions? = nil, now: Date = Date()) {
-        let status = makeStatus(permissions ?? currentPermissions(now: now), now: now)
-        lastReadinessStatus = status
-        lastReadinessWrite = now
-        recordReadiness(status)
-    }
-
-    /// Rewrites readiness.json when the facts it reports changed (lock/unlock,
-    /// frames starting or stopping, a permission), or every 30 s so `checked_at`
-    /// stays fresh. Identical checks in between write nothing.
-    func refreshReadiness(now: Date = Date()) {
-        let status = makeStatus(currentPermissions(now: now), now: now)
-        let changed: Bool
-        if var last = lastReadinessStatus {
-            var current = status
-            last.checkedAt = ""
-            current.checkedAt = ""
-            changed = last != current
-        } else {
-            changed = true
-        }
-        guard changed || now.timeIntervalSince(lastReadinessWrite) >= Self.readinessHeartbeat else { return }
-        lastReadinessStatus = status
-        lastReadinessWrite = now
-        recordReadiness(status)
-    }
-
-    /// Keeps readiness.json live while the app runs: a modest 5 s cadence,
-    /// plus immediate refresh when a session's capture health changes, its
-    /// first frame arrives, or the app becomes active again after Settings.
-    func startReadinessWatch() {
-        readinessWatchActive = true
-        readinessTimer?.invalidate()
-        readinessTimer = Timer.scheduledTimer(withTimeInterval: Self.readinessInterval, repeats: true) { [weak self] _ in
-            self?.refreshReadiness()
-        }
-        readinessObservers.forEach(NotificationCenter.default.removeObserver)
-        readinessObservers = [
-            NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil,
-                                                   queue: .main) { [weak self] _ in self?.refreshReadiness() },
-        ]
+    func recordStatus(_ permissions: InputReadiness.Permissions? = nil) {
+        let account = BrainLaunch.provider(named: provider).keyAccount
+        let key = account.map { keyIsSaved($0) ? "saved" : "missing" } ?? "not-needed"
+        recordReadiness(InputReadiness.Status(checkedAt: Date(), appPath: Bundle.main.bundlePath,
+                                              permissions: permissions ?? currentPermissions(), provider: provider,
+                                              modelKey: key, talkShortcutProblem: shortcutNote))
     }
 
     /// Plain-words check before a real run: does the picked provider have a key?
@@ -957,7 +758,6 @@ final class AppState: ObservableObject {
         reconnectWork = nil
         let attempt = UUID()
         connectionAttempt = attempt
-        if listening { cancelListening() }
         session?.close()
         session = nil
         brainReportsVoiceLocal = nil  // the next brain says for itself
@@ -990,14 +790,6 @@ final class AppState: ObservableObject {
         guard autoStartBrain, BrainLaunch.localEndpoint(url.absoluteString) != nil else {
             brainNote = brain.running ? nil : externalBrainNote  // keys are never pushed to a brain we did not start
             openSession(at: url)
-            return
-        }
-        if !firstLook && provider == CustomEndpoint.providerName && selectedCustomEndpoint == nil {
-            let why = "Enter a valid base URL and model ID in Settings > Models."
-            brainNote = why
-            status = .unreachable(why)
-            failPending(why)
-            endLiveWithoutSession()
             return
         }
         brainNote = brain.running ? nil : "Starting the brain"
@@ -1037,15 +829,8 @@ final class AppState: ObservableObject {
     lazy var ensureBrain: (String, @escaping (BrainProcess.Outcome) -> Void) -> Void = { [unowned self] url, done in
         let accounts = self.brainAccounts
         let read = self.brainKeys
-        let endpoint = self.firstLook ? nil : self.selectedCustomEndpoint
         self.brain.ensure(brainURL: url, providerSpec: self.brainProviderSpec, arguments: self.brainArguments,
-                          customBaseURL: endpoint?.baseURL, keys: {
-                              guard let endpoint else { return read(accounts) }
-                              let account = endpoint.keychainAccount
-                              var keys = read(accounts + [account])
-                              keys[CustomEndpoint.keyEnv] = keys.removeValue(forKey: account)
-                              return keys
-                          }, done: done)
+                          keys: { read(accounts) }, done: done)
     }
 
     /// No session can open (the brain did not start, for example after a
@@ -1122,7 +907,6 @@ final class AppState: ObservableObject {
     }
 
     func openSession(at url: URL) {
-        cancelDictation()
         session?.close()
         session = nil
         var cfg = SessionConfig()
@@ -1162,7 +946,6 @@ final class AppState: ObservableObject {
         cfg.speechKey = { KeychainStore.read(account: "OPENAI_API_KEY") }
         // Push to talk's last path: Apple's speech, on this Mac only.
         cfg.onDeviceSpeech = AppleOnDeviceSpeech()
-        cfg.transcribeBeforeSendingAudio = appleOnlySpeech || (onboardingVoiceMode == .onDevice && cfg.ownerToken == nil && !voiceStaysLocal)
         cfg.speechLocale = SpeechFallback.locale(voiceLanguage: voiceLanguage)
         if quietSessions || firstLook {
             cfg = Self.withoutCapture(cfg, drawOnScreen: !quietSessions)
@@ -1195,7 +978,6 @@ final class AppState: ObservableObject {
             // close before anything is sent, and ask with that company named.
             // Queued requests wait for the answer.
             guard self.disclosureAccepted else {
-                if self.listening { self.cancelListening() }
                 s.close()
                 self.session = nil
                 self.status = .off
@@ -1206,24 +988,15 @@ final class AppState: ObservableObject {
             }
             self.rememberedTaskIDs.removeAll()
             if !self.firstLook { self.sendMemory() }  // before any queued request, so its plan gets it
-            if self.dictation.phase != .idle, self.dictationPreviousFront != nil {
-                s.frontmostOverride = { [weak self] in self?.dictationPreviousFront }
-            }
             let queued = self.pendingText
             self.pendingText.removeAll()
-            queued.forEach {
-                if $0.spoken {
-                    self.session?.sendSpokenText($0.text)
-                } else {
-                    self.session?.sendText($0.text, replay: $0.replay)
-                }
-            }
+            queued.forEach { self.session?.sendText($0.text, replay: $0.replay) }
             if self.reconnectAttempt > 0 {  // back after a drop: say so
                 self.reconnectAttempt = 0
                 self.notify(.reconnected, state: .done)
             }
             // A reconnect keeps Live on, unless the voice now stays on this Mac.
-            if self.live && !self.voiceKeptLocal && !self.voiceStaysLocal && !self.appleOnlySpeech {
+            if self.live && !self.voiceKeptLocal && !self.voiceStaysLocal {
                 s.startLive(provider: LiveProviders.forApp(self.liveProvider))
             } else if self.live {
                 self.endLive(notify: false)
@@ -1233,13 +1006,10 @@ final class AppState: ObservableObject {
             // A session we closed on purpose (reconnect, demo) reports late; ignore it.
             guard let self, let s, self.session === s else { return }
             // Only a connection that was up, or a retry, recovers by itself:
-            // a session refused before it opened (Drive without post-event
-            // access or the input monitor) would only fail again.
+            // a session refused before it opened (Drive without Input
+            // Monitoring) would only fail again.
             let lost = self.status == .connected || self.reconnectAttempt > 0
             self.status = .unreachable(why)
-            // A session refused before it opened (Drive without its grant)
-            // does not retry: the popover must show why instead.
-            if !lost { self.brainNote = why }
             self.failPending(why)
             if self.live { self.endLive(notify: false) }
             if lost { self.recover(after: why) }
@@ -1270,14 +1040,6 @@ final class AppState: ObservableObject {
             if n.full != n.short { self?.showProblem(n.full) }
         }
         s.events.clock = { [weak self] c in self?.clock(c) }
-        s.events.capture = { [weak self] _ in
-            guard let self, self.readinessWatchActive else { return }
-            self.refreshReadiness()
-        }
-        s.events.frame = { [weak self] _ in
-            guard let self, self.readinessWatchActive, self.lastReadinessStatus?.screenFramesSeen != true else { return }
-            self.refreshReadiness()
-        }
         s.events.log = { NSLog("Rashy: %@", $0) }
     }
 
@@ -1430,8 +1192,6 @@ final class AppState: ObservableObject {
 
     func stop() {
         pendingText.removeAll()  // a request still waiting for the brain is dropped too
-        cancelListening()  // an active hold ends too: nothing spoken after Stop is sent
-        cancelDictation()  // a dictated hold ends too: release the trigger and send nothing
         session?.userStop()
         cancelFirstLook("Stopped before it finished.")
     }
@@ -1528,15 +1288,6 @@ final class AppState: ObservableObject {
     func checkMicrophoneAudio() {
         guard listening || live else { return }
         let now = audioClock()
-        if listening, var watch = talkWatch {
-            let keys = talkKeyState(watch.shortcut)
-            let held = watch.stillHeld(now: now, state: { keys })
-            talkWatch = watch
-            if held == false {
-                stopListening()
-                return
-            }
-        }
         audioWatchLock.lock()
         let stalled = audioWatch.check(now: now)
         let stalledFor = audioWatch.stalledFor(now: now)
@@ -1569,7 +1320,7 @@ final class AppState: ObservableObject {
         if !on { wantsLive = false; endLive(notify: true); return }
         // Live streams the mic to its model: refused while the voice stays on
         // this Mac (the brain refuses it too), before asking for any consent.
-        if voiceKeptLocal || voiceStaysLocal || appleOnlySpeech {
+        if voiceKeptLocal || voiceStaysLocal {
             wantsLive = false
             notify(.liveRefused(model: LocalSpeechModel.named(speechModel), whisperServer: voiceLocal), state: .error)
             return
@@ -1620,270 +1371,28 @@ final class AppState: ObservableObject {
             return
         }
         if session == nil || status != .connected { connect() }
-        // A brain starting here has no session yet: nothing would receive the
-        // microphone's chunks, so keep the mic closed and say so.
-        guard let active = session else {
-            switch status {
-            case .connecting:
-                notify(CompanionNotice(short: "Starting the brain",
-                                       full: "Rashy is still starting its brain. Hold the talk keys again in a moment."),
-                       state: .error)
-            case .unreachable(let why):
-                notify(CompanionNotice(short: "Can't reach the brain",
-                                       full: "Rashy is not connected to the brain: \(why) Hold the talk keys again once it connects."),
-                       state: .error)
-            default:
-                notify(CompanionNotice(short: "Can't reach the brain",
-                                       full: "Rashy is not connected to the brain. Hold the talk keys again once it connects."),
-                       state: .error)
-            }
-            return
-        }
+        session?.resumeInput()
         mic.deviceID = chosenMicrophone
-        active.beginTalk()
-        talkWatch = TalkKeyWatch(shortcut: companion.talk)
-        talkWatch?.begin(now: audioClock())
+        session?.beginTalk()
         beginAudioCapture(requiresLive: false)
         do {
             try mic.start()
-            active.resumeInput()
             listening = true
             overlay.model.set(state: .listening)
         } catch {
             endAudioCapture()
-            talkWatch?.end()
-            talkWatch = nil
-            active.cancelTalk()
             overlay.model.showError("Microphone unavailable")
         }
     }
 
     func stopListening() {
         if let onboardingMicTest { Task { @MainActor in onboardingMicTest.end() }; return }
-        endTalk(cancel: false)
-    }
-
-    /// Stops an active hold and drops it without transcribing or sending it:
-    /// the talk shortcut changed or Stop was pressed while its keys were held.
-    func cancelListening() {
-        endTalk(cancel: true)
-    }
-
-    private func endTalk(cancel: Bool) {
-        talkWatch?.end()
-        talkWatch = nil
         guard listening, !live else { return }
         mic.stop()
         endAudioCapture()
         listening = false
-        if cancel {
-            session?.cancelTalk()
-            overlay.model.set(state: .idle)
-        } else {
-            session?.endAudio()
-            overlay.model.set(state: .thinking)
-        }
-    }
-
-    // MARK: - External dictation (Wispr Flow)
-
-    var dictation = DictationController()
-    /// The dictation app; replaceable in tests.
-    var dictationProvider: any DictationProvider = WisprFlowProvider()
-    /// Posts the provider's push-to-talk key; replaceable in tests.
-    var dictationKeyPoster: any DictationKeyPosting = CGEventDictationKeyPoster()
-    /// The focused capture field; created on demand through `makeDictationSurface`.
-    var dictationSurface: DictationCaptureSurface?
-    var makeDictationSurface: () -> DictationCaptureSurface = { DictationCapturePanel() }
-    /// The app in front before the capture panel took focus, for restoring
-    /// it and for the brain's frontmost_app while the panel is key.
-    var dictationPreviousFront: FrontmostInfo?
-    /// Monotonic clock for settle/timeout; replaceable in tests.
-    var dictationClock: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
-    /// The dictation key's system state for the lost-key-up watch; replaceable in tests.
-    var dictationKeyState: (Shortcut) -> TalkKeyWatch.State = { TalkKeyWatch.systemState($0) }
-    private var dictationKeyWatch: TalkKeyWatch?
-    /// Runs the dictation tick loop; replaced in tests so no timer runs.
-    var startDictationWatch: (@escaping () -> Void) -> () -> Void = { tick in
-        let timer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { _ in tick() }
-        return { timer.invalidate() }
-    }
-    private var stopDictationWatchLoop: (() -> Void)?
-    /// Reads the frontmost app before the panel takes focus; replaceable in tests.
-    var dictationFrontmost: () -> FrontmostInfo? = {
-        guard let app = Apps.frontmost else { return nil }
-        return FrontmostInfo.running(app)
-    }
-    /// Reactivates the previous app after the panel closes; replaceable in tests.
-    var dictationActivateApp: (pid_t) -> Void = { pid in
-        NSRunningApplication(processIdentifier: pid)?.activate()
-    }
-    /// Opens a web page (the download page); replaceable in tests.
-    var openExternalURL: (URL) -> Void = { NSWorkspace.shared.open($0) }
-
-    /// Hold the dictation shortcut: focus the capture panel, trigger the
-    /// external dictation app and wait for its paste into Rashy's field.
-    /// Rashy's own microphone is never opened and `startListening` never runs.
-    func startDictation() {
-        guard companion.dictationEnabled else { return }
-        guard dictation.phase == .idle else { return }
-        guard disclosureAccepted else { needsDisclosure = true; showDisclosure(); return }
-        if let problem = checkReadiness(for: .typed) {
-            notify(CompanionNotice(short: problem.short, full: problem.full), state: .error)
-            return
-        }
-        let provider = dictationProvider
-        guard provider.isInstalled else {
-            notify(.dictationNotInstalled, state: .error)
-            return
-        }
-        guard provider.isRunning else {
-            _ = provider.open()
-            notify(.dictationOpening, state: .error)
-            return
-        }
-        dictationPreviousFront = dictationFrontmost()
-        let now = dictationClock()
-        if let s = companion.dictate {
-            dictationKeyWatch = TalkKeyWatch(shortcut: s)
-            dictationKeyWatch?.begin(now: now)
-        }
-        session?.frontmostOverride = { [weak self] in self?.dictationPreviousFront }
-        applyDictationEffects(dictation.press(now: now))
-    }
-
-    /// Release the dictation shortcut: release the provider's trigger and
-    /// wait for the paste.
-    func stopDictation() {
-        applyDictationEffects(dictation.release(now: dictationClock()))
-    }
-
-    /// Stop/Esc/rebind/toggle-off: release the synthetic trigger, close the
-    /// panel, restore focus and send nothing.
-    func cancelDictation() {
-        stopDictationLoop()
-        applyDictationEffects(dictation.cancel())
-    }
-
-    /// App termination: same as cancel, named for the call site.
-    func terminateDictation() {
-        stopDictationLoop()
-        applyDictationEffects(dictation.terminate())
-    }
-
-    func openDictationDownloadPage() {
-        openExternalURL(dictationProvider.downloadPage)
-    }
-
-    func openDictationApp() {
-        _ = dictationProvider.open()
-    }
-
-    private func applyDictationEffects(_ effects: [DictationController.Effect]) {
-        for effect in effects {
-            switch effect {
-            case .capture(let phase):
-                let status = phase == .listening ? DictationCopy.listeningStatus : DictationCopy.transcribingStatus
-                if let surface = dictationSurface {
-                    surface.update(status: status)
-                } else {
-                    let surface = makeDictationSurface()
-                    dictationSurface = surface
-                    surface.show(status: status) { [weak self] in self?.cancelDictation() }
-                    session?.frontmostOverride = { [weak self] in self?.dictationPreviousFront }
-                }
-                startDictationLoop()
-            case .triggerDown:
-                if !dictationKeyPoster.canPost || !dictationKeyPoster.postDown(dictationProvider.trigger) {
-                    applyDictationEffects(dictation.triggerFailed())
-                    return
-                }
-            case .triggerUp:
-                dictationKeyPoster.postUp(dictationProvider.trigger)
-            case .closeCapture:
-                closeDictationCapture()
-            case .finish(let outcome):
-                finishDictation(outcome)
-            }
-        }
-    }
-
-    private func startDictationLoop() {
-        guard stopDictationWatchLoop == nil else { return }
-        stopDictationWatchLoop = startDictationWatch { [weak self] in self?.dictationTick() }
-    }
-
-    private func stopDictationLoop() {
-        dictationKeyWatch?.end()
-        dictationKeyWatch = nil
-        stopDictationWatchLoop?()
-        stopDictationWatchLoop = nil
-    }
-
-    private func closeDictationCapture() {
-        stopDictationLoop()
-        dictationSurface?.hide()
-        dictationSurface = nil
-        session?.frontmostOverride = nil
-        restoreDictationFront()
-    }
-
-    private func restoreDictationFront() {
-        guard let previous = dictationPreviousFront else { return }
-        dictationPreviousFront = nil
-        if let pid = previous.pid, pid != ProcessInfo.processInfo.processIdentifier {
-            dictationActivateApp(pid)
-        }
-    }
-
-    private func finishDictation(_ outcome: DictationController.Outcome) {
-        switch outcome {
-        case .submitted(let text):
-            submitDictatedText(text)
-        case .cancelled:
-            break
-        case .shortHold:
-            let key = companion.dictate?.display ?? "the dictation key"
-            notify(.dictationShortHold(key), state: .error)
-        case .timedOut:
-            notify(.dictationTimeout, state: .error)
-        case .triggerFailed:
-            notify(.dictationTriggerFailed, state: .error)
-        }
-    }
-
-    private func submitDictatedText(_ text: String) {
-        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !t.isEmpty else { return }
-        if let session, status == .connected, disclosureAccepted {
-            session.sendSpokenText(t)
-        } else {
-            pendingText.append(PendingText(text: t, spoken: true))
-            if status != .connecting { connect() }
-        }
-    }
-
-    /// One tick of an active dictation: the lost-key-up watch, the capture
-    /// field's text and settle/timeout transitions.
-    func dictationTick() {
-        guard dictation.phase != .idle else { return }
-        let now = dictationClock()
-        if dictation.phase == .listening, var watch = dictationKeyWatch {
-            let keys = dictationKeyState(watch.shortcut)
-            let held = watch.stillHeld(now: now, state: { keys })
-            dictationKeyWatch = watch
-            if held == false {
-                stopDictation()
-                guard dictation.phase != .idle else { return }
-            }
-        }
-        if let surface = dictationSurface {
-            let text = surface.text
-            if text != dictation.draft {
-                applyDictationEffects(dictation.textChanged(text, now: now))
-            }
-        }
-        applyDictationEffects(dictation.tick(now: now))
+        session?.endAudio()
+        overlay.model.set(state: .thinking)
     }
 
     // MARK: - Companion: microphone, answer, memory
@@ -2051,7 +1560,7 @@ extension Step {
         case .pressElement: return "Pressed"
         case .typeElement(_, let t): return "Typed \"\(t)\""
         case .focusElement: return "Focused"
-        case .open(let name, let browser): return "Opened \(name)" + (browser.map { " in \($0.displayName)" } ?? "")
+        case .open(let name): return "Opened \(name)"
         case .pointAt(_, _, let l), .pointElement(_, let l): return l.isEmpty ? "Pointed" : "Pointed at \"\(l)\""
         case .draw(let d): return DrawWords.done(d)
         case .clearInk: return "Cleared the drawings"
@@ -2127,18 +1636,7 @@ final class PermissionsModel: ObservableObject {
         case "Privacy_Accessibility":
             if !AXIsProcessTrusted() {
                 _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
-            } else if !CGPreflightPostEventAccess() {
-                // Reading other apps is granted, but posting events is its own
-                // grant on macOS 26 and later. Ask while the page opens.
-                _ = CGRequestPostEventAccess()
             }
-        case "Privacy_PostEvents":
-            // Drive's own request, then the page its refusal names.
-            if !CGPreflightPostEventAccess() { _ = CGRequestPostEventAccess() }
-            if let u = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
-                NSWorkspace.shared.open(u)
-            }
-            return
         default: break
         }
         if let u = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)") { NSWorkspace.shared.open(u) }

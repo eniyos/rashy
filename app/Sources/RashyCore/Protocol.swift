@@ -375,14 +375,13 @@ public struct InputTextAppend: Codable, Equatable, Sendable {
     public var text: String
     public var replay: Bool?
     public var routine_only: Bool? = nil
-    /// The app's on-device transcript, handled as speech.
+    /// The app's on-device transcript of a push to talk the brain could not
+    /// transcribe: handled as speech (docs/PROTOCOL.md).
     public var spoken: Bool? = nil
-    public var pointer: ClientState.Point?
-    public init(text: String, replay: Bool? = nil, spoken: Bool? = nil, pointer: ClientState.Point? = nil) {
+    public init(text: String, replay: Bool? = nil, spoken: Bool? = nil) {
         self.text = text
         self.replay = replay
         self.spoken = spoken
-        self.pointer = pointer
     }
 }
 
@@ -435,10 +434,6 @@ public struct ClientState: Codable, Equatable, Sendable {
     /// or no Accessibility access): the reason, and since when (session clock).
     public var frames_held: String? = nil
     public var frames_held_since: Double? = nil
-    /// While the app cannot send screen frames (screen locked, display
-    /// asleep, no display, Screen Recording off, capture failed to start, or
-    /// capture stalled): the reason.
-    public var frames_unavailable: String? = nil
     public init(held: [String], frontmostApp: String?, pointerX: Double, pointerY: Double, axFocus: (role: String, title: String)? = nil,
                 focusContext: String? = nil, focusAfterCmd: String? = nil) {
         self.held = held
@@ -714,7 +709,7 @@ public enum Rashy {
     /// listen-only tap can tell agent input from user input. Same as the Python core.
     public static let eventTag: Int64 = 0x05C7_D1FE
     public static let defaultBrainURL = "ws://127.0.0.1:8765/v1/session"
-    public static let capabilities = ["ax.query", "ax.elements", "live", "voice.out", "open.browser"]
+    public static let capabilities = ["ax.query", "ax.elements", "live", "voice.out"]
     /// Instant commands that need no model or key (src/rashy/instant.py).
     public static let instantExamples = ["scroll down", "next tab", "zoom in", "open Safari", "again"]
 }

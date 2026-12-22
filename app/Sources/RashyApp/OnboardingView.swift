@@ -183,7 +183,7 @@ struct OnboardingView: View {
         switch flow.step {
         case .agent: return agentCanContinue
         case .share: return !(state.captureMode == .app && state.sharedApp == nil)
-        case .voice: return state.onboardingSpeechChoice != nil && flow.canFinish(facts)
+        case .voice: return flow.canFinish(facts)
         case .practice: return flow.canFinish(facts)
         default: return true
         }
@@ -349,8 +349,6 @@ struct OnboardingView: View {
     func skipStep() {
         if flow.step == .agent, !agentCanContinue { pick("Demo") }
         if flow.step == .voice, flow.canFinish(facts) {
-            if speech.working != nil { speech.cancel() }
-            if !state.onboarded || state.onboardingSpeechChoice != nil { selectAppleSpeech() }
             showSuccess()
             return
         }
@@ -362,7 +360,6 @@ struct OnboardingView: View {
         case .agent where !agentCanContinue: return "Pick an agent or try the Demo model to continue."
         case .share where !primaryEnabled: return "Choose an app to share to continue."
         case .voice where !flow.canFinish(facts): return "Review Privacy before finishing setup."
-        case .voice where !primaryEnabled: return "Choose a speech option or skip voice."
         case .permissions: return "\(grantedCount) of 3 allowed"
         case .practice where !flow.canFinish(facts): return "Agree to what is sent first"
         default: return nil
@@ -454,9 +451,7 @@ struct OnboardingView: View {
     }
 
     var onboardingSpeechDisclosure: String {
-        if state.onboardingVoiceMode == .cloud { return "Cloud speech can send audio to your configured speech service. If it can’t transcribe your speech, Rashy can fall back to Apple’s on-device recognition." }
-        if state.onboardingVoiceMode == .none || state.appleOnlySpeech { return "If no speech model is set up, Rashy uses Apple’s on-device speech recognition when available, unless you choose Cloud. No audio is sent for that." }
-        return "If Rashy can’t transcribe speech with your chosen service, it can fall back to Apple’s on-device speech recognition. That fallback doesn’t send audio."
+        "If Rashy can’t transcribe speech with the chosen service, it can fall back to Apple’s on-device speech recognition. That fallback doesn’t send audio."
     }
 
 
