@@ -32,9 +32,10 @@ Benchmarks: https://github.com/eniyos/rashy/blob/main/BENCHMARKS.md
   open app/build/Rashy.app. Needs the Command Line Tools (xcode-select --install)
   and Python 3.11 or later, or uv.
 - Models: OpenAI, Anthropic, Google Gemini, OpenRouter, DeepSeek, the ChatGPT
-  plan, or a local server with Ollama, LM Studio or vLLM. On first launch Rashy
-  picks the best working model from its public benchmark, one that passed every
-  safety check; a model you choose always wins.
+  plan, a local server with Ollama, LM Studio or vLLM, or any OpenAI-compatible
+  server (Settings > Models > Custom endpoint). On first launch Rashy picks the
+  best working model from its public benchmark, one that passed every safety
+  check; a model you choose always wins.
 - Modes: Dry run (plans, posts nothing), Background (acts in an app while your
   pointer stays put), Drive (real mouse and keyboard, opt-in), Guide (points and
   draws, never acts).

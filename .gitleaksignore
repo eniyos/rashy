@@ -1,0 +1,5 @@
+# Reviewed false positives in the custom-endpoint tests (commit 07dbd95f):
+# - the Keychain account name is the public base URL's SHA-256 digest, not a secret;
+# - the synthetic "sk-" test key only exercises error scrubbing and is now built at runtime.
+app/Tests/RashyCoreTests/CustomEndpointTests.swift:generic-api-key:8
+tests/test_app_custom_endpoint.py:generic-api-key:232

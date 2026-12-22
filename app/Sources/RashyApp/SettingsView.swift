@@ -31,6 +31,7 @@ struct SettingsView: View {
     /// The app whose notes Remove is about to delete (asks first).
     @ViewState var removeNotesApp: String?
     @ViewState var showLicenses = false
+    @ViewState var editingCustomEndpoint = false
     @ViewState var licenseText = ""
 
     var body: some View {
@@ -164,35 +165,37 @@ struct SettingsView: View {
 
     var brainSection: some View {
         Section(header: FormHeader("Brain")) {
-            brainConnectionFields
+            if settingsProvider != CustomEndpoint.providerName { brainConnectionFields }
             VStack(alignment: .leading, spacing: Theme.Space.s6) {
                 HStack(alignment: .top, spacing: Theme.Space.s12) {
-                    ShField("Provider") {
-                        ShDropdown("Provider", items: BrainLaunch.providers.map { .init($0.name, $0.name) },
-                                   selection: state.provider, placeholder: state.provider) { name in
-                            if name != state.provider { state.selectSettingsProvider(name) }
-                        }
-                    }
-                    .frame(width: 142)
-                    ShField("Model") {
-                        HStack(spacing: Theme.Space.s8) {
-                            ShInput("Model ID", text: $state.model, mono: true)
-                                .onSubmit { state.brainSettingsChanged() }
-                            // Keep substring search for long, namespaced model IDs.
-                            ShSelect("Model suggestions", choices: state.settingsModelChoices(), selection: nil,
-                                     placeholder: "Browse", searchable: true) { model in
-                                state.model = model
-                                state.brainSettingsChanged()
+                    customEndpointProviderRow
+                    if settingsProvider != CustomEndpoint.providerName {
+                        ShField("Model") {
+                            HStack(spacing: Theme.Space.s8) {
+                                ShInput("Model ID", text: $state.model, mono: true)
+                                    .onSubmit { state.brainSettingsChanged() }
+                                // Keep substring search for long, namespaced model IDs.
+                                ShSelect("Model suggestions", choices: state.settingsModelChoices(), selection: nil,
+                                         placeholder: "Browse", searchable: true) { model in
+                                    state.model = model
+                                    state.brainSettingsChanged()
+                                }
+                                .frame(width: 96)
+                                .shTooltip("Browse models for \(state.provider)")
                             }
-                            .frame(width: 96)
-                            .shTooltip("Browse models for \(state.provider)")
                         }
                     }
                 }
-                Text("Choose a suggestion or enter a model ID and press Return.").font(T.callout).foregroundStyle(P.ink2)
+                if settingsProvider != CustomEndpoint.providerName {
+                    Text("Choose a suggestion or enter a model ID and press Return.").font(T.callout).foregroundStyle(P.ink2)
+                }
             }
-            ModelPicksNote(provider: state.provider, model: state.model)
-            ChatGPTPlanRow(state: state)
+            if settingsProvider == CustomEndpoint.providerName {
+                customEndpointSection
+            } else {
+                ModelPicksNote(provider: state.provider, model: state.model)
+                ChatGPTPlanRow(state: state)
+            }
         }
     }
 

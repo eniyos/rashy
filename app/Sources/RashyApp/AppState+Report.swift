@@ -16,8 +16,7 @@ extension AppState {
     }
 
     func reportFacts(now: Date = Date()) -> DiagnosticReport.Facts {
-        let account = BrainLaunch.provider(named: provider).keyAccount
-        let key = account.map { keyIsSaved($0) ? "saved" : "missing" } ?? "not-needed"
+        let key = modelKeyStatus
         let brainState: String = switch status {
         case .off: "off"
         case .connecting: "connecting"

@@ -65,6 +65,11 @@ enum OnboardingRender {
         Shot(name: "1-agent-checking", step: .agent) { s in
             s.agentAccounts = Dictionary(uniqueKeysWithValues: AgentCLI.allCases.map { ($0, AgentAccount.checking) })
         },
+        Shot(name: "1-agent-custom-endpoint", step: .agent) { s in
+            s.agentAccounts = accounts([])
+            s.applyBrainSettings = {}
+            s.applyCustomEndpoint(CustomEndpoint(baseURL: "https://api.gmi-serving.com/v1", model: "vision-model"))
+        },
         Shot(name: "2-privacy-whole-screen", step: .share),
         Shot(name: "1-share-private", step: .share) { s in s.captureMode = .app; s.privateApp = "Safari" },
         Shot(name: "2-permissions", step: .permissions),
@@ -92,6 +97,7 @@ enum OnboardingRender {
         s.keyIsSaved = { _ in false }  // a first launch: no key saved, no Keychain read
         s.provider = "OpenAI"
         s.model = "gpt-6-luna"
+        s.customEndpoint = CustomEndpoint()
         s.chatgptSignIn = .missing
         s.agentAccounts = accounts([])
         s.speechModel = ""
