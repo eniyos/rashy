@@ -14,6 +14,11 @@ public struct FrameGate {
     public static let cols = 256, rows = 160
     public var threshold: Int
     public private(set) var last: [UInt8]?
+    /// Pixel dimensions of the frame the baseline grid came from. A frame of
+    /// a different size (display resolution change or a new Private-mode
+    /// crop) is always reported whole and becomes the new baseline.
+    public private(set) var lastWidth = 0
+    public private(set) var lastHeight = 0
 
     public init(threshold: Int = 6) { self.threshold = threshold }
 
@@ -34,11 +39,15 @@ public struct FrameGate {
     }
 
     /// Feed a grid; returns nil when unchanged, else the changed rect
-    /// `[x, y, w, h]` in a `width` x `height` frame.
+    /// `[x, y, w, h]` in a `width` x `height` frame. The first grid and any
+    /// frame whose pixel dimensions changed report the whole frame.
     public mutating func feed(_ grid: [UInt8], width: Int, height: Int) -> [Int]? {
-        guard let prev = last, prev.count == grid.count else {
+        let w = max(1, width), h = max(1, height)
+        guard let prev = last, prev.count == grid.count, lastWidth == w, lastHeight == h else {
             last = grid
-            return [0, 0, width, height]
+            lastWidth = w
+            lastHeight = h
+            return [0, 0, w, h]
         }
         var minC = Int.max, minR = Int.max, maxC = -1, maxR = -1
         for i in 0..<grid.count where abs(Int(grid[i]) - Int(prev[i])) > threshold {
@@ -49,10 +58,14 @@ public struct FrameGate {
         // Keep the baseline until a change is reported so successive small
         // updates can accumulate instead of disappearing into heartbeats.
         last = grid
-        let cw = Double(width) / Double(Self.cols), rh = Double(height) / Double(Self.rows)
+        let cw = Double(w) / Double(Self.cols), rh = Double(h) / Double(Self.rows)
         let x = Int(Double(minC) * cw), y = Int(Double(minR) * rh)
         return [x, y, Int(Double(maxC + 1) * cw) - x, Int(Double(maxR + 1) * rh) - y]
     }
 
-    public mutating func reset() { last = nil }
+    public mutating func reset() {
+        last = nil
+        lastWidth = 0
+        lastHeight = 0
+    }
 }

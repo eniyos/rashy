@@ -1,4 +1,5 @@
 import AppKit
+import RashyCore
 import SwiftUI
 
 /// Transparent panel covering one screen at screen-saver level. Click-through
@@ -8,10 +9,16 @@ import SwiftUI
 /// user lets the model see Rashy.
 final class OverlayPanel: NSPanel {
     let displayID: CGDirectDisplayID
+    let display: DisplayGeometry
 
-    init(screen: NSScreen, displayID: CGDirectDisplayID) {
-        self.displayID = displayID
-        super.init(contentRect: screen.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+    /// The frame comes from the same `DisplayGeometry` rect the mapping,
+    /// drawings and hit testing use, so the panel covers exactly the display
+    /// at any resolution and backing scale (not a separately read NSScreen frame).
+    init(display d: DisplayGeometry, mainHeight: Double) {
+        self.display = d
+        self.displayID = d.id
+        let frame = OverlayGeometry.appKitFrame(of: d, mainHeight: mainHeight)
+        super.init(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         level = .screenSaver
         isOpaque = false
         backgroundColor = .clear
@@ -22,7 +29,7 @@ final class OverlayPanel: NSPanel {
         becomesKeyOnlyIfNeeded = true
         collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
         sharingType = .none
-        setFrame(screen.frame, display: false)
+        setFrame(frame, display: false)
     }
     /// Drive mode lets clicks through this window only while it ignores mouse events.
     override var ignoresMouseEvents: Bool {
@@ -273,12 +280,14 @@ public final class OverlayController {
             p.orderOut(nil)
             OwnWindows.set(p.windowNumber, ignoresMouseEvents: false)  // the number may go to another window of ours
         }
-        panels = NSScreen.screens.map { screen in
-            let id = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? CGMainDisplayID()
-            let p = OverlayPanel(screen: screen, displayID: id)
-            let b = CGDisplayBounds(id)
-            let host = NSHostingView(rootView: OverlayRootView(model: model, origin: b.origin, size: b.size))
+        let mainHeight = CGDisplayBounds(CGMainDisplayID()).height
+        panels = Displays.all().map { d in
+            let p = OverlayPanel(display: d, mainHeight: mainHeight)
+            let size = CGSize(width: d.widthPt, height: d.heightPt)
+            let host = NSHostingView(rootView: OverlayRootView(model: model, origin: CGPoint(x: d.x, y: d.y), size: size))
+            host.frame = CGRect(origin: .zero, size: size)
             p.contentView = host
+            p.sharingType = visibleToCapture ? .readOnly : .none
             p.orderFrontRegardless()
             OwnWindows.set(p.windowNumber, ignoresMouseEvents: p.ignoresMouseEvents)
             return p
