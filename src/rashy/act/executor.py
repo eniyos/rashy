@@ -69,6 +69,11 @@ class Executor:
         if cmd.verb == "copy" and self.live:
             res.error = "copy needs the Rashy app client"
             return res
+        if cmd.verb == "window":
+            # Window control runs in the Rashy app client (macOS Accessibility);
+            # this executor has no window backend, so refuse instead of a no-op.
+            res.error = "window needs the Rashy app client"
+            return res
         if cmd.verb not in INPUT_VERBS:
             res.posted_t = self.clock.now()
             return res

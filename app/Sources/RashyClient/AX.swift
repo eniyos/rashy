@@ -158,6 +158,8 @@ public struct AXNode: CustomStringConvertible {
     }
 
     public static let textRoles: Set<String> = ["AXTextField", "AXTextArea", "AXSearchField", "AXComboBox"]
+    /// Roles a typing focus check accepts, including the secure text field role.
+    public static let typingTextRoles: Set<String> = textRoles.union(["AXSecureTextField"])
     public static let pressRoles: Set<String> = [
         "AXButton", "AXCheckBox", "AXRadioButton", "AXMenuItem", "AXMenuButton", "AXPopUpButton",
         "AXLink", "AXDisclosureTriangle", "AXMenuBarItem", "AXTab",
@@ -182,6 +184,71 @@ public struct AXNode: CustomStringConvertible {
     public var description: String {
         let name = [title, label, identifier].first(where: { !$0.isEmpty }) ?? ""
         return "\(role)\(name.isEmpty ? "" : " '\(name)'")\(value.map { " value='\($0.prefix(60))'" } ?? "")"
+    }
+}
+
+/// The focused element of one app for the typing path, public Accessibility
+/// only: the app's `AXFocusedUIElement` (or the system-wide one when the app
+/// does not answer), resolved through an `AXWebArea` page to its own focused
+/// element or caret element (Chromium and Safari expose the page as the
+/// focused element instead of the input box).
+public enum AXFocus {
+    /// Short messaging timeout so a hung app cannot stall typing.
+    public static let messagingTimeout: Float = 0.08
+
+    public static func element(pid: pid_t) -> AXNode? {
+        let appElement = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(appElement, messagingTimeout)
+        var raw = AXNode(appElement).node(kAXFocusedUIElementAttribute)
+        if raw == nil { raw = AXNode.systemWide.focused }
+        guard let start = raw, start.pid == pid else { return nil }
+        let resolved = resolve(start, pid: pid)
+        guard resolved.pid == pid else { return nil }
+        AXUIElementSetMessagingTimeout(resolved.element, messagingTimeout)
+        return resolved
+    }
+
+    static func resolve(_ start: AXNode, pid: pid_t) -> AXNode {
+        var current = start
+        for _ in 0..<4 where current.role == "AXWebArea" {
+            guard let next = webChild(current, pid: pid) else { break }
+            current = next
+        }
+        return current
+    }
+
+    /// The field a web page's focused element or caret points at.
+    private static func webChild(_ page: AXNode, pid: pid_t) -> AXNode? {
+        if let f = page.focused, !same(f, page), f.pid == pid {
+            let r = textContainer(f, pid: pid)
+            if r.role != "AXWebArea" { return r }
+        }
+        if let c = caretElement(page), c.pid == pid { return textContainer(c, pid: pid) }
+        return nil
+    }
+
+    /// Climb from a caret/text-run element to the editable field that holds it.
+    static func textContainer(_ node: AXNode, pid: pid_t) -> AXNode {
+        var cur = node
+        for _ in 0..<3 {
+            if AXNode.typingTextRoles.contains(cur.role) || cur.isSecure { return cur }
+            guard let p = cur.parent, p.pid == pid, p.role != "AXWebArea" else { break }
+            cur = p
+        }
+        return cur
+    }
+
+    private static func same(_ a: AXNode, _ b: AXNode) -> Bool { CFEqual(a.element, b.element) }
+
+    /// The element at the start of a web area's selection (its caret).
+    private static func caretElement(_ area: AXNode) -> AXNode? {
+        guard let raw = area.attr("AXSelectedTextMarkerRange"),
+              CFGetTypeID(raw) == AXTextMarkerRangeGetTypeID() else { return nil }
+        let start = AXTextMarkerRangeCopyStartMarker(raw as! AXTextMarkerRange)
+        var el: CFTypeRef?
+        let err = AXUIElementCopyParameterizedAttributeValue(area.element, "AXUIElementForTextMarker" as CFString, start, &el)
+        guard err == .success, let el, CFGetTypeID(el) == AXUIElementGetTypeID() else { return nil }
+        return AXNode(el as! AXUIElement)
     }
 }
 

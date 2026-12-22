@@ -90,9 +90,12 @@ import Testing
         #expect(blocked.error == "off_target_window: blocked" && poster.log.isEmpty)
         // Once the target is frontmost the key fallback runs (recorded here, not posted).
         e.frontmostPID = { 42 }
+        let field = FakeTypingField()
+        wireTyping(e, field: field)
         let typed = e.typeIntoElement("Jev", pid: 42, mapping: nil, focus: { true }, axInsert: { nil },
                                       clickCenter: { Issue.record("no click needed"); return ExecOutcome(ok: true, via: "x") })
         #expect(typed.ok && poster.log.contains { $0.0.kind == .unicode && $0.0.text == "Jev" })
+        #expect(field.text == "Jev")
     }
 
     /// Private Drive: HID keys land on the frontmost app, so a focus change
@@ -105,6 +108,7 @@ import Testing
         e.frontmostWait = 0
         e.boundTarget = { ProcessIdentity(pid: 42, startSec: 1, startUsec: 0) }
         e.targetAlive = alive
+        wireTyping(e, field: FakeTypingField())
         return (e, poster)
     }
 
@@ -333,13 +337,19 @@ import Testing
     @Test func backgroundTypeIntoElementKeepsItsKeyFallback() {
         // Background mode posts keys to the target's pid, so frontmost does not matter.
         let poster = RecordingPoster()
-        let e = Executor(mode: .background, targetApp: "FixtureApp", poster: poster)
+        let e = Executor(mode: .background, poster: poster)
         e.frontmostPID = { 999 }
+        e.resolveOpen = { _ in .app(path: "/tmp/FixtureApp.app") }
+        e.performOpen = { _, _ in nil }
+        e.runningPID = { _ in 42 }
+        _ = e.execute(.open(target: "FixtureApp"), mapping: nil)  // route plain type to pid 42
+        let field = FakeTypingField()
+        wireTyping(e, field: field)
         let out = e.typeIntoElement("Jev", pid: 42, mapping: nil, focus: { true }, axInsert: { nil },
                                     clickCenter: { Issue.record("no click in background"); return ExecOutcome(ok: true, via: "x") })
         // Not refused for frontmost; whatever it posts goes to one process, never the system stream.
-        #expect(out.error != "off_target_element")
-        #expect(poster.log.allSatisfy { $0.1 != .system })
+        #expect(out.ok && out.error == nil && field.text == "Jev")
+        #expect(!poster.log.isEmpty && poster.log.allSatisfy { $0.1 == .process(42) && $0.1 != .system })
     }
 
     @Test func dryRunSessionChecksElementsAgainstItsTarget() {
