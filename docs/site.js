@@ -20,49 +20,6 @@
     window.addEventListener('scroll', onScroll, { passive: true });
   }
 
-  /* Reveal blocks and grow benchmark bars once they enter the viewport. */
-  var revealTargets = Array.prototype.slice.call(
-    document.querySelectorAll('.reveal, .bench-panel')
-  );
-
-  function markIn(el) {
-    el.classList.add('is-in');
-  }
-
-  if (!('IntersectionObserver' in window)) {
-    revealTargets.forEach(markIn);
-  } else {
-    var revealObserver = new IntersectionObserver(
-      function (entries) {
-        entries.forEach(function (entry) {
-          if (!entry.isIntersecting) return;
-          markIn(entry.target);
-          revealObserver.unobserve(entry.target);
-        });
-      },
-      { rootMargin: '0px 0px -10% 0px', threshold: 0.12 }
-    );
-    revealTargets.forEach(function (el) {
-      revealObserver.observe(el);
-    });
-  }
-
-  /* A hidden benchmark panel cannot animate while display:none, so the
-     visible panel is marked in as soon as a tab is chosen. */
-  Array.prototype.forEach.call(
-    document.querySelectorAll('.tab-input'),
-    function (input) {
-      input.addEventListener('change', function () {
-        Array.prototype.forEach.call(
-          document.querySelectorAll('.bench-panel'),
-          function (panel) {
-            if (getComputedStyle(panel).display !== 'none') markIn(panel);
-          }
-        );
-      });
-    }
-  );
-
   /* Demo: type the reply, pause at the safety gate, then send. */
   var demo = document.querySelector('.demo');
   if (demo) {
@@ -252,27 +209,6 @@
       });
     }
   );
-
-  /* Use-case carousel. */
-  var carousel = document.querySelector('[data-carousel]');
-  if (carousel) {
-    var step = function () {
-      var card = carousel.querySelector('.use-card');
-      var styles = window.getComputedStyle(carousel);
-      var gap = parseFloat(styles.columnGap || styles.gap || '0') || 0;
-      return card ? card.getBoundingClientRect().width + gap : carousel.clientWidth * 0.8;
-    };
-    var scrollBy = function (direction) {
-      carousel.scrollBy({
-        left: direction * step(),
-        behavior: prefersReduced() ? 'auto' : 'smooth'
-      });
-    };
-    var prev = document.querySelector('[data-carousel-prev]');
-    var next = document.querySelector('[data-carousel-next]');
-    if (prev) prev.addEventListener('click', function () { scrollBy(-1); });
-    if (next) next.addEventListener('click', function () { scrollBy(1); });
-  }
 
   /* Mobile menu: close it after a link, on Escape, or on an outside click. */
   var menu = document.querySelector('details.mobile-menu');
