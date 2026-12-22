@@ -3,6 +3,21 @@ import Testing
 @testable import RashyCore
 
 @Suite struct SafetyTests {
+    @Test func confirmationCountdownBoundsAndStoredValues() {
+        #expect(Confirmation.defaultCountdown == 5)
+        #expect(Confirmation.minCountdown == 3 && Confirmation.maxCountdown == 10)
+        #expect(Confirmation.countdownRange == 3...10)
+        #expect(Confirmation.clamped(1) == 3)
+        #expect(Confirmation.clamped(3) == 3)
+        #expect(Confirmation.clamped(7) == 7)
+        #expect(Confirmation.clamped(12) == 10)
+        #expect(Confirmation.stored(nil) == 5)
+        #expect(Confirmation.stored(1) == 5)
+        #expect(Confirmation.stored(3) == 3)
+        #expect(Confirmation.stored(8) == 8)
+        #expect(Confirmation.stored(12) == 10)
+    }
+
     @Test func sessionClockPlacesHostTimesOnItsOwnClock() throws {
         // ScreenCaptureKit's displayTime is in host ticks; the brain compares
         // it with a command's `at`, which is this clock.

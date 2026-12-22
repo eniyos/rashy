@@ -139,7 +139,7 @@ struct SettingsView: View {
                     Text("Off: Rashy asks only before quitting an app or closing a window or tab.").font(T.callout).foregroundStyle(P.ink2)
                 }
             }
-            Stepper(value: $state.countdown, in: 1...10) {
+            Stepper(value: $state.countdown, in: Confirmation.countdownRange) {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack { Text("Countdown"); Spacer(); Text("\(state.countdown) s").font(T.mono.monospacedDigit()).foregroundStyle(P.ink2) }
                     Text("How long a confirmation waits. If you don't choose Now, Rashy does not do it.").font(T.callout).foregroundStyle(P.ink2)
@@ -399,7 +399,7 @@ struct SettingsView: View {
                 Toggle(isOn: Binding(get: { state.voiceLocal }, set: { on in state.setVoiceLocal(on) })) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Voice stays on this Mac")
-                        Text("Your speech is turned into text by a Whisper server on this Mac (\(BrainLaunch.Voice.localURL)), never sent to a cloud service. The text of your request still goes to the model you picked. Live mode stays off while this is on, because it streams your voice to its model. Set up the server once: the README section Voice that stays on your Mac.")
+                        Text("Your speech is turned into text by a Whisper server on this Mac (\(BrainLaunch.Voice.localURL)), never sent to a cloud service. If the server is not running, Rashy uses a downloaded speech model or Apple's on-device speech instead. The text of your request still goes to the model you picked. Live mode stays off while this is on, because it streams your voice to its model. Set up the server once: the README section Voice that stays on your Mac.")
                             .font(T.callout).foregroundStyle(P.ink2)
                         if let m = LocalSpeechModel.named(state.speechModel) {
                             // The model wins over this switch, so off here does not mean Live can start.

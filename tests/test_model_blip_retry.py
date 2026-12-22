@@ -87,7 +87,6 @@ def test_two_blips_in_a_row_stop_with_a_next_step():
         ProviderError("HTTP 401 from api.example.com: invalid key", status=401),
         ProviderError("HTTP 400 from api.example.com: bad request", status=400),
         ProviderError("HTTP 404 from api.example.com: model not found", status=404),
-        ProviderError("the planner returned no text"),
     ],
 )
 def test_other_failures_are_not_retried(exc):

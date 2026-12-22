@@ -3,6 +3,7 @@ what live mode would post."""
 
 from __future__ import annotations
 
+import unicodedata
 from dataclasses import dataclass, field
 
 from ..commands import Command
@@ -70,6 +71,89 @@ SCROLL_PX_PER_LINE = 40
 TYPE_CHUNK = 20  # CGEventKeyboardSetUnicodeString handles up to 20 UTF-16 units
 
 
+def _utf16_units(text: str) -> int:
+    return len(text.encode("utf-16-le")) // 2
+
+
+def _graphemes(text: str):
+    """Approximate the Swift Character segmentation: keep combining marks,
+    variation selectors, emoji modifiers, ZWJ sequences, keycaps and flag
+    pairs with their base, and CRLF as one cluster."""
+    i, n = 0, len(text)
+    while i < n:
+        start = i
+        ch = text[i]
+        if ch == "\r" and i + 1 < n and text[i + 1] == "\n":
+            yield "\r\n"
+            i += 2
+            continue
+        i += 1
+        if 0x1F1E6 <= ord(ch) <= 0x1F1FF and i < n and 0x1F1E6 <= ord(text[i]) <= 0x1F1FF:
+            i += 1
+        while i < n:
+            c = text[i]
+            o = ord(c)
+            if (
+                unicodedata.combining(c)
+                or unicodedata.category(c) in ("Mn", "Me")
+                or o in (0xFE0E, 0xFE0F, 0x20E3)
+                or 0x1F3FB <= o <= 0x1F3FF
+            ):
+                i += 1
+                continue
+            if o == 0x200D:
+                i += 2 if i + 1 < n else 1
+                continue
+            break
+        yield text[start:i]
+
+
+def type_events(text: str, flags: int = 0) -> list[OSEvent]:
+    """The typing pipeline, matching Swift EventPlan.typeUnits: unicode
+    chunks of at most TYPE_CHUNK UTF-16 units on grapheme (or scalar for an
+    oversized grapheme) boundaries, Return key events for newlines, and Tab
+    key events for tabs."""
+    evs: list[OSEvent] = []
+    chunk: list[str] = []
+    units = 0
+
+    def flush() -> None:
+        nonlocal units
+        if chunk:
+            evs.append(OSEvent("unicode", text="".join(chunk), flags=flags))
+            chunk.clear()
+            units = 0
+
+    def add(piece: str, piece_units: int) -> None:
+        nonlocal units
+        if units + piece_units > TYPE_CHUNK and chunk:
+            flush()
+        chunk.append(piece)
+        units += piece_units
+
+    def key(name: str) -> None:
+        evs.append(OSEvent("key_down", keycode=KEY_CODES[name], key=name, flags=flags))
+        evs.append(OSEvent("key_up", keycode=KEY_CODES[name], key=name, flags=flags))
+
+    for ch in _graphemes(text):
+        if ch in ("\n", "\r", "\r\n"):
+            flush()
+            key("return")
+        elif ch == "\t":
+            flush()
+            key("tab")
+        else:
+            n = _utf16_units(ch)
+            if n > TYPE_CHUNK:
+                flush()
+                for scalar in ch:
+                    add(scalar, _utf16_units(scalar))
+            else:
+                add(ch, n)
+    flush()
+    return evs
+
+
 def plan_events(cmd: Command, mapping: Mapping | None, held: HeldState) -> list[OSEvent]:
     """Translate one command. Mutates `held` for hold/release."""
     a = cmd.args
@@ -118,11 +202,7 @@ def plan_events(cmd: Command, mapping: Mapping | None, held: HeldState) -> list[
         return [OSEvent("mouse_move", x, y, flags=f), OSEvent("scroll", x, y, dx=lines_x, dy=lines_y, flags=f)]
 
     if v == "type":
-        text = a["text"]
-        evs = []
-        for i in range(0, len(text), TYPE_CHUNK):
-            evs.append(OSEvent("unicode", text=text[i : i + TYPE_CHUNK], flags=f))
-        return evs
+        return type_events(a["text"], f)
 
     if v == "press":
         keys = a["keys"]

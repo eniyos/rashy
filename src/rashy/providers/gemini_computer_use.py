@@ -12,7 +12,6 @@ become `say "..."` lines and are never silently dropped.
 from __future__ import annotations
 
 import math
-import sys
 from typing import Any, AsyncIterator, Mapping, Sequence
 
 from ..act.keys import normalize_key
@@ -28,7 +27,7 @@ DEFAULT_ENVIRONMENT = "ENVIRONMENT_DESKTOP"
 GRID_SIZE = 1000
 DEFAULT_SCROLL_MAGNITUDE = 300
 
-# Extra key aliases emitted by Gemini Computer Use (X11 / Playwright / W3C names)
+# Extra key aliases emitted by Gemini Computer Use (Playwright / W3C names)
 # mapped into canonical `rashy.act.keys` names.
 _GEMINI_KEY_ALIASES: dict[str, str] = {
     "control_l": "control",
@@ -120,12 +119,12 @@ def normalize_gemini_key(raw: str) -> str | None:
     if not token:
         return None
     if token == "delete":
-        # X11 / Playwright `Delete` is forward delete; macOS Backspace is `BackSpace`.
+        # Playwright `Delete` is forward delete; macOS Backspace is `BackSpace`.
         return "forwarddelete"
     token = _GEMINI_KEY_ALIASES.get(token, token)
     key = normalize_key(token)
     # The adapter emits a command line that the parser will normalize again.
-    return "backspace" if sys.platform == "win32" and key == "delete" else key
+    return key
 
 
 def _extract_xy(
@@ -260,7 +259,7 @@ def action_to_lines(
                 return [_unsupported_say(action, data, "invalid x/y for type")]
             lines.append(f"click {pt[0]} {pt[1]}")
         if data.get("clear_before_typing"):
-            lines.append("press ctrl+a" if sys.platform == "win32" else "press cmd+a")
+            lines.append("press cmd+a")
             lines.append("press delete")
         text = data.get("text")
         if isinstance(text, str) and text:

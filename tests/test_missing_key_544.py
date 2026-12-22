@@ -64,14 +64,14 @@ def test_spoken_request_without_key_says_no_key_not_speech_failure(monkeypatch):
     asyncio.run(run())
 
 
-def test_the_missing_key_fix_fits_the_macos_client(monkeypatch):
+def test_the_missing_key_fix_says_where_to_set_it(monkeypatch):
+    """Rashy is macOS-only: the message names Settings > Models and the shell export."""
     _clear_keys(monkeypatch)
     message = "No key for OpenRouter. Add it in Settings > Models, or export OPENROUTER_API_KEY=<your key>."
 
     async def run():
         cfg = Config(provider="openrouter:google/gemini-3.1-flash-lite", decider="local")
         async with _session(cfg, "dry-run") as (ws, s):
-            s.platform = "macos"
             await _send(ws, "input.text.append", text="write a short reply to this email")
             err = await _next_error(ws)
             assert err == {"code": "missing_key", "message": message}

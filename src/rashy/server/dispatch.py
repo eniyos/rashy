@@ -15,7 +15,6 @@ from ..brain.loop import STOPPED_BEFORE_SEND, Brain
 from ..clock import ActionTiming
 from ..commands import COORD_VERBS, ELEMENT_REF_VERBS, GUIDE_VERBS, MUTATING, Command, describe_command, parse_line
 from ..elements import _clean_text
-from ..platforms import resolve_platform
 from ..act.keys import normalize_key
 from ..safety.gate import MODIFIER_KEYS, SafetyGate, _unside
 from ..tasks.routines import Recording
@@ -36,27 +35,6 @@ def target(cmd, frame):
 
 
 CLIPBOARD_NOTICE = "I copied a picture to your clipboard. It replaced what you had copied before."
-
-# Windows Drive types one character per SendInput call with a 15 ms pause
-# (keys.rs TYPE_GAP_MS, public #939, #1129): 1,000 characters take about 15 s,
-# inside the 30 s the brain waits for a command. A longer line is refused here
-# before it gets a command id, and the model is told to split it.
-WINDOWS_DRIVE_TYPE_CHARS = 1_000
-
-
-def type_too_long(cmd: Command, mode: str, platform: str | None) -> str | None:
-    """The refusal for a Windows Drive `type` line over
-    WINDOWS_DRIVE_TYPE_CHARS characters, else None."""
-    if cmd.verb != "type" or mode != "drive" or resolve_platform(platform) != "windows":
-        return None
-    n = len(cmd.args.get("text", ""))
-    if n <= WINDOWS_DRIVE_TYPE_CHARS:
-        return None
-    return (
-        f"type of {n} characters refused: Windows Drive types at most {WINDOWS_DRIVE_TYPE_CHARS} "
-        f"characters in one type line. Nothing was typed. Split the text into type lines of at most "
-        f"{WINDOWS_DRIVE_TYPE_CHARS} characters each."
-    )
 
 
 def crop_png(frame, a):
@@ -144,9 +122,9 @@ class WireGate(SafetyGate):
 
     def reported_held(self) -> set[str]:
         """Keys the client says are down (client.state `held`), named as the
-        gate names them (mouse_left is the mouse). The Windows and Linux
-        clients send ctrl, alt and win, the gate's rules say control, option
-        and cmd, so each name goes through normalize_key and loses its side
+        gate names them (mouse_left is the mouse). A client may send ctrl,
+        alt and win aliases where the gate's rules say control, option and
+        cmd, so each name goes through normalize_key and loses its side
         (rightctrl is control). A report the gate cannot read counts as every
         modifier held."""
         names = self.s.state.get("held") or []
@@ -232,20 +210,13 @@ class MissingKey(ValueError):
     The message leads with "No key for <provider>." so it survives the Mac
     overlay's 40 characters."""
 
-    def __init__(self, vendor: str, env: str, platform: str | None = None):
-        """`platform`: the client's, from session.create (the Mac app sends none)."""
+    def __init__(self, vendor: str, env: str):
         self.vendor, self.env = vendor, env
         name = VENDOR_NAMES.get(vendor, vendor)
         if os.environ.get("RASHY_APP_KEYS") is not None:
             # Rashy.app started this brain (cli.APP_KEYS_ENV) and strips
             # inherited keys from it: a variable would never reach it.
             super().__init__(f"No key for {name}. Paste it in Settings > Models.")
-        elif platform == "windows":
-            # The Windows client has no settings screen. The brain keeps the
-            # user's environment, and setx keeps the key for every later start.
-            super().__init__(f"No key for {name}. Run setx {env} <your key> in a terminal, then start Rashy again.")
-        elif platform == "linux":
-            super().__init__(f"No key for {name}. Run export {env}=<your key>, then start Rashy from that terminal.")
         else:
             super().__init__(f"No key for {name}. Add it in Settings > Models, or export {env}=<your key>.")
 
@@ -382,6 +353,9 @@ RECOVERY_HINTS = {
     "background_focus": "focusing that element would bring its app to the front, which Background mode never "
     "does. Click it by its position, or type into it with type #N; if it really needs focus, say so with say "
     "and ask the user to switch to Drive mode.",
+    "no_text_focus": "no text field is focused. Click the input field first, or use type #N to focus and type into it.",
+    "type_unverified": "the typing could not be verified in the focused field. Click the field, check what was "
+    "typed, and retry the text.",
 }
 MAX_RECOVERIES = 2  # refusals in a row before the task stops
 FOCUS_REPORT_LAG_S = 1.2  # a client.state this long after a focus move reflects it
@@ -517,8 +491,6 @@ class SessionBrain(Brain):
             return  # over a limit or not drawable on this client: no command id, the run goes on
         if self.skips_past_stroke_limit(cmd, timing, assessment):
             return  # past this turn's mouse-drawing limit: no command id, the run goes on next turn
-        if self.refuses_long_type(cmd, timing, assessment):
-            return  # too long for Windows Drive: no command id, the model splits it next turn
         if not s.local:
             self.executor.held.keys = list(s.state.get("held", []))
         s.serial += 1
@@ -584,36 +556,6 @@ class SessionBrain(Brain):
                     x, y = ("x1", "y1") if cmd.verb == "drag" else ("x", "y")
                     hit = self._hit(cmd.args[x], cmd.args[y])
                 self.recording.acknowledge(cmd, hit)
-
-    def refuses_long_type(self, cmd, timing, assessment) -> bool:
-        """A Windows Drive `type` line over WINDOWS_DRIVE_TYPE_CHARS is refused
-        before it gets a command id or reaches the gate. The rest of the turn
-        is skipped (a Return after it must not submit half a text) and the
-        model is told to split the line; refused too often in a row, the task
-        stops, as for a client refusal."""
-        s = self.executor.s
-        why = type_too_long(cmd, s.mode, s.platform)
-        if why is None:
-            return False
-        self._not_run(cmd)
-        if assessment is not None:
-            assessment.cancel()
-        timing.dispatched_t = self.clock.now()
-        timing.extra["verdict"] = "deny"
-        timing.extra["type_too_long"] = True
-        self.confirmed.append(f"type ({len(cmd.args['text'])} characters) (refused: too long for Windows Drive)")
-        self.print(f"  REFUSED type of {len(cmd.args['text'])} characters: over {WINDOWS_DRIVE_TYPE_CHARS}")
-        self._log("type_too_long", chars=len(cmd.args["text"]))
-        self._finish_timing(timing)
-        self._done_summary = None
-        self._refused_turn = True
-        self.interrupt("command rejected")
-        if self._recoveries < MAX_RECOVERIES:
-            self._recoveries += 1
-            self.feedback.append(why)
-        else:
-            self.killswitch.trigger("command failed or denied")
-        return True
 
     async def report(self, timing):
         cmd_id = timing.extra.get("cmd_id")

@@ -185,7 +185,7 @@ final class AppState: ObservableObject {
     @Published var confirmRisky: Bool { didSet { defaults.set(confirmRisky, forKey: "confirmRisky"); captureChanged(oldValue != confirmRisky) } }
     @Published var countdown: Int {
         didSet {
-            let clamped = min(10, max(1, countdown))
+            let clamped = Confirmation.clamped(countdown)
             if clamped != countdown {
                 countdown = clamped
                 return
@@ -534,8 +534,11 @@ final class AppState: ObservableObject {
         }
         driveConsent = d.bool(forKey: "driveConsent")
         confirmRisky = d.object(forKey: "confirmRisky") as? Bool ?? true
-        let storedCountdown = d.object(forKey: "countdown") as? Int ?? 3
-        countdown = min(10, max(1, storedCountdown))
+        let storedCountdown = Confirmation.stored(d.object(forKey: "countdown") as? Int)
+        countdown = storedCountdown
+        if d.object(forKey: "countdown") as? Int != storedCountdown {
+            d.set(storedCountdown, forKey: "countdown")
+        }
         showBuddy = d.object(forKey: "showBuddy") as? Bool ?? true
         followCursor = d.object(forKey: "followCursor") as? Bool ?? true
         companionCharacter = CursorCharacter(rawValue: d.string(forKey: "companionCharacter") ?? "") ?? .luffy

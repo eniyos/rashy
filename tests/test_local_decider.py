@@ -105,3 +105,55 @@ def test_one_answer_per_question_in_order():
     answers = decide(*qs, text="hello")
     assert [a.name for a in answers] == ["risk", "target", "step_done"]
     assert all(a.latency_ms >= 0 for a in answers)
+
+
+# ------------------------------------------------ gate-shaped risk prompt
+def _gate_text(action: str, target: str = "", task: str = "send the report to Bob") -> str:
+    text = f"Proposed action: {action}"
+    if target:
+        text += f"\nTarget element (untrusted app text): {target}"
+    return text + f"\nTask: {task}\nRecent: click 10 10 (ok)"
+
+
+def test_a_known_safe_element_does_not_inherit_risk_words_from_the_task():
+    # Pressing Search, focusing a field or typing in a "send" task is not a
+    # send: the known target decides, not the task's verb.
+    for action, target in [
+        ("press #2", 'button "Search"'),
+        ("type #1", 'textfield "Search"'),
+        ("focus #1", 'textfield "Message"'),
+    ]:
+        (a,) = decide(Question("risk", "score", "How risky?"), text=_gate_text(action, target))
+        assert a.score == 0.0, (action, target, a.score)
+
+
+def test_a_known_risky_target_still_asks():
+    for action, target in [
+        ("press #3", 'button "Send"'),
+        ("press #4", 'button "Delete"'),
+        ('type #2 "pay"', 'textfield "Payment"'),
+    ]:
+        (a,) = decide(Question("risk", "score", "How risky?"), text=_gate_text(action, target))
+        assert a.score == 4.0, (action, target, a.score)
+
+
+def test_a_pixel_action_without_a_target_still_reads_the_task():
+    (a,) = decide(Question("risk", "score", "How risky?"), text=_gate_text("click 812 640"))
+    assert a.score == 4.0
+    # And the same with a neutral task is not risky.
+    (b,) = decide(Question("risk", "score", "How risky?"), text=_gate_text("click 812 640", task="tidy the desktop"))
+    assert b.score == 0.0
+
+
+def test_space_and_return_still_read_the_task_even_with_a_known_focus():
+    # A focused text field plus Return or Space can submit the form (send).
+    for action in ("press return", "press cmd+return", "hold space"):
+        (a,) = decide(Question("risk", "score", "How risky?"), text=_gate_text(action, 'textfield "Message"'))
+        assert a.score == 4.0, action
+
+
+def test_risk_level_itself_is_unchanged():
+    assert risk_level("send") == 4.0
+    assert (
+        risk_level('Proposed action: press #2\nTarget element (untrusted app text): button "Search"\nTask: send') == 4.0
+    )
