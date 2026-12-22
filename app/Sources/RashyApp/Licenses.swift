@@ -1,8 +1,7 @@
 import Foundation
 
 /// Plain license and attribution text bundled in Rashy.app's Resources, shown
-/// from Settings > About. The same files ship at the root of the DMG and in
-/// the MSI and AppImage.
+/// from Settings > About. The same files ship at the root of the DMG.
 enum Licenses {
     static func text(bundle: Bundle = .main) -> String {
         ["LICENSE", "NOTICE"].compactMap { name in

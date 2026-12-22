@@ -65,7 +65,7 @@ public final class BrainProcess {
 
     public static var uvCandidates: [String] {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
-        return [home + "/.local/bin/uv", "/opt/homebrew/bin/uv", "/usr/local/bin/uv", home + "/.cargo/bin/uv"]
+        return [home + "/.local/bin/uv", "/opt/homebrew/bin/uv", "/usr/local/bin/uv"]
     }
 
     /// A `rashy` subcommand run with the installed brain's Python.
