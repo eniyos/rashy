@@ -26,7 +26,8 @@
 set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd -P)"
 APP_DEST="/Applications/Rashy.app"
-BUNDLE_ID="ai.rashy.app"
+BUNDLE_ID="$(plutil -extract bundle_id raw -o - "$ROOT/identity.json" 2>/dev/null || true)"
+[ -n "$BUNDLE_ID" ] || { echo "error: cannot read bundle_id from $ROOT/identity.json" >&2; exit 1; }
 PREFS_DIR="$HOME/Library/Preferences"
 PREFS_PLIST="$PREFS_DIR/ai.rashy.app.plist"
 SUPPORT="$HOME/Library/Application Support/Rashy"

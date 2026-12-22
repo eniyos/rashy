@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -11,6 +12,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPTS = ROOT / "scripts"
+BUNDLE_ID = json.loads((ROOT / "identity.json").read_text(encoding="utf-8"))["bundle_id"]
 pytestmark = pytest.mark.skipif(sys.platform != "darwin", reason="macOS-only scripts")
 
 
@@ -38,7 +40,7 @@ def test_reinstall_dry_run_changes_nothing(tmp_path):
     home = tmp_path / "home"
     prefs = home / "Library" / "Preferences"
     prefs.mkdir(parents=True)
-    plist = prefs / "ai.rashy.app.plist"
+    plist = prefs / f"{BUNDLE_ID}.plist"
     plist.write_text("untouched", encoding="utf-8")
     support = home / "Library" / "Application Support" / "Rashy"
     support.mkdir(parents=True)
@@ -64,7 +66,7 @@ def test_reinstall_dry_run_changes_nothing(tmp_path):
         assert done.returncode == 0, done.stderr
         assert "Dry run" in done.stdout and "would remove" in done.stdout
         if extra:
-            assert "tccutil reset All ai.rashy.app" in done.stdout
+            assert f"tccutil reset All {BUNDLE_ID}" in done.stdout
         else:
             assert "tccutil" not in done.stdout
         assert "Keychain items" in done.stdout
