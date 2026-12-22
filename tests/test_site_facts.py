@@ -59,13 +59,12 @@ def test_retired_comparison_pages_stay_retired():
     assert [rel for rel in RETIRED if (SITE / rel).exists()] == []
 
 
-def test_home_page_has_a_dated_this_build_linking_the_release():
+def test_home_page_names_the_current_release_with_its_date():
     text = (SITE / "index.html").read_text(encoding="utf-8")
-    assert "<h2>In this build</h2>" in text
-    section = text.split("<h2>In this build</h2>", 1)[1].split("<h2>", 1)[0]
-    assert "0.3.0" in section
-    assert "19 Dec 2026" in section
-    assert re.search(REPO_URL + r"/releases/tag/v0\.3\.0", section)
+    announcement = text.split('<section class="announcement"', 1)[1].split("</section>", 1)[0]
+    assert "0.3.0" in announcement
+    assert "19 Dec 2026" in announcement
+    assert re.search(REPO_URL + r"/releases/tag/v0\.3\.0", announcement)
 
 
 def test_llms_txt_names_all_three_platforms():
