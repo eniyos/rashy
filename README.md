@@ -41,7 +41,7 @@ You stay in charge. Every action passes a safety gate on your Mac. Sending, dele
 - **Native macOS app.** Menu-bar app with push to talk (hold `⌃Space`), an on-screen companion that shows where it is about to act, and four modes: Dry run, Background, Drive and Guide.
 - **Any model.** OpenAI, Anthropic, Gemini, OpenRouter, DeepSeek, Ollama, LM Studio, vLLM, any OpenAI-compatible server, or your ChatGPT plan. No vendor SDKs, just thin HTTP clients.
 - **Fast.** Instant commands run in about 25 ms with no model call. Planner commands run line by line while the model is still writing.
-- **Private options.** Local models, on-device speech-to-text, and Private mode (one app only). No telemetry.
+- **Private options.** Local models, on-device speech models, and Private mode (one app only). No telemetry.
 - **Live mode (preview).** One realtime model hears you, watches the screen and acts while you talk.
 - **MCP server.** Let Claude Code, Codex or Cursor drive Rashy through the same safety gate.
  
@@ -81,13 +81,13 @@ open app/build/Rashy.app
  
 ## Quick start
  
-The app starts its own brain. On first launch:
+The app starts its own brain. On first launch, onboarding has three steps (Agent, Privacy, Voice), then an optional practice run:
  
 1. **See it work first.** Runs "scroll down" as a dry run. No model, no key, no permission, nothing captured.
-2. **Grant three permissions** to Rashy itself: Screen Recording, Accessibility and Microphone. Onboarding opens each Settings page. After Screen Recording, choose **Quit & Reopen**.
-3. **Pick a model** and paste its key (stored in your login Keychain), or choose **Demo** (scripted, no key, no network) or **Local** (Ollama).
-4. **Read what is sent and to whom**, and accept.
-5. **Dry run.** Rashy plans steps on your real screen, shows where it would act, and clicks nothing.
+2. **Pick an agent.** Use ChatGPT, Claude or Antigravity if one is already signed in, add an API key for OpenAI, Anthropic, Gemini, OpenRouter or DeepSeek (stored in your login Keychain), or choose **Demo** (scripted, no key, no network) or **Local** (Ollama). Then read **what is sent and to whom**, and accept.
+3. **Grant three permissions** to Rashy itself: Screen Recording, Accessibility and Microphone. Onboarding opens each Settings page. After Screen Recording, choose **Quit & Reopen**.
+4. **Choose how speech becomes text.** Cloud, or an on-device model (Parakeet, Canary or Whisper) in the Voice step. The microphone test and the talk shortcut are on the same step.
+5. **Practice run (optional).** Watch it search a practice app, or run a dry run on your own screen: Rashy plans steps, shows where it would act, and clicks nothing.
  
 Then hold `⌃Space` and speak, or click the menu-bar icon and type. (On a Mac with more than one keyboard layout the default is `⌃⇧Space`.)
  
@@ -99,7 +99,7 @@ Then hold `⌃Space` and speak, or click the menu-bar icon and type. (On a Mac w
 |---|---|---|
 | **Dry run** | Plans the input and shows the companion at the target. Posts nothing. | Untouched |
 | **Background** *(app default)* | Acts in the target app through Accessibility, else sends input to that app only. Another app can stay in front. | Never moves |
-| **Drive** | Uses the real mouse and keyboard, like a person. Needs "Allow Drive mode" in Settings. | Moves; touching it takes over |
+| **Drive** | Uses the real mouse and keyboard, like a person. Needs "Allow Drive mode" in Settings > Safety. | Moves; touching it takes over |
 | **Guide** | Answers "how do I...?", then flies the companion to the spot, and can circle, highlight or draw. Never clicks or types. | Never moves |
  
 ### Instant commands
@@ -167,14 +167,11 @@ Pick the planner with a single `vendor:model` string.
 | `openrouter:<model id>` | Any OpenRouter model, e.g. `openrouter:anthropic/claude-haiku-5.5` |
 | `deepseek:<model>` | DeepSeek Chat Completions, e.g. `deepseek:deepseek-flash` (`deepseek-v4-pro` cannot read images) |
 | `ollama:`, `lmstudio:`, `vllm:`, `openai-compatible:` | Local or self-hosted servers |
-| `custom:<model>` | An OpenAI-compatible Chat Completions server at a URL you provide |
 | `chatgpt:` or `chatgpt:<model>` | Your ChatGPT plan, no API key. Runs the Codex CLI you signed in with (`codex login`), locked down: no shell, apps, web search or MCP servers, read-only, ephemeral. In the app: Settings > Models > Use my ChatGPT plan |
  
 On first launch Rashy picks the best working model from the public [benchmark](BENCHMARKS.md), one that passed every safety check. A model you choose always wins.
 
-In **Settings → Models → Brain**, choose **Custom endpoint**. Enter the API base URL (include `/v1` if your server uses it), a model ID that supports images, and an API key only if the server needs one. Click **Apply endpoint**. Keys stay in Keychain and are scoped to that URL. Use HTTP for a loopback server and HTTPS for remote servers. A brain started outside the app uses its own settings.
-
-For a brain you start yourself, set `provider = "custom:<model>"` and `[base_urls]` → `custom = "http://127.0.0.1:8000/v1"` in `~/.config/rashy/config.toml`. Alternatively use `RASHY_PROVIDER` and `RASHY_CUSTOM_BASE_URL`. Set `RASHY_CUSTOM_API_KEY` only when authentication is required, or name another environment variable under `[keys]` → `custom`.
+For a brain you start yourself, an OpenAI-compatible server uses `openai-compatible:<model>`: set `[base_urls]` → `openai-compatible = "http://127.0.0.1:8000/v1"` in `~/.config/rashy/config.toml`, or `RASHY_OPENAI_COMPATIBLE_BASE_URL`. Set `OPENAI_COMPATIBLE_API_KEY` only when authentication is required, or name another environment variable under `[keys]` → `openai-compatible`. The app's Models pane offers OpenRouter, OpenAI, Anthropic, Gemini, DeepSeek, Local, ChatGPT plan and Demo, and has no field for a server URL or key; use a brain you start yourself.
  
 **Decision models** (`--decider`)
  
@@ -195,7 +192,9 @@ For a brain you start yourself, set `provider = "custom:<model>"` and `[base_url
 | `whisper:small` | 250 MB | 99 languages, weaker on single words |
 | `whisper:turbo` | 1.1 GB | 99 languages, slow on Intel Macs |
  
-In the app, download and pick one in Settings > Voice. From the CLI: `rashy speech-model install parakeet:v3`, then `rashy serve --stt parakeet:v3`. Remove one with `rashy speech-model remove <model>`.
+Push to talk always has a way to hear you. When the configured speech-to-text has no key or is down, Rashy uses a speech model already downloaded on your computer, then on a Mac Apple's on-device speech; nothing is sent anywhere on the fallback path. `rashy serve` and the app use `deepseek:asr` by themselves when DeepSeek is the model and no OpenAI key is set.
+
+In the app, download a model under Settings > Voice and pick **Cloud** or the model in **Speech recognition**; the Voice step of onboarding offers the same choice. From the CLI: `rashy speech-model install parakeet:v3`, then `rashy serve --stt parakeet:v3`. Remove one with `rashy speech-model remove <model>`.
  
 Keys are read from environment variables (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `DEEPSEEK_API_KEY`, ...) at call time and never written to disk. Rename one with `--key-env anthropic=MY_CLAUDE_KEY`. See `.env.example`.
  
@@ -357,18 +356,17 @@ While Rashy runs, it streams your screen to the model you pick, like other scree
 | | Whole screen (default) | Private mode (one app) |
 |---|---|---|
 | **Screen frames** | Every window on the display you use | That app's windows only, the rest black |
-| **Voice** | While you hold the talk key, or always while Live is on (Rashy's own push-to-talk and Live) | Same |
+| **Voice** | While you hold the talk key, or always while Live is on | Same |
 | **Accessibility text** | The app being acted on; never password fields | That app only; never password fields |
  
 | Who gets it | What | How often |
 |---|---|---|
 | Your model (OpenRouter, OpenAI, Anthropic, Google, DeepSeek) | Newest frame, task, accessibility text, your notes for the app in use | Once per planning turn |
 | Live model (Google by default, or OpenAI) | Voice and screen | While Live is on, about 1 frame a second while you talk |
-| DeepSeek, if it is your model, with no OpenAI key and no on-device speech model | Push-to-talk audio | Per push to talk |
-| OpenAI, if its key is saved | Push-to-talk audio (unless on-device STT is selected); the action and frame for the safety check | Per push to talk; per click or typed text |
-| Wispr Flow (external dictation, only if you turn it on in Settings > Voice) | Voice while you hold the dictation key; Rashy receives only the finished text and sends it to your model as your request | Per dictation |
+| DeepSeek, if it is your model, no OpenAI key is saved and no speech model on this Mac is selected | Push-to-talk audio | Per push to talk |
+| OpenAI, if its key is saved | Push-to-talk audio, unless a speech model on this Mac is selected; the action and frame for the safety check | Per push to talk; per click or typed text |
 
-The voice rows above describe Rashy's own push-to-talk shortcut and Live. **External dictation is off by default.** If you turn on Settings > Voice > Dictate with Wispr Flow, one hold shortcut (⌃⌘D by default) opens Rashy's capture field and triggers Wispr Flow; your voice is recorded and sent to Wispr Flow's servers to become text, under Wispr Flow's privacy settings (model improvement and dictation cloud storage in Wispr Flow's own Settings). Rashy receives only the finished text and sends it to your model as your request; Rashy's own microphone stays closed. Wispr Flow is not one of Rashy's recipients: Rashy sends nothing to it. There is still no Rashy telemetry.
+On push to talk, if the configured speech-to-text cannot transcribe, Rashy uses a speech model downloaded on this Mac, then on a Mac Apple's on-device speech. Nothing is sent on that fallback path.
  
 A local model keeps everything on your Mac. Switch between whole screen and Private mode in Settings > Privacy. Private mode never falls back to sharing your whole display. Windows and Linux previews name every hosted service and send nothing until you agree (`rashy-client --text`, or `--yes`); consent is kept in `~/.rashy/client-consent.json`.
  
@@ -476,7 +474,7 @@ curl -fsSL https://eniyos.github.io/rashy/install.sh | sh
 git clone https://github.com/eniyos/rashy && cd rashy && make app && open app/build/Rashy.app
 ```
  
-Your steps, in the Rashy window: pick a model and key (or **Demo** / **Local**), accept the disclosure, then enable Rashy under System Settings > Privacy & Security > Screen & System Audio Recording, then Accessibility, then Microphone. (On macOS 27.3+ the Accessibility page is called System & App Protection Override.) Choose **Quit & Reopen** after Screen Recording.
+Your steps, in the Rashy window: pick an agent and key (or **Demo** / **Local**), accept the disclosure, enable Rashy under System Settings > Privacy & Security > Screen & System Audio Recording, then Accessibility, then Microphone, then choose how speech becomes text (Cloud or an on-device model). (On macOS 27.3+ the Accessibility page is called System & App Protection Override.) Choose **Quit & Reopen** after Screen Recording.
  
 Then the agent verifies:
  
@@ -524,7 +522,7 @@ Every ad-hoc build gets a new signature, and macOS ties Screen Recording, Access
 |---|---|
 | Screen Recording | Frames for the model |
 | Accessibility | Pressing buttons, focusing fields, inserting text, posting input, noticing when you touch the mouse or keyboard |
-| Microphone | Push to talk, open only while the talk key is held (Wispr Flow uses its own microphone permission for external dictation) |
+| Microphone | Push to talk, open only while the talk key is held |
 | Input Monitoring | Only if macOS refuses the listen-only input tap without it |
  
 If capture cannot start, the overlay says why. A headless client for scripts and CI shares the same stack:

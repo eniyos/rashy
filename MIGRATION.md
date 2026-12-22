@@ -6,8 +6,21 @@ Internal engineering notes. Not shipped in any artifact.
 
 The v0.3.0 Windows MSI reused the upstream installer identity and shipped on
 2026-12-19. 0.3.1 replaces it with Rashy's own installer identity and is the
-release that carries this rebrand cleanup. The protocol wire version is still
-v1; see "Protocol and on-disk compatibility" below.
+release that carries this rebrand cleanup and the parity rebuild. The protocol
+wire version is still v1; see "Protocol and on-disk compatibility" below.
+
+## Parity rebuild (0.3.1)
+
+The brain, Mac app, Windows and Linux clients and protocol follow the upstream
+0.3.0 behaviour again. Rashy-only behaviour added on main after the 0.3.0 tag
+is removed: the playbook/doctrine layer and deterministic rungs, saved
+reports/failures/playbooks, the explicit-send policy, the custom
+OpenAI-compatible endpoint, external dictation (Wispr Flow), on-device speech
+as the primary speech-to-text mode, the Show in Dock preference, the Drive
+post-event access request, lock/asleep capture recovery, the stale-target luma
+patch and retry ladder, wake-word stripping, the voice e2e QA harness and
+`docs/playbook.md`. The Rashy name and branding, the sage UI design, the
+cursor designs and the release infrastructure stay.
 
 ## Environment variables
 
@@ -45,8 +58,9 @@ URL slots point at these.
 
 ## User agent
 
-Provider requests send `rashy/<package version>`, derived from
-`rashy.__version__`; it is no longer a hardcoded string.
+Provider requests send `rashy/0.1`, a literal string matching the upstream
+0.3.0 value, renamed. The brain hello reports `rashy/0.2` (also the upstream
+0.3.0 literal, renamed).
 
 ## Windows MSI identity
 
@@ -66,12 +80,15 @@ already Rashy-specific; the MSI now also ships `LICENSE.txt` and `NOTICE.txt`.
 
 ## Protocol and on-disk compatibility
 
-- The protocol schema is `rashy-protocol.v1.json`; wire v1 is unchanged, so
-  no protocol compatibility break.
-- The brain hello still reports `rashy/<version>` (now `rashy/0.3.1`); the
-  client name still carries `Rashy.app/0.3`.
-- No on-disk format or path changed in this pass; the paths were already
-  Rashy-only in 0.3.0.
+- The protocol schema is `rashy-protocol.v1.json` with the upstream 0.3.0
+  fields; wire v1 is unchanged, so no protocol version bump.
+- The brain hello reports `rashy/0.2`; the client name carries
+  `Rashy.app/0.3`.
+- Paths were already Rashy-only in 0.3.0 and are unchanged. App sessions keep
+  their task list in memory again and the CLI keeps `tasks.sqlite` (tasks,
+  notes and history). Existing `tasks.sqlite` files may still hold the
+  removed `reports`, `failures` and `playbooks` tables; the restored code
+  ignores them, so no destructive migration is needed.
 - The only intentional identity changes are the bundle identifier
   centralization in `identity.json` (value `ai.rashy.app`) and the Windows MSI
   identity.
