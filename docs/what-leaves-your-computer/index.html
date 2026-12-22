@@ -15,7 +15,7 @@
 <meta property="og:image" content="https://eniyos.github.io/rashy/og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="article:modified_time" content="2026-12-19">
+<meta property="article:modified_time" content="2026-12-22">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:image" content="https://eniyos.github.io/rashy/og.png">
 <link rel="icon" href="../favicon.svg" type="image/svg+xml">
@@ -33,7 +33,7 @@
       "description": "What Rashy sends, and to which model: screen frames, voice audio and accessibility text, per role, per provider and per mode. What stays on your Mac, and why there is no telemetry.",
       "url": "https://eniyos.github.io/rashy/what-leaves-your-computer/",
       "datePublished": "2026-12-15",
-      "dateModified": "2026-12-19",
+      "dateModified": "2026-12-22",
       "image": "https://eniyos.github.io/rashy/og.png",
       "publisher": { "@type": "Organization", "name": "Rashy", "url": "https://eniyos.github.io/rashy/" },
       "about": { "@id": "https://eniyos.github.io/rashy/#app" }
@@ -44,7 +44,7 @@
         { "@type": "Question", "name": "Does Rashy have telemetry?",
           "acceptedAnswer": { "@type": "Answer", "text": "No. Rashy sends nothing to its authors. Timing logs stay on your Mac. Data goes only to the model providers you configure." } },
         { "@type": "Question", "name": "Can Rashy run with nothing leaving my Mac?",
-          "acceptedAnswer": { "@type": "Answer", "text": "Yes: use a local planner model, the offline local decision model, type your requests instead of speaking, leave Live mode off, and leave Wispr Flow external dictation off. Voice is transcribed by a speech-to-text provider, OpenAI by default." } },
+          "acceptedAnswer": { "@type": "Answer", "text": "Yes: use a local planner model, the offline local decision model, type your requests instead of speaking, and leave Live mode off. Voice is transcribed by a speech-to-text provider, OpenAI by default." } },
         { "@type": "Question", "name": "Where are my API keys stored?",
           "acceptedAnswer": { "@type": "Answer", "text": "The app keeps keys in your login Keychain and passes them only to the local brain process it starts. Keys go to the provider they belong to as the request's authorization, and are never written to files or logs." } }
       ]
@@ -110,12 +110,12 @@
   <div class="doc-hero">
     <p class="mono-label">Privacy / What leaves your Mac</p>
     <h1>What leaves your Mac</h1>
-    <p class="doc-dateline">Updated 21 Dec 2026. Describes the code on the main branch on that date.</p>
+    <p class="doc-dateline">Updated 22 Dec 2026. Describes the code on the main branch on that date.</p>
   </div>
 
   <div class="verdict">
     <p class="mono-label">Short answer</p>
-    <p>Rashy sends three kinds of data, and only to the model providers you pick: <b>screen frames</b>, <b>your voice</b> while you talk to it, and <b>accessibility text</b> (button and field names) of the app it works in. There is no telemetry: nothing goes to Rashy's authors, and timing logs stay on your Mac. With a local planner, the offline decision model and typed requests, nothing leaves your machine (<a href="#local">how</a>). External dictation with Wispr Flow is off by default; if you turn it on, your voice goes to Wispr Flow to become text and Rashy receives only the finished text.</p>
+    <p>Rashy sends three kinds of data, and only to the model providers you pick: <b>screen frames</b>, <b>your voice</b> while you talk to it, and <b>accessibility text</b> (button and field names) of the app it works in. There is no telemetry: nothing goes to Rashy's authors, and timing logs stay on your Mac. With a local planner, the offline decision model and typed requests, nothing leaves your machine (<a href="#local">how</a>).</p>
   </div>
 
   <div class="doc-body">
@@ -144,8 +144,8 @@
     <p>From the command line you can also hide any app from capture with <code>--exclude-app &lt;bundle id&gt;</code>.</p>
 
     <h3 id="audio">Audio</h3>
-    <p>For Rashy's own push-to-talk, the microphone is open only while you hold the talk shortcut (Control+Space by default). The clip goes to a speech-to-text provider, by default OpenAI (<code>gpt-4o-mini-transcribe</code>); Gemini or any OpenAI-compatible transcription server can be set instead. In Live mode (a preview, off by default) the Live model hears you continuously while Live is on.</p>
-    <p><b>External dictation (Wispr Flow), off by default.</b> If you turn on Settings &gt; Voice &gt; Dictate with Wispr Flow, one hold shortcut opens Rashy's capture field and triggers Wispr Flow. Your voice is recorded and sent to Wispr Flow's servers to become text, under Wispr Flow's privacy settings (model improvement and dictation cloud storage). Rashy receives only the finished text and sends it to your model as your request; Rashy's own microphone stays closed and no audio goes from Rashy's speech-to-text provider for that request. Wispr Flow is not one of Rashy's recipients: Rashy sends nothing to it. Rashy still has no telemetry, and the voice rows above and below describe Rashy's own push-to-talk and Live.</p>
+    <p>In the app, the microphone is open only while you hold the talk shortcut (Control+Space by default). The clip goes to a speech-to-text provider, by default OpenAI (<code>gpt-4o-mini-transcribe</code>); Gemini or any OpenAI-compatible transcription server can be set instead. In Live mode (a preview, off by default) the Live model hears you continuously while Live is on.</p>
+    <p>If the configured speech-to-text cannot transcribe (no key, service down, or model not ready), Rashy uses a speech model already downloaded on your computer, then on a Mac Apple's on-device speech. Nothing is sent on that fallback path.</p>
 
     <h3 id="accessibility-text">Accessibility text</h3>
     <p>When a target app is set, Rashy reads that app's accessibility tree into a numbered list of on-screen elements (role, name, a short value, position) so the model can press a button by number instead of guessing pixels. Only that app's process is read, password fields are never listed, and elements outside the captured frame are dropped, so nothing the screenshot does not show reaches a model this way. In Live mode, the <code>find</code> tool reads the target app (or, with no target, the frontmost app) to match the thing you described.</p>
@@ -177,7 +177,6 @@
           <tr><th scope="row">Google Gemini</th><td>Planner, Gemini Live, Computer Use grounder, speech to text</td><td>Yes</td><td>Yes, for Live or speech to text</td><td>Yes, as planner</td></tr>
           <tr><th scope="row">OpenRouter</th><td>Planner (default route), decision model</td><td>Yes</td><td>No</td><td>Yes, as planner</td></tr>
           <tr><th scope="row">TypeSafe (Jev)</th><td>Decision model, only if you pick it</td><td>Yes, the current frame</td><td>No</td><td>No</td></tr>
-          <tr><th scope="row">Wispr Flow</th><td>External dictation, only if you turn it on in Settings &gt; Voice</td><td>No</td><td>Yes, your voice while you dictate; Rashy receives only the finished text</td><td>No</td></tr>
           <tr><th scope="row">Local: Ollama, LM Studio, vLLM</th><td>Planner</td><td colspan="3">Stays on your machine</td></tr>
         </tbody>
       </table>
@@ -194,7 +193,7 @@
     <ol>
       <li>Pick a local planner (<code>ollama:&lt;model&gt;</code>, <code>lmstudio:&lt;model&gt;</code> or <code>vllm:&lt;model&gt;</code>).</li>
       <li>Set the decision model to <code>local</code>.</li>
-      <li>Type your requests instead of speaking, leave Live mode off, and leave Wispr Flow external dictation off.</li>
+      <li>Type your requests instead of speaking, and leave Live mode off.</li>
     </ol>
 
     <h2 id="faq">FAQ</h2>
@@ -205,7 +204,7 @@
       </details>
       <details>
         <summary>Can Rashy run with nothing leaving my Mac?<span class="faq-plus" aria-hidden="true"><svg class="i"><use href="#i-plus"></use></svg></span></summary>
-        <div class="faq-a"><p>Yes: use a local planner model, the offline <code>local</code> decision model, type your requests instead of speaking, leave Live mode off, and leave Wispr Flow external dictation off. Voice is transcribed by a speech-to-text provider, OpenAI by default.</p></div>
+        <div class="faq-a"><p>Yes: use a local planner model, the offline <code>local</code> decision model, type your requests instead of speaking, and leave Live mode off. Voice is transcribed by a speech-to-text provider, OpenAI by default.</p></div>
       </details>
       <details>
         <summary>Where are my API keys stored?<span class="faq-plus" aria-hidden="true"><svg class="i"><use href="#i-plus"></use></svg></span></summary>

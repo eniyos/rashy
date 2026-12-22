@@ -35,16 +35,12 @@ Benchmarks: https://github.com/eniyos/rashy/blob/main/BENCHMARKS.md
   plan, or a local server with Ollama, LM Studio or vLLM. On first launch Rashy
   picks the best working model from its public benchmark, one that passed every
   safety check; a model you choose always wins.
-- Custom endpoints: in Settings → Models → Brain, choose Custom endpoint and
-  apply an OpenAI-compatible API base URL, model ID, and optional Keychain key.
-  For a standalone brain use `custom:<model>`, `RASHY_CUSTOM_BASE_URL`, and
-  optionally `RASHY_CUSTOM_API_KEY`.
 - Modes: Dry run (plans, posts nothing), Background (acts in an app while your
   pointer stays put), Drive (real mouse and keyboard, opt-in), Guide (points and
   draws, never acts).
-- Voice: push to talk, with an on-device speech model as the fallback. Live voice
-  (a preview) is full-duplex and opt-in: talk over it and its voice and running
-  actions stop.
+- Voice: push to talk, with a speech model already on your computer and Apple's
+  on-device speech as fallbacks. Live voice (a preview) is full-duplex and
+  opt-in: talk over it and its voice and running actions stop.
 - Safety: checks enforced in code on your Mac, including a confirmation before
   sending, deleting, buying, paying or entering a password. Quitting an app and
   closing a window or tab always ask. Esc twice stops everything.
