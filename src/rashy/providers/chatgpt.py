@@ -178,19 +178,13 @@ def _candidate_dirs(home: Path) -> list[str]:
         str(home / ".npm-global/bin"),
         str(home / ".bun/bin"),
         str(home / ".volta/bin"),
-        str(home / ".cargo/bin"),
     ]
     dirs += sorted(glob(str(home / ".nvm/versions/node/*/bin")), reverse=True)
     return dirs
 
 
 def ownership_issue() -> str | None:
-    """Windows needs a native ownership check before we can trust a CLI."""
-    if not hasattr(os, "getuid"):
-        return (
-            "Rashy could not find a trusted Codex CLI because file ownership checks "
-            "are unavailable on this platform. Choose another provider."
-        )
+    """macOS always supports file ownership checks; kept for callers."""
     return None
 
 

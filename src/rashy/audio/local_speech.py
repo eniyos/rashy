@@ -325,6 +325,7 @@ def language(supported: tuple[str, ...]) -> str:
 
         wanted += list(NSLocale.preferredLanguages())
     except ImportError:
+        # PyObjC is optional; a Mac without it falls back to LANG below.
         pass
     wanted.append(os.environ.get("LANG", ""))
     for tag in wanted:

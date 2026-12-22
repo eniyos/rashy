@@ -28,7 +28,7 @@ from ..brain.loop import REFUSED_STUCK
 from ..brain.prompt import BACKGROUND_HINT
 from ..commands import PIXELS
 from ..config import key_vendor, split_spec
-from ..platforms import PLATFORMS, resolve_platform  # `platform` in session.create (platforms.py)
+from ..platforms import PLATFORMS  # `platform` in session.create (platforms.py)
 from ..capture.ring import FrameRing
 from ..clock import SessionClock
 from ..commands import MAX_TYPE_CHARS, quote
@@ -1219,7 +1219,7 @@ class Session:
                 draw_visible="draw.visible" in self.capabilities and not self.local,
             ),
         )
-        if planning and not self.local and self.mode == "background" and resolve_platform(self.platform) == "macos":
+        if planning and not self.local and self.mode == "background":
             b.hints.append(BACKGROUND_HINT)
         if planning and self.draw_notes:
             b.hints.extend(self.draw_notes)

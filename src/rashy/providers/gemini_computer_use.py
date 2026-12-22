@@ -27,7 +27,7 @@ DEFAULT_ENVIRONMENT = "ENVIRONMENT_DESKTOP"
 GRID_SIZE = 1000
 DEFAULT_SCROLL_MAGNITUDE = 300
 
-# Extra key aliases emitted by Gemini Computer Use (X11 / Playwright / W3C names)
+# Extra key aliases emitted by Gemini Computer Use (Playwright / W3C names)
 # mapped into canonical `rashy.act.keys` names.
 _GEMINI_KEY_ALIASES: dict[str, str] = {
     "control_l": "control",
@@ -119,7 +119,7 @@ def normalize_gemini_key(raw: str) -> str | None:
     if not token:
         return None
     if token == "delete":
-        # X11 / Playwright `Delete` is forward delete; macOS Backspace is `BackSpace`.
+        # Playwright `Delete` is forward delete; macOS Backspace is `BackSpace`.
         return "forwarddelete"
     token = _GEMINI_KEY_ALIASES.get(token, token)
     key = normalize_key(token)

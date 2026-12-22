@@ -240,7 +240,7 @@ class BrainConfig:
     # The Rashy app client runs the lines: it can `open "Name"` (prompt.py).
     app_client: bool = False
     # Background mode: input goes to one app's pid, so global shortcuts
-    # (Spotlight, Start, the app switcher) never reach the system. They are
+    # (Spotlight, Mission Control, the app switcher) never reach the system. They are
     # refused here with feedback, and the rest of that turn is skipped: its
     # typing would land in the target app instead.
     background: bool = False
@@ -2045,7 +2045,7 @@ class Brain:
         acts = self._turn_actions
         if not acts:
             # A refused line is never recorded as an action, so a planner that
-            # keeps writing one (`press win+r` in Background mode) used to burn
+            # keeps writing one (`press cmd+space` in Background mode) used to burn
             # every turn and end as max_turns with nothing sent (public #1226).
             if self._refused_turn and not self.cfg.guide:
                 self._refused_streak += 1
