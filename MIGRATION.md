@@ -14,13 +14,15 @@ wire version is still v1; see "Protocol and on-disk compatibility" below.
 The brain, Mac app, Windows and Linux clients and protocol follow the upstream
 0.3.0 behaviour again. Rashy-only behaviour added on main after the 0.3.0 tag
 is removed: the playbook/doctrine layer and deterministic rungs, saved
-reports/failures/playbooks, the explicit-send policy, the custom
-OpenAI-compatible endpoint, external dictation (Wispr Flow), on-device speech
-as the primary speech-to-text mode, the Show in Dock preference, the Drive
-post-event access request, lock/asleep capture recovery, the stale-target luma
-patch and retry ladder, wake-word stripping, the voice e2e QA harness and
-`docs/playbook.md`. The Rashy name and branding, the sage UI design, the
-cursor designs and the release infrastructure stay.
+reports/failures/playbooks, the explicit-send policy, external dictation
+(Wispr Flow), on-device speech as the primary speech-to-text mode, the Show in
+Dock preference, the Drive post-event access request, lock/asleep capture
+recovery, the stale-target luma patch and retry ladder, wake-word stripping,
+the voice e2e QA harness and `docs/playbook.md`. The Rashy name and branding,
+the sage UI design, the cursor designs and the release infrastructure stay.
+The custom OpenAI-compatible endpoint is re-added on top of the built-in
+`openai-compatible` vendor as an app-side preset (Settings > Models > Custom
+endpoint); the brain code is unchanged.
 
 ## Environment variables
 

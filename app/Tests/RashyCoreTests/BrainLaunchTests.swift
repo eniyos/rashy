@@ -35,8 +35,9 @@ import Testing
         #expect(env["OPENROUTER_API_KEY"] == Self.fake)  // saved in the Keychain: still reaches the brain
         #expect(env["OPENAI_API_KEY"] == nil)  // inherited, and an empty Keychain value adds nothing
         #expect(env["openai_api_key"] == nil && env["ANTHROPIC_API_KEY"] == nil && env["TYPESAFE_API_KEY"] == nil)
-        // Not a model key: the user's own pointer server and other settings stay.
-        #expect(env["RASHY_DEXTER_KEY"] == "own-server" && env["RASHY_PROVIDER"] == "ollama:m")
+        // Not a model key: the user's own pointer server stays. RASHY_PROVIDER is
+        // stripped like the base URL: only the app's own provider choice reaches its brain.
+        #expect(env["RASHY_DEXTER_KEY"] == "own-server" && env["RASHY_PROVIDER"] == nil)
         #expect(env["RASHY_APP_KEYS"] == "OPENROUTER_API_KEY")
         #expect(env["RASHY_EXIT_WITH_APP"] == "1" && env["PYTHONUNBUFFERED"] == "1" && env["PATH"] == "/usr/bin")
         #expect(BrainLaunch.childEnvironment(base: [:], keys: [:])["RASHY_APP_KEYS"] == "")

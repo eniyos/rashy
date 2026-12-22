@@ -11,6 +11,7 @@ extension AppState {
     /// Settings > Models provider picker: pick a provider and its preselected
     /// model, restarting the brain this app started.
     func selectSettingsProvider(_ name: String) {
+        if name == CustomEndpoint.providerName { selectCustomEndpointFromSettings(); return }
         provider = name
         model = ModelChoice.preselectedModel(provider: name)
         brainSettingsChanged()

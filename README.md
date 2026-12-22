@@ -171,7 +171,7 @@ Pick the planner with a single `vendor:model` string.
  
 On first launch Rashy picks the best working model from the public [benchmark](BENCHMARKS.md), one that passed every safety check. A model you choose always wins.
 
-For a brain you start yourself, an OpenAI-compatible server uses `openai-compatible:<model>`: set `[base_urls]` → `openai-compatible = "http://127.0.0.1:8000/v1"` in `~/.config/rashy/config.toml`, or `RASHY_OPENAI_COMPATIBLE_BASE_URL`. Set `OPENAI_COMPATIBLE_API_KEY` only when authentication is required, or name another environment variable under `[keys]` → `openai-compatible`. The app's Models pane offers OpenRouter, OpenAI, Anthropic, Gemini, DeepSeek, Local, ChatGPT plan and Demo, and has no field for a server URL or key; use a brain you start yourself.
+For a brain you start yourself, an OpenAI-compatible server uses `openai-compatible:<model>`: set `[base_urls]` → `openai-compatible = "http://127.0.0.1:8000/v1"` in `~/.config/rashy/config.toml`, or `RASHY_OPENAI_COMPATIBLE_BASE_URL`. Set `OPENAI_COMPATIBLE_API_KEY` only when authentication is required, or name another environment variable under `[keys]` → `openai-compatible`. In the app, Settings > Models > **Custom endpoint** takes a base URL (include the API path, such as `/v1`), a model ID and an optional API key stored in the Keychain for that URL; **Apply endpoint** starts the app's brain with it, and **Test connection** checks the server and lists its models. A brain started outside the app uses its own settings.
  
 **Decision models** (`--decider`)
  
