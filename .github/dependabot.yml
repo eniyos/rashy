@@ -1,6 +1,6 @@
-# Weekly, grouped update pull requests for the workflows' actions, the Python
-# pins (pyproject.toml, the CI tools' lock) and the Rust lock. Every bump still
-# passes the full merge gate (make ci) before it lands.
+# Weekly, grouped update pull requests for the workflows' actions and the
+# Python pins (pyproject.toml, the CI tools' lock). Every bump still passes the
+# full merge gate (make ci) before it lands.
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -33,23 +33,3 @@ updates:
       - dependency-name: websockets
         update-types: ["version-update:semver-major"]
 
-  - package-ecosystem: cargo
-    directory: /clients
-    schedule:
-      interval: weekly
-      day: monday
-    cooldown:
-      default-days: 14
-    groups:
-      rust:
-        patterns: ["*"]
-    ignore:
-      # windows-rs 0.100 reworked the string types (BSTR no longer implements
-      # Display), so `rashy-windows` does not compile against it. For a
-      # pre-1.0 crate a breaking change is a semver-minor bump, which
-      # update-types cannot stop, so the range holds the line at 0.62 until a
-      # deliberate upgrade with its own provenance check raises it.
-      - dependency-name: windows
-        update-types: ["version-update:semver-major"]
-      - dependency-name: windows
-        versions: [">= 0.100.0"]

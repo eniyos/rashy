@@ -438,9 +438,14 @@ class DexterPointer:
                 last_frame_id = fid
                 newest = frames.newest()
                 if newest is not None and newest.seq != seq:
-                    if (newest.width, newest.height) != (frame.width, frame.height):
+                    if (newest.width, newest.height, _source_rect(newest)) != (
+                        frame.width,
+                        frame.height,
+                        _source_rect(frame),
+                    ):
                         # The app crop changed (window resized or moved to
-                        # another display): pending points are in the old frame.
+                        # another display, or the display resolution changed):
+                        # pending points are in the old frame's pixel space.
                         drop("frame size changed")
                         break
                     try:
@@ -482,6 +487,19 @@ class DexterPointer:
                     result.status, result.detail = "timeout", "waiting for command acknowledgement"
             if failed and result.status not in ("stopped", "error"):
                 result.status, result.detail = "stopped", f"command not run: {failed[0]}"
+
+
+def _source_rect(frame) -> tuple[float, float, float, float] | None:
+    """The Quartz rect a frame covers (its meta region, else its display
+    geometry), so a same-size frame of a moved crop is still a new frame."""
+    meta = frame.meta if isinstance(frame.meta, dict) else {}
+    region = meta.get("region")
+    if isinstance(region, (list, tuple)) and len(region) == 4:
+        return tuple(region)
+    d = frame.display
+    if d is not None:
+        return (d.x, d.y, d.width_pt, d.height_pt)
+    return None
 
 
 def _cursor_px(state, capture: Rect) -> tuple[int, int]:

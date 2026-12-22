@@ -10,38 +10,24 @@ uv pip install --python .venv/bin/python -e ".[dev]"
 .venv/bin/python -m pytest
 ```
 
-### Windows development
-
-From the checkout in PowerShell:
-
-```powershell
-py -3.12 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -e ".[dev]"
-.\.venv\Scripts\python.exe -m pytest
-```
-
-Keep Win32 calls behind platform checks. Test event encoding with a fake dispatcher, use synthetic frames, and bind local test servers to loopback only. The Swift app builds on macOS only.
+Rashy is macOS-only: the brain runs on macOS and the Swift app builds on macOS.
 
 ## The merge gate: `make ci`
 
 Nothing merges unless `make ci` passes. CI runs the same targets, one job per
-part, on every pull request (macOS and Linux; Windows runs the same pytest and
-cargo commands). It stops at the first problem:
+part, on every pull request (all on macOS runners). It stops at the first
+problem:
 
 | Part | Target | What it checks |
 | --- | --- | --- |
-| Lint | `make ci-lint` | `ruff check`, `ruff format --check`, `cargo fmt --check`; mypy prints its error count (report only for now) |
+| Lint | `make ci-lint` | `ruff check`, `ruff format --check`; mypy prints its error count (report only for now) |
 | Schema | `make ci-schema` | the protocol schema is valid, its examples validate, the brain's frames match it |
-| Python | `make ci-python` | every test, with line coverage at or above the floor in the Makefile (macOS) |
-| Rust | `make ci-rust` | `cargo clippy -D warnings` (also for the Windows backends), every client test |
-| Swift | `make ci-swift` | `swift build` and `swift test` (macOS only) |
-| Security | `make ci-security` | gitleaks on the full history; pip-audit on every pin and lock; cargo-deny (advisories, licenses, crates.io only); actionlint, zizmor and the workflow policy; the leak scan |
+| Python | `make ci-python` | every test, with line coverage at or above the floor in the Makefile |
+| Swift | `make ci-swift` | `swift build` and `swift test` |
+| Security | `make ci-security` | gitleaks on the full history; pip-audit on every pin and lock; actionlint, zizmor and the workflow policy; the leak scan |
 
-`make fmt` formats Python and Rust and applies the safe lint fixes. The tools
-are pinned and checksum-verified into `.tools/` by `scripts/ci/tools.sh`
-(`make tools`); Rust is the pinned toolchain from rustup (`rustup toolchain
-install 1.98.1 --component clippy,rustfmt` and `rustup target add
-x86_64-pc-windows-msvc --toolchain 1.98.1`).
+`make fmt` formats Python and applies the safe lint fixes. The tools are pinned
+and checksum-verified into `.tools/` by `scripts/ci/tools.sh` (`make tools`).
 
 Run `make tools` to install the full set. Individual CI targets install only
 their required binaries and share the same pinned Python tools environment
@@ -52,9 +38,7 @@ offline, use `sh scripts/ci/test_tools.sh`.
 
 Workflow policy (checked by `make ci-workflows`): no `pull_request_target`,
 every action pinned by full commit SHA, a read-only token by default, a
-timeout on every job, no `continue-on-error`. A test that cannot pass on
-Windows yet is skipped by name in `tests/conftest.py` with its reason and
-issue, never the whole job.
+timeout on every job, no `continue-on-error`.
 
 
 ## How we review contributions
@@ -100,13 +84,11 @@ changes, so every change goes through the same steps:
 
 Implement `decide/base.py`'s `Decider` protocol in `decide/<name>.py` with `create(spec_rest, config)`, register it in `decide/__init__.py`, and test it with a mocked transport.
 
-## Windows and Linux clients
+## Wire protocol
 
-The Windows and Linux clients are Rust, in `clients/` (shared core plus one
-crate per OS); every test runs on any OS with fake backends:
-`make test-clients`. The wire protocol is `protocol/rashy-protocol.v1.json`;
-change it first, then the brain and the clients (`make test-protocol`). Layout,
-technology choice and the first tasks per OS: `clients/MONOREPO.md`.
+The wire protocol is `protocol/rashy-protocol.v1.json`; change it first, then
+the brain (and the Swift client model). `make test-protocol` checks the schema,
+its examples and the brain's frames against it on both sides.
 
 ## Style
 

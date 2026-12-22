@@ -89,6 +89,36 @@ import Testing
         #expect(p.count == 3)
     }
 
+    @Test func windowCommands() {
+        #expect(cmd("window move 10 20") == .windowMove(x: 10, y: 20))
+        #expect(cmd("window resize 640 400") == .windowResize(w: 640, h: 400))
+        #expect(cmd("window maximize") == .windowMaximize)
+        #expect(cmd("window close") == .windowClose)
+        #expect(cmd("- window move 10, 20") == .windowMove(x: 10, y: 20))
+        #expect(cmd("window move 10.6 20.4") == .windowMove(x: 11, y: 20))
+        #expect(cmd("window resize 5000 4000") == .windowResize(w: 5000, h: 4000))
+        let move = cmd("window move 10 20")
+        #expect(move?.verb == "window" && move?.isMutating == true && move?.isGuideSafe == false && move?.point == nil)
+        let close = cmd("window close")
+        #expect(close?.verb == "window" && close?.isMutating == true && close?.isGuideSafe == false)
+        #expect(Command.windowMove(x: 10, y: 20).verb == "window")
+        #expect(rejected("window move 1280 10", w: 1280, h: 800) == "point 1280,10 outside screenshot")
+        #expect(rejected("window move -1 10") != nil)
+        #expect(rejected("window resize 0 10") == "window resize needs positive W H")
+        #expect(rejected("window resize 10 -1") == "window resize needs positive W H")
+        #expect(rejected("window resize 1281 10", w: 1280, h: 800) == "window resize 1281,10 outside screenshot")
+        #expect(rejected("window resize 10 801", w: 1280, h: 800) == "window resize 10,801 outside screenshot")
+        #expect(rejected("window move 10") == "window move needs X Y")
+        #expect(rejected("window move 10 20 30") == "window move needs X Y")
+        #expect(rejected("window resize 10") == "window resize needs W H")
+        #expect(rejected("window maximize 3") == "window maximize takes no arguments")
+        #expect(rejected("window close 3") == "window close takes no arguments")
+        #expect(rejected("window") == "window needs move X Y, resize W H, maximize or close")
+        #expect(rejected("window go") == "window needs move X Y, resize W H, maximize or close")
+        #expect(CommandParser.parse("Window settings") == nil)
+        #expect(CommandParser.parse("Window move the mouse to the corner") == nil)
+    }
+
     @Test func keys() {
         #expect(Keys.normalize("Ctrl") == "control")
         #expect(Keys.normalize("⌘") == "cmd")

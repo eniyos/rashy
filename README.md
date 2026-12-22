@@ -16,8 +16,6 @@
   <a href="https://github.com/eniyos/rashy/actions/workflows/ci.yml"><img src="https://github.com/eniyos/rashy/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a>
   <img src="https://img.shields.io/badge/macOS-14%2B-black?logo=apple" alt="macOS 14 or later">
-  <img src="https://img.shields.io/badge/Windows-preview-0078D4" alt="Windows preview">
-  <img src="https://img.shields.io/badge/Linux-preview-555555" alt="Linux preview">
 </p>
  
 <p align="center">
@@ -76,8 +74,6 @@ git clone https://github.com/eniyos/rashy && cd rashy
 make app                      # Python brain in .venv and app/build/Rashy.app
 open app/build/Rashy.app
 ```
- 
-**Windows and Linux (preview).** An unsigned Windows MSI and a Linux AppImage are on the [releases page](https://github.com/eniyos/rashy/releases/latest). Auto-update is off in this build: Rashy will not install an update it cannot verify.
  
 ## Quick start
  
@@ -370,7 +366,7 @@ While Rashy runs, it streams your screen to the model you pick, like other scree
 
 On push to talk, if the configured speech-to-text cannot transcribe, Rashy uses a speech model downloaded on this Mac, then on a Mac Apple's on-device speech. Nothing is sent on that fallback path.
  
-A local model keeps everything on your Mac. Switch between whole screen and Private mode in Settings > Privacy. Private mode never falls back to sharing your whole display. Windows and Linux previews name every hosted service and send nothing until you agree (`rashy-client --text`, or `--yes`); consent is kept in `~/.rashy/client-consent.json`.
+A local model keeps everything on your Mac. Switch between whole screen and Private mode in Settings > Privacy. Private mode never falls back to sharing your whole display.
  
 <details>
 <summary><b>Voice that stays on your Mac</b></summary>
@@ -490,26 +486,6 @@ The app writes `readiness.json` on open and on every request: permissions, wheth
 </details>
  
 <details>
-<summary><b>Windows and Linux previews</b></summary>
- 
-Both are previews and need more testing on real machines. Nothing is captured or sent before you agree to the services named.
- 
-**Linux x86_64.** The one-line installer puts the AppImage at `~/.local/bin/rashy`. Running it without arguments checks the connection and exits. For a downloaded AppImage, run `chmod +x Rashy-linux-x86_64.AppImage` and use `./Rashy-linux-x86_64.AppImage` in place of `rashy`.
- 
-**Offline demo with a simulated screen** (two terminals, no other Rashy brain running):
- 
-```bash
-rashy brain --provider fake:demo --decider local     # terminal 1: wait for "brain listening"
-rashy client --fake --mode dry-run --text hi         # terminal 2: expect ok=true and a dry-run message
-```
- 
-Press Ctrl+C in the first terminal to stop. `--fake` sends a test image, never your screen.
- 
-**Python CLI:** `rashy run --provider fake:demo --decider local --text hi`.
- 
-</details>
- 
-<details>
 <summary><b>Building and rebuilding the Mac app</b></summary>
  
 ```bash
@@ -552,7 +528,7 @@ Background mode is tested end to end against `FixtureApp`: Rashy typed into its 
  
 **Do I need Xcode?** No. The Command Line Tools build and test everything.
  
-**Intel Mac?** Not supported or tested. `Rashy-macOS.dmg` is Apple silicon only, and a source install stops at the `cryptography` package, which since v49 ships no Intel wheel and needs a Rust toolchain and OpenSSL 3 to build. Rashy does not pin an older version because those have known security advisories. To try anyway, at your own risk: install [Rust](https://rustup.rs) and Homebrew's `openssl@3`, run `export OPENSSL_DIR="$(brew --prefix openssl@3)"` and `make app` (see the [cryptography docs](https://cryptography.io/en/latest/installation/#building-cryptography-on-macos)). Other parts may still not work.
+**Intel Mac?** Not supported or tested. `Rashy-macOS.dmg` is Apple silicon only, and a source install stops at the `cryptography` package, which since v49 ships no Intel wheel and needs OpenSSL 3 to build. Rashy does not pin an older version because those have known security advisories. To try anyway, at your own risk: install Homebrew's `openssl@3`, run `export OPENSSL_DIR="$(brew --prefix openssl@3)"` and `make app` (see the [cryptography docs](https://cryptography.io/en/latest/installation/#building-cryptography-on-macos)). Other parts may still not work.
  
 ## Roadmap
  

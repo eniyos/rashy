@@ -6,7 +6,7 @@ cd "$(dirname "$0")/../.."
 check() {
   target=$1
   expected=$2
-  plan=$(make --no-print-directory -n CARGO=cargo TOOLCHAIN_BIN=/unused "$target")
+  plan=$(make --no-print-directory -n "$target")
   tools=$(printf '%s\n' "$plan" | awk '$1 == "scripts/ci/tools.sh" { print (NF == 1 ? "all" : $2) }' | LC_ALL=C sort | paste -sd ' ' -)
   if [ "$tools" != "$expected" ]; then
     echo "$target requested [$tools], expected [$expected]" >&2
@@ -20,7 +20,7 @@ printf '%s\n' "$plan" | grep -q '/mypy '
 check ci-types python
 check fmt python
 check ci-secrets gitleaks
-check ci-deps 'cargo-deny python'
+check ci-deps python
 check ci-workflows 'actionlint python'
 stdlib_scans='leaks conflicts'
 for scan in $stdlib_scans; do
@@ -31,6 +31,6 @@ for scan in $stdlib_scans; do
     exit 1
   fi
 done
-check tools 'actionlint cargo-deny gitleaks python'
-check ci 'actionlint cargo-deny gitleaks python'
+check tools 'actionlint gitleaks python'
+check ci 'actionlint gitleaks python'
 echo "CI tool selection passed"

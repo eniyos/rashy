@@ -23,12 +23,12 @@ from rashy.server.dispatch import SessionBrain
 
 
 def test_a_refused_shortcut_with_a_changed_screen_does_not_crash_the_task(monkeypatch):
-    as_brain_host(monkeypatch, "windows")
+    as_brain_host(monkeypatch, "macos")
     seen = []
-    planner(monkeypatch, [["press win+r"], ['done "opened"']], seen)
+    planner(monkeypatch, [["press cmd+space"], ['done "opened"']], seen)
 
     async def run():
-        async with client("background", platform="windows") as (ws, s):
+        async with client("background", platform="macos") as (ws, s):
             s.cfg.provider = "openrouter:test/planner"
             await send(ws, "input.text.append", text="open Notepad and type hello")
             # win+r is refused in the brain: no computer.commands for it, and
@@ -46,7 +46,7 @@ def test_a_refused_shortcut_with_a_changed_screen_does_not_crash_the_task(monkey
 
     asyncio.run(run())
     assert len(seen) == 2
-    assert "win+r" in seen[1][1] and "refused" in seen[1][1]
+    assert "cmd+space" in seen[1][1] and "refused" in seen[1][1]
 
 
 def test_report_skips_a_line_that_never_got_a_command_id():
@@ -68,11 +68,11 @@ def test_report_skips_a_line_that_never_got_a_command_id():
 
 
 def test_a_result_without_a_command_id_is_skipped_not_the_batch(monkeypatch):
-    as_brain_host(monkeypatch, "windows")
+    as_brain_host(monkeypatch, "macos")
     planner(monkeypatch, [['done "ok"']], [])
 
     async def run():
-        async with client("background", platform="windows") as (ws, s):
+        async with client("background", platform="macos") as (ws, s):
             s.cfg.provider = "openrouter:test/planner"
             await send(ws, "input.text.append", text="say ok")
             c = (await until(ws, "computer.commands"))["cmds"][0]

@@ -14,6 +14,9 @@ One command per line; a line is executed as soon as its newline arrives.
     copy X Y W H        (copy that part of the screenshot to the clipboard as
                          an image; the brain crops the frame, the client only
                          puts the picture on the clipboard)
+    window move X Y     window resize W H     window maximize   window close
+                         (macOS: move/resize/zoom/close the target app's key
+                          window; X Y and W H are screenshot pixels)
     press #N | click #N  type #N "text"  focus #N   (act on element N of the
                                                      accessibility table)
     point X Y ["label"] | point #N ["label"]        (Guide: show, never act)
@@ -63,6 +66,7 @@ VERBS = {
     "point",
     "focus",
     "open",
+    "window",
     "ink",
     "copy",
 } | INK_VERBS
@@ -85,7 +89,7 @@ VERB_ALIASES = {
 # Element commands (internal verbs; the wire line is `press #N`, `type #N "..."`,
 # `focus #N`). They act on an accessibility element by its id in the table.
 ELEMENT_VERBS = {"el_press", "el_type", "el_focus"}
-MUTATING = {"click", "double", "drag", "type", "press", "hold", "scroll", "open", "copy"} | ELEMENT_VERBS
+MUTATING = {"click", "double", "drag", "type", "press", "hold", "scroll", "open", "window", "copy"} | ELEMENT_VERBS
 POINTER = {"move", "click", "double", "drag", "scroll", "inspect"}
 # Mouse drawing in one turn, enforced by the brain where lines run (not only
 # said in the prompt): at most this many strokes (a `drag` line, or a `hold
@@ -354,6 +358,46 @@ def _element_line(verb: str, verb_raw: str, verb_word: str, rest: str, raw: str,
     return Command(kind, args, line, index, source=raw if raw != line else None)
 
 
+def _window_line(verb_word: str, rest: str, raw: str, index: int, in_bounds, width, height) -> Parsed | None:
+    """`window move X Y | window resize W H | window maximize | window close`."""
+
+    def bad(reason: str) -> Rejected:
+        return Rejected(raw=raw, reason=reason, index=index)
+
+    tokens = [t for t in re.split(r"[\s,]+", rest) if t]
+    prose_like = verb_word[0].isupper()
+    if not tokens:
+        return None if prose_like else bad("window needs move X Y, resize W H, maximize or close")
+    op = tokens[0].lower()
+    if op not in {"move", "resize", "maximize", "close"}:
+        return None if prose_like else bad("window needs move X Y, resize W H, maximize or close")
+    args_rest = tokens[1:]
+    has_number = any(re.match(_NUM, t) for t in args_rest)
+
+    def wrong(msg: str) -> Parsed | None:
+        return None if prose_like and not has_number else bad(msg)
+
+    if op == "move":
+        xy = _nums(args_rest, 2) if len(args_rest) == 2 else None
+        if xy is None:
+            return wrong("window move needs X Y")
+        if not in_bounds(xy[0], xy[1]):
+            return bad(f"point {xy[0]},{xy[1]} outside screenshot")
+        return Command("window", {"op": "move", "x": xy[0], "y": xy[1]}, raw, index)
+    if op == "resize":
+        wh = _nums(args_rest, 2) if len(args_rest) == 2 else None
+        if wh is None:
+            return wrong("window resize needs W H")
+        if wh[0] <= 0 or wh[1] <= 0:
+            return bad("window resize needs positive W H")
+        if width is not None and height is not None and (wh[0] > width or wh[1] > height):
+            return bad(f"window resize {wh[0]},{wh[1]} outside screenshot")
+        return Command("window", {"op": "resize", "w": wh[0], "h": wh[1]}, raw, index)
+    if args_rest:
+        return bad(f"window {op} takes no arguments")
+    return Command("window", {"op": op}, raw, index)
+
+
 def parse_line(
     line: str, *, width: int | None = None, height: int | None = None, index: int = 0, elements=None
 ) -> Parsed | None:
@@ -413,6 +457,9 @@ def parse_line(
 
     if verb in INK_VERBS:
         return draw.parse(verb, verb_word, rest, raw, index, in_bounds, (width, height), elements, Command)
+
+    if verb == "window":
+        return _window_line(verb_word, rest, raw, index, in_bounds, width, height)
 
     if verb in STRING_VERBS:
         quoted = len(rest) >= 2 and rest[0] in "\"'" and rest[-1] == rest[0]
@@ -592,6 +639,13 @@ def format_command(cmd: Command) -> str:
         return f"scroll {a['x']} {a['y']} {a['dx']} {a['dy']}"
     if cmd.verb in RECT_VERBS:
         return f"{cmd.verb} {a['x']} {a['y']} {a['w']} {a['h']}"
+    if cmd.verb == "window":
+        op = a["op"]
+        if op == "move":
+            return f"window move {a['x']} {a['y']}"
+        if op == "resize":
+            return f"window resize {a['w']} {a['h']}"
+        return f"window {op}"
     if cmd.verb == "point_at":
         return f"point {a['x']} {a['y']}" + (f" {quote(a['label'])}" if a.get("label") else "")
     if cmd.verb == "circle":
@@ -611,6 +665,18 @@ def grid_to_frame(cmd: Command, width: int, height: int) -> Parsed:
     """
     if cmd.verb in draw.ALL_DRAW_VERBS:
         return draw.to_frame(cmd, width, height)
+    if cmd.verb == "window":
+        op = cmd.args.get("op")
+        a = dict(cmd.args)
+        if op == "move":
+            a["x"], a["y"] = grid_to_px(a["x"], width), grid_to_px(a["y"], height)
+        elif op == "resize":
+            a["w"], a["h"] = grid_len_to_px(a["w"], width), grid_len_to_px(a["h"], height)
+        else:
+            return cmd
+        out = Command(cmd.verb, a, cmd.raw, cmd.index, source=cmd.raw)
+        out.raw = format_command(out)
+        return out
     if cmd.verb not in COORD_VERBS:
         return cmd
     a = dict(cmd.args)

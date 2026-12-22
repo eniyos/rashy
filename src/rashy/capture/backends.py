@@ -15,7 +15,7 @@ import time
 from PIL import Image
 
 from ..types import DisplayGeometry
-from .gate import downscale, fit_size
+from .gate import downscale, frame_size
 
 
 class CaptureError(RuntimeError):
@@ -96,7 +96,7 @@ class SCKBackend:
         import ScreenCaptureKit as SCK
 
         filt = self._get_filter(display)
-        w, h = fit_size(int(display.width_pt * display.scale), int(display.height_pt * display.scale), max_edge)
+        w, h = frame_size(display.width_pt, display.height_pt, display.scale, max_edge)
         cfg = SCK.SCStreamConfiguration.alloc().init()
         cfg.setWidth_(w)
         cfg.setHeight_(h)

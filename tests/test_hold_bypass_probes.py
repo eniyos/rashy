@@ -4,8 +4,7 @@ Ports public #332 (chenyangsu) as dev's gate takes it. The probes follow
 the categories of Adel Dahani's (Platform) review of #332: reverse order,
 modifier orders and right-hand keys, mixed chords, splits across other
 actions, every sequence again with concurrent assess() and in-order
-finalize() (the way the brain streams lines), Windows and Linux key names,
-and controls. No real model: a fake decider scores every action 0, so only
+finalize() (the way the brain streams lines), and controls. No real model: a fake decider scores every action 0, so only
 the combo rules can make a line ask; nobody confirms, so an ask is a deny.
 """
 
@@ -48,12 +47,6 @@ MAC_SPLITS = [
     ["hold cmd", "move 10 10", "hold mouse", "release mouse", "press delete"],
 ]
 
-PC_SPLITS = [
-    ["hold shift", "press forwarddelete"],
-    ["hold forwarddelete", "hold shift"],
-    ["hold rightshift", "hold forwarddelete"],
-]
-
 
 def gate(platform="macos", **kw):
     return SafetyGate(FakeDecider({"risk": 0}), live=True, platform=platform, **kw)
@@ -84,14 +77,6 @@ def asks_last(verdicts):
 @pytest.mark.parametrize("how", [in_order, streamed], ids=["in order", "streamed"])
 def test_a_split_delete_shortcut_asks_on_macos(lines, how):
     asks_last(asyncio.run(how(gate(), lines)))
-
-
-@pytest.mark.parametrize("lines", PC_SPLITS, ids=" / ".join)
-@pytest.mark.parametrize("platform", ["windows", "linux"])
-@pytest.mark.parametrize("how", [in_order, streamed], ids=["in order", "streamed"])
-def test_a_split_shift_delete_asks_on_windows_and_linux(monkeypatch, lines, platform, how):
-    as_brain_host(monkeypatch, platform)  # the brain on the same machine reads its key names
-    asks_last(asyncio.run(how(gate(platform), lines)))
 
 
 # ------------------------------------------------ risk check on held keys
@@ -142,9 +127,6 @@ def wire_check(reported, lines, confirmations=True, platform="macos"):
         ("macos", ["cmd"]),
         ("macos", ["rightcmd"]),
         ("macos", ["shift", "cmd"]),
-        ("windows", ["shift"]),  # Shift+Delete deletes for good on Windows
-        ("windows", ["rightshift"]),
-        ("windows", ["control", "shift"]),
     ],
 )
 def test_a_key_the_client_reports_held_counts_for_the_gate(monkeypatch, platform, reported):
@@ -171,10 +153,8 @@ def test_nothing_reported_and_nothing_held_leaves_a_plain_delete():
     assert verdicts[0].action == "allow" and asked == []
 
 
-@pytest.mark.parametrize("platform, reported", [("macos", "cmd"), ("windows", "shift")])
-def test_an_unreadable_held_report_fails_closed(monkeypatch, platform, reported):
-    as_brain_host(monkeypatch, platform)
-    verdicts, asked = wire_check(reported, ["press delete"], platform=platform)
+def test_an_unreadable_held_report_fails_closed():
+    verdicts, asked = wire_check("cmd", ["press delete"])
     assert verdicts[0].action == "deny"
 
 
@@ -185,29 +165,21 @@ def test_letting_go_of_cmd_first_leaves_a_plain_delete(release):
     assert [v.action for v in verdicts] == ["allow", "allow", "allow"]
 
 
-@pytest.mark.parametrize("platform, modifier", [("macos", "cmd"), ("windows", "shift")])
-def test_a_declined_hold_is_not_held(monkeypatch, platform, modifier):
-    as_brain_host(monkeypatch, platform)
-
+def test_a_declined_hold_is_not_held():
     async def go():
-        g = gate(platform)
+        g = gate()
         await g.check(parse_line("hold delete"))
-        declined = await g.check(parse_line(f"hold {modifier}"))  # asks (it joins delete), nobody confirms
+        declined = await g.check(parse_line("hold cmd"))  # asks (it joins delete), nobody confirms
         return declined, g.held, await g.check(parse_line("release delete"))
 
     declined, held, _ = asyncio.run(go())
-    assert declined.action == "deny" and modifier not in held
+    assert declined.action == "deny" and "cmd" not in held
 
 
-@pytest.mark.parametrize(
-    "platform, modifier, named",
-    [("macos", "cmd", "deletes: cmd+delete"), ("windows", "shift", "deletes: forwarddelete+shift")],
-)
-def test_confirmations_off_allows_and_names_the_shortcut(monkeypatch, platform, modifier, named):
-    as_brain_host(monkeypatch, platform)
-    verdicts = asyncio.run(in_order(gate(platform, confirmations=False), [f"hold {modifier}", "press delete"]))
+def test_confirmations_off_allows_and_names_the_shortcut():
+    verdicts = asyncio.run(in_order(gate(confirmations=False), ["hold cmd", "press delete"]))
     assert verdicts[-1].action == "allow"
-    assert verdicts[-1].reason == f"{named} (confirmations off)"
+    assert verdicts[-1].reason == "deletes: cmd+delete (confirmations off)"
 
 
 @pytest.mark.parametrize("lines", [["hold cmd", "press t"], ["hold shift", "press delete"], ["hold cmd", "hold up"]])

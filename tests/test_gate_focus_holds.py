@@ -154,9 +154,6 @@ def test_hold_return_on_the_focused_send_button_asks(monkeypatch):
         ("macos", 'hold cmd\npress return\nrelease cmd\ndone "sent"\n'),
         ("macos", 'hold cmd\nhold return\nrelease all\ndone "sent"\n'),
         ("macos", 'hold cmd\nhold shift\npress d\nrelease all\ndone "sent"\n'),
-        ("windows", 'hold ctrl\npress return\nrelease ctrl\ndone "sent"\n'),
-        ("windows", 'hold ctrl\nhold return\nrelease all\ndone "sent"\n'),
-        ("windows", 'hold alt\npress s\nrelease all\ndone "sent"\n'),
     ],
 )
 def test_held_modifiers_count_for_the_send_shortcuts(monkeypatch, platform, script):
@@ -164,7 +161,7 @@ def test_held_modifiers_count_for_the_send_shortcuts(monkeypatch, platform, scri
         monkeypatch, [COMPOSE], script, focus=dict(role="AXTextArea", title="Message"), platform=platform
     )
     held = script.split("\n")[0]  # the modifier, held first
-    sent = ("press return", "hold return", "press d", "press s")
+    sent = ("press return", "hold return", "press d")
     assert len(asked) == 1 and asked[0].split(" (")[0] in sent
     assert held in ran and not any(x in ran for x in sent)
 
@@ -176,7 +173,7 @@ def test_holding_a_modifier_alone_runs():
 
 # ----------------------------------------------- N3: unknown focus asks
 def test_return_with_no_focus_report_and_no_table_asks(monkeypatch):
-    # Clients that send no ax_focus (the Rust ones) fail closed.
+    # A client that sends no ax_focus fails closed.
     ran, asked, _ = run(monkeypatch, [], 'press return\ndone "ok"\n')
     assert asked == ["press return (the focused element is unknown)"] and "press return" not in ran
 

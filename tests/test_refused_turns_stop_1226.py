@@ -1,14 +1,14 @@
-"""public #1226 (reported by @PrathameshKulkarni2k4): on Windows, Background
-mode bound to Notepad planned its steps, then stopped with "max_turns:
-Stopped after 6 turns without finishing", raising max_turns changed nothing,
-and the client printed no command results.
+"""public #1226 (reported by @PrathameshKulkarni2k4): Background mode bound to
+a target app planned its steps, then stopped with "max_turns: Stopped after 6
+turns without finishing", raising max_turns changed nothing, and the client
+printed no command results.
 
-A planner that opens Notepad with `press win+r` writes a system shortcut,
-which Background mode refuses in the brain: the line and the rest of its turn
-never reach the client. A refused line was never recorded as an action, so the
-repeat guard saw an empty turn every time and the run used up every turn. Now
-a run whose every line was refused for REFUSED_TURNS_LIMIT turns in a row
-stops as stuck, with a reason that says nothing ran.
+A planner that writes a global shortcut (`press cmd+space`) has it refused in
+the brain: the line and the rest of its turn never reach the client. A refused
+line was never recorded as an action, so the repeat guard saw an empty turn
+every time and the run used up every turn. Now a run whose every line was
+refused for REFUSED_TURNS_LIMIT turns in a row stops as stuck, with a reason
+that says nothing ran.
 
 No TCP, model or OS input: real WebSocket frames against a fake planner.
 """
@@ -22,17 +22,17 @@ from test_server import ack, client, send, until
 
 from rashy.brain.loop import REFUSED_TURNS_LIMIT
 
-OPEN_NOTEPAD = ["press win+r", 'type "notepad"', "press enter", 'type "hello"']
+OPEN_NOTEPAD = ["press cmd+space", 'type "notepad"', "press enter", 'type "hello"']
 
 
 def test_a_planner_that_only_writes_refused_lines_stops_early(monkeypatch):
-    as_brain_host(monkeypatch, "windows")
+    as_brain_host(monkeypatch, "macos")
     seen = []
     planner(monkeypatch, [OPEN_NOTEPAD] * 12, seen)
     sent = []
 
     async def run():
-        async with client("background", platform="windows", target_app="Notepad", capture="app") as (ws, s):
+        async with client("background", platform="macos", target_app="Notepad", capture="app") as (ws, s):
             s.cfg.provider = "openrouter:test/planner"
             s.cfg.max_turns = 12
             await send(ws, "input.text.append", text="open Notepad and type hello")
@@ -55,13 +55,13 @@ def test_a_planner_that_only_writes_refused_lines_stops_early(monkeypatch):
 
 
 def test_a_turn_that_runs_a_line_resets_the_count(monkeypatch):
-    as_brain_host(monkeypatch, "windows")
+    as_brain_host(monkeypatch, "macos")
     seen = []
-    refused = ["press win+r"]
+    refused = ["press cmd+space"]
     planner(monkeypatch, [refused, refused, ["click 10 10"]] + [refused] * 9, seen)
 
     async def run():
-        async with client("background", platform="windows", target_app="Notepad", capture="app") as (ws, s):
+        async with client("background", platform="macos", target_app="Notepad", capture="app") as (ws, s):
             s.cfg.provider = "openrouter:test/planner"
             s.cfg.max_turns = 12
             await send(ws, "input.text.append", text="write a note in Notepad")
