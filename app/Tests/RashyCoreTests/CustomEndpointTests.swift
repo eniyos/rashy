@@ -5,7 +5,8 @@ import Testing
 @Suite struct CustomEndpointTests {
     /// The account the previous build stored in the Keychain for this URL
     /// (SHA-256 of the normalized URL, not a secret).
-    static let gmiAccount = "RASHY_CUSTOM_API_KEY:6326349af393c70aca13d7b8693e5eb68473a3148ed52c3a93a7caa84a83b325"
+    static let gmiAccountDigest = "6326349af393c70aca13d7b8693e5eb68473a3148ed52c3a93a7caa84a83b325"
+    static let gmiAccount = CustomEndpoint.keychainAccountPrefix + gmiAccountDigest
 
     @Test func validatesAndNormalizesTheURLAndModelWithoutChangingTheAPIPath() throws {
         let endpoint = try #require(CustomEndpoint(baseURL: " http://[::1]:8000/api/v1/// ",

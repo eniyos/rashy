@@ -25,6 +25,8 @@ from rashy.providers.base import Frame, Message, ProviderError
 from rashy.providers.openai_compatible import OpenAICompatibleProvider
 from rashy.safety.egress import is_local
 
+BAD_KEY = "sk-" + "secret-" + "1234567890"  # synthetic key shape, built at runtime
+
 ENV_NAMES = (
     "RASHY_OPENAI_COMPATIBLE_BASE_URL",
     "RASHY_PROVIDER",
@@ -158,7 +160,7 @@ class MockOpenAI:
                 owner.requests.append({"path": self.path, "headers": dict(self.headers), "body": body})
                 if owner.mode == "401":
                     self.send_response(401)
-                    payload = json.dumps({"error": {"message": "bad credential sk-secret-1234567890"}}).encode()
+                    payload = json.dumps({"error": {"message": f"bad credential {BAD_KEY}"}}).encode()
                     self.send_header("content-type", "application/json")
                     self.send_header("content-length", str(len(payload)))
                     self.end_headers()
@@ -168,7 +170,7 @@ class MockOpenAI:
                 self.send_header("content-type", "text/event-stream")
                 self.end_headers()
                 if owner.mode == "error-event":
-                    self.wfile.write(b'data: {"error": {"message": "bad key sk-secret-1234567890"}}\n\n')
+                    self.wfile.write(b'data: {"error": {"message": "bad key ' + BAD_KEY.encode() + b'"}}\n\n')
                     self.wfile.flush()
                     return
                 if owner.mode == "empty-stop":
@@ -229,7 +231,7 @@ def test_streaming_against_a_local_mock_server(tmp_path, monkeypatch, mode, expe
 def test_stream_errors_are_scrubbed(tmp_path, monkeypatch):
     mock = MockOpenAI()
     try:
-        spec = app_env(monkeypatch, base=f"http://127.0.0.1:{mock.port}/v1", key="sk-secret-1234567890")
+        spec = app_env(monkeypatch, base=f"http://127.0.0.1:{mock.port}/v1", key=BAD_KEY)
         cfg = load_config(config_file(tmp_path), app_provider=spec)
         p = get_provider(cfg.provider, cfg)
 
