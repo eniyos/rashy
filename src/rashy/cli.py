@@ -127,7 +127,6 @@ def _key_vendor(spec: str) -> str | None:
         "lmstudio",
         "vllm",
         "openai-compatible",
-        "custom",
         "whisper-local",
         "chatgpt",
         "codex",
@@ -1449,7 +1448,7 @@ class _ExactArgs(argparse.ArgumentParser):
 def build_parser() -> argparse.ArgumentParser:
     p = _ExactArgs(
         prog="rashy",
-        description="Voice-and-screen computer-use agent for macOS, Windows and Linux",
+        description="Voice-and-screen computer-use agent for macOS and Windows",
     )
     p.add_argument("--version", action="version", version=f"rashy {__version__}")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -1809,10 +1808,6 @@ def cmd_serve(args):
     from .server import serve
 
     cfg = _config_from_args(args)
-    if split_spec(cfg.provider)[0] == "custom":
-        from .providers import get_provider
-
-        get_provider(cfg.provider, cfg)
     if getattr(args, "runs_dir", None):
         cfg.log_sessions = True
     if getattr(args, "only_named_hosted", False):
@@ -1854,10 +1849,6 @@ def cmd_serve(args):
         f"brain listening on ws://{args.host}:{args.port}/v1/session (provider={cfg.provider} decider={cfg.decider})",
         flush=True,
     )
-    # App sessions persist tasks, reports, failures and playbooks in the same
-    # tasks.sqlite the CLI uses (RASH-57 / Wave 13). Direct Session() and
-    # server.serve() callers in tests stay in memory unless they opt in.
-    cfg.persist_tasks = True
     try:
         asyncio.run(serve(args.host, args.port, cfg))
     except OSError as exc:

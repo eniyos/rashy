@@ -12,47 +12,36 @@ from collections import deque
 from contextlib import AsyncExitStack, contextmanager, suppress
 from dataclasses import asdict, replace
 from io import BytesIO
-from pathlib import Path
 
 from PIL import Image
 
-from .. import __version__, draw, instant
+from .. import draw, instant
 from ..app_notes import AppNotes
 from ..audio import local_speech
 from ..audio.local_speech import LocalSpeechError, is_local
 from ..audio.early import EarlyTranscriber, early_enabled
 from ..audio.stt import AudioTooLong, MissingSTTKey, SpeechOff, make_stt, voice_stays_local
-from ..audio.utterance import clean_transcript, heard_speech, is_stop, strip_wake
+from ..audio.utterance import clean_transcript, heard_speech, is_stop
 from ..brain import BrainConfig
-from ..brain.loop import REFUSED_STUCK, capture_issue_text, no_frames_error
+from ..brain.loop import REFUSED_STUCK
 from ..brain.prompt import BACKGROUND_HINT
 from ..commands import PIXELS
 from ..config import split_spec
 from ..platforms import PLATFORMS, resolve_platform  # `platform` in session.create (platforms.py)
 from ..capture.ring import FrameRing
 from ..clock import SessionClock
-from ..commands import MAX_TYPE_CHARS, Command, parse_line, quote
-from ..open_links import BROWSER_OPEN_CAPABILITY
+from ..commands import MAX_TYPE_CHARS, quote
 from ..decide import Question, get_decider
 from ..providers import get_provider
 from ..redact import error_text, redact
 from ..safety.acting import AgentActing, LockUnavailable
 from ..safety import egress
-from ..safety.gate import SafetyGate, TypedLine, is_typing_field
+from ..safety.gate import TypedLine
 from ..tasks import TaskStore
 from ..tasks.routines import Recording
 from ..elements import ElementStore
 from ..types import Frame
-from .dispatch import (
-    FOCUS_REPORT_LAG_S,
-    DryRunOnly,
-    MissingKey,
-    SessionBrain,
-    WireGate,
-    WireSink,
-    _cmd_serial,
-    scripted,
-)
+from .dispatch import DryRunOnly, MissingKey, SessionBrain, WireGate, WireSink, scripted
 from . import routines
 
 HEADER = struct.Struct(">BdI")
@@ -279,15 +268,7 @@ class Session:
         self._validated_jpeg: tuple[bytes, int, int] | None = None
         # task_ids: the brain's counter, shared by every session (Hub), so an
         # id is never reused after a reconnect (public #1039).
-        # The app's serving process persists tasks, reports, failures and
-        # playbooks in the same tasks.sqlite the CLI uses (schema migrations
-        # are CREATE TABLE IF NOT EXISTS, so older files keep working). Tests
-        # and direct Session() callers stay in memory unless persist_tasks is
-        # set, so they never touch the user's real task database.
-        data_dir = str(getattr(cfg, "data_dir", "") or "").strip()
-        persist = bool(getattr(cfg, "persist_tasks", False) and data_dir)
-        tasks_path = Path(data_dir).expanduser() / "tasks.sqlite" if persist else ":memory:"
-        self.tasks = TaskStore(tasks_path, session=self.id if persist else "", next_id=task_ids)
+        self.tasks = TaskStore(next_id=task_ids)
         self.mode = "dry-run"
         self.modes = {"dry-run"}
         self.consent = False
@@ -319,9 +300,6 @@ class Session:
         # (SessionBrain); a focus report older than that does not count.
         self.focus_moved_t = 0.0
         self.focus_moved_serial = 0
-        # After which command keys last went somewhere that may not be the app
-        # of the last focus report (SessionBrain); typing text keeps the app.
-        self.keys_moved_serial = 0
         self.held = set()
         # Text typed since the last Return, for the whole session: every task,
         # MCP act and Live act gets a fresh gate, and a command typed in one
@@ -359,11 +337,6 @@ class Session:
         # Accessibility access (client.state frames_held). Turns and Live
         # actions wait: the newest frame may be stale.
         self.frames_held: tuple[str, float] | None = None
-        # (reason, brain time it was reported) while the client cannot send
-        # screen frames at all (client.state frames_unavailable): the Mac is
-        # locked, its display is asleep, there is no display, Screen Recording
-        # is off, or capture is stalled. No stale frame is shown, judged or acted on.
-        self.frames_unavailable: tuple[str, float] | None = None
         # A clear report can precede its JPEG. Keep the hold's generation so
         # neither that gap nor a later command can reuse a pre-hold frame.
         self._frame_hold: tuple[str, float] | None = None
@@ -377,10 +350,6 @@ class Session:
         self.app_notes = getattr(cfg, "app_notes", True)  # per-app notes in the prompt
         self.last_error = None
         self.capabilities = set()
-        # The client turns push to talk into text on its own Mac (Apple's
-        # on-device speech; capability "speech.ondevice"): audio never comes
-        # here, so the session reports the voice local and refuses Live.
-        self.speech_on_device = False
         # (t, verb, line) per acknowledged mutating command, newest ACTION_TIMES_KEPT
         # only: the lines hold typed text, and benches read just their own run.
         self.acted: deque[tuple] = deque(maxlen=ACTION_TIMES_KEPT)
@@ -499,7 +468,6 @@ class Session:
             self.display = data["displays"][0]["id"]
         self.displays = {d["id"]: d for d in displays if isinstance(d, dict) and type(d.get("id")) is int}
         self.capabilities = {c for c in data.get("capabilities", []) if isinstance(c, str)}
-        self.speech_on_device = "speech.ondevice" in self.capabilities
         target = data.get("target_app")
         if target is not None and not (isinstance(target, str) and len(target) <= 256 and target.isprintable()):
             raise ValueError("invalid target_app")
@@ -521,22 +489,18 @@ class Session:
         self.platform = platform
         if data.get("app_notes") is False:
             self.app_notes = False
-        speech_local = voice_stays_local(self.cfg) or self.speech_on_device
         await self.emit(
             "session.created",
             session=self.id,
-            brain=f"rashy/{__version__}",
+            brain="rashy/0.2",
             provider=self.cfg.provider,
             decider=self.cfg.decider,
             # The app names every company these send data to in its disclosure,
-            # including for a brain it did not start (public #1250). A client
-            # that transcribes on device ("speech.ondevice") sends no audio
-            # here, so no speech company is named for it.
-            stt="off" if self.speech_on_device and not voice_stays_local(self.cfg) else self.cfg.stt,
-            # Speech-to-text runs on this Mac (whisper-local, or the client's
-            # own on-device speech): the app says "your voice stays on this Mac"
-            # only when its brain reports this.
-            voice_local=speech_local,
+            # including for a brain it did not start (public #1250).
+            stt=self.cfg.stt,
+            # Speech-to-text runs on this Mac (whisper-local): the app says
+            # "your voice stays on this Mac" only when its brain reports this.
+            voice_local=voice_stays_local(self.cfg),
             **({"routines": True} if "routines" in self.capabilities else {}),
             **({"owner_proof": self.owner_proof} if self.owner_proof else {}),
         )
@@ -562,10 +526,6 @@ class Session:
         if not math.isfinite(ts) or ts < 0:
             raise ValueError("invalid timestamp")
         payload = msg[HEADER.size :]
-        if kind == 2 and self.speech_on_device:
-            # Speech is transcribed on the client's Mac before it reaches this
-            # brain: never keep or transcribe audio in this session.
-            return
         if kind == 2 and self.live is not None:
             if len(payload) % 2:
                 raise ValueError("invalid PCM16")
@@ -702,7 +662,7 @@ class Session:
                 text = await self.transcribe(pcm) if heard_speech(pcm, 24000) else ""
             # Speech-to-text writes noise as tags ("[BLANK_AUDIO]", "(coughing)"):
             # those are not a request, so nothing is planned for them.
-            text = strip_wake(clean_transcript(text))
+            text = clean_transcript(text)
             if not text:
                 await self.emit("error", code="audio", message="No speech heard")
                 return
@@ -843,8 +803,9 @@ class Session:
                 ):
                     raise ValueError("unknown routine")
                 if spoken:
-                    if "pointer" in d:
-                        self.request_pointer = _point(d["pointer"])
+                    # The app's on-device transcript of the push to talk this
+                    # brain could not transcribe (`speech_fallback`): handled
+                    # as speech, with the pointer from its input.audio.end.
                     await self.heard(d["text"])
                 else:
                     self.request_pointer = _point(d.get("pointer"))
@@ -857,19 +818,13 @@ class Session:
                     raise ValueError("invalid held keys")
                 # A report without ax_focus means nothing is focused (or the
                 # client cannot tell): never keep an older focus.
-                # Checked first: a malformed hold or capture reason rejects
-                # the whole report, never half of it.
-                held_reason = self._check_frames_held(d.get("frames_held"))
-                unavailable = self._check_frames_unavailable(d.get("frames_unavailable"))
-                self.note_frames_held(held_reason)
-                self.note_frames_unavailable(unavailable)
+                # Checked first: a malformed hold rejects the whole report,
+                # never half of it.
+                self.note_frames_held(d.get("frames_held"))
                 self.state.pop("ax_focus", None)
                 # The same for the front app's bundle id: a report without
                 # it (another app in front in Private mode) is unknown.
                 self.state.pop("frontmost_bundle", None)
-                # Absent frames_unavailable (an older client, or frames can be
-                # sent again) clears it instead of keeping a stale reason.
-                self.state.pop("frames_unavailable", None)
                 self.state.update(d)
                 self.state_t = time.monotonic()
                 if "drive_consent" in d:
@@ -1054,7 +1009,6 @@ class Session:
             app_notes=AppNotes.in_data_dir(cfg.data_dir) if self.app_notes and getattr(cfg, "data_dir", "") else None,
             telemetry=self.telemetry,
             frames_held=lambda: self.frames_held,
-            frames_unavailable=lambda: self.frames_unavailable,
             frame_ready=lambda f: self.frame_hold(f) is None and (self.fresh_after is None or f.t > self.fresh_after),
             config=BrainConfig(
                 dry_run=self.mode == "dry-run",
@@ -1068,7 +1022,6 @@ class Session:
                 guide=guide,
                 platform=self.platform,
                 app_client=not self.local,
-                open_browser=BROWSER_OPEN_CAPABILITY in self.capabilities,
                 background=self.mode == "background",
                 private_drive=self.mode == "drive" and self.capture_mode == "app" and bool(self.target_app),
                 # Drawing is a client feature: only a client that says it
@@ -1140,28 +1093,12 @@ class Session:
             envs = self.cfg.key_envs.get(vendor) or [vendor.upper() + "_API_KEY"]
             raise MissingKey(vendor, envs[0], self.platform)
 
-    def _typing_focus(self):
-        """The client's last reported focus when it is a fresh, positively
-        identified non-secure text input, else None. Instant typing only
-        skips the planner when focus is known to be a typing box; otherwise
-        the planner finds and clicks one (or says honestly there is none)."""
-        focus = self.state.get("ax_focus")
-        if not is_typing_field(focus):
-            return None
-        after = _cmd_serial(focus.get("after_cmd"))
-        if after < getattr(self, "focus_moved_serial", 0) or after > self.serial:
-            return None
-        if not after and self.state_t < getattr(self, "focus_moved_t", 0.0) + FOCUS_REPORT_LAG_S:
-            return None
-        return focus
-
     async def start(self, text, mode=None, provider=None, decider=None, key=None, user=False):
         """user=True only for tasks the user started in the app (typed, spoken,
         re-activated user task): their origin is "user" and the app may
         remember them. Live delegation, MCP clients and model-added tasks are not."""
         self.idle()
-        text = strip_wake(text)
-        if not text:
+        if not text.strip():
             raise ValueError("empty task")
         self.validate_mode(mode or self.mode)
         routine = None
@@ -1180,26 +1117,10 @@ class Session:
             front = self.state.get("frontmost_app")
             app = self.target_app or (front if isinstance(front, str) else None)
             intent = instant.match(
-                text,
-                last_scroll=self.last_scroll,
-                now=self.clock.now(),
-                platform=self.platform,
-                app=app,
-                mode=mode or self.mode,
+                text, last_scroll=self.last_scroll, now=self.clock.now(), platform=self.platform, app=app
             )
             if intent is not None:
-                if intent.kind == "type" and self.state_t and self._typing_focus() is None:
-                    # A reporting client's focus is not a typing box: the
-                    # planner finds and clicks one (or says honestly that none
-                    # is visible). Without any client state yet (replay or a
-                    # synthetic session) the deterministic instant path stays.
-                    # Text the gate's rules already refuse stays instant so it
-                    # is still denied without a model call.
-                    cmd = parse_line("type " + quote(intent.text))
-                    if not isinstance(cmd, Command) or SafetyGate(platform=self.platform).rule_check(cmd) is None:
-                        intent = None
-                if intent is not None:
-                    return self.start_instant(text, intent, mode, decider, user=user)
+                return self.start_instant(text, intent, mode, decider, user=user)
         self.require_key(provider or self.cfg.provider)
         # A scripted planner (fake:demo and friends) replays fixed clicks and
         # keys without looking at the screen: never let them reach a real app.
@@ -1225,59 +1146,21 @@ class Session:
         self.job = asyncio.create_task(self.plan(b, t, routine))
         return self.describe(t)
 
-    @staticmethod
-    def _check_frames_held(reason):
-        if reason is not None and (
-            not isinstance(reason, str) or not reason or len(reason) > 200 or not reason.isprintable()
-        ):
-            raise ValueError("invalid frames_held")
-        return reason
-
-    @staticmethod
-    def _check_frames_unavailable(reason):
-        if reason is not None and (
-            not isinstance(reason, str) or not reason or len(reason) > 200 or not reason.isprintable()
-        ):
-            raise ValueError("invalid frames_unavailable")
-        return reason
-
     def note_frames_held(self, reason):
         """client.state's frames_held: a short reason while the client holds
         frames, absent once they flow again. Frames that arrived before now
         (brain time) may be stale."""
-        reason = self._check_frames_held(reason)
         if reason is None:
             self.frames_held = None
             self.ring.notify()
             return
+        if not isinstance(reason, str) or not reason or len(reason) > 200 or not reason.isprintable():
+            raise ValueError("invalid frames_held")
         if self.frames_held is None:
             self._frame_generation += 1
         self.frames_held = (reason, self.frames_held[1] if self.frames_held else self.clock.now())
         self._frame_hold = self.frames_held
         self.ring.notify()
-
-    def note_frames_unavailable(self, reason):
-        """client.state's frames_unavailable: why the client cannot send screen
-        frames right now, absent once frames can be sent again."""
-        reason = self._check_frames_unavailable(reason)
-        if reason is None:
-            if self.frames_unavailable is not None:
-                self.frames_unavailable = None
-                self.ring.notify()
-            return
-        if self.frames_unavailable is not None and self.frames_unavailable[0] == reason:
-            return
-        since = self.frames_unavailable[1] if self.frames_unavailable else self.clock.now()
-        self.frames_unavailable = (reason, since)
-        self.ring.notify()
-
-    def capture_issue(self):
-        """The client-reported reason it cannot send screen frames, if any."""
-        return self.frames_unavailable[0] if self.frames_unavailable is not None else None
-
-    def capture_issue_message(self):
-        """What the client's capture reason means for the user, or None."""
-        return capture_issue_text(self.capture_issue())
 
     def frame_hold(self, frame=None):
         """A hold includes recovery until a frame accepted after clear arrives.
@@ -1300,10 +1183,6 @@ class Session:
 
     async def fresh(self, *, allow_held=False):
         while True:
-            if self.frames_unavailable is not None:
-                if not allow_held or self.fresh_after is not None:
-                    raise ValueError(self.capture_issue_message())
-                return  # the planner names the reason instead of waiting on an older frame
             if self.frames_held is not None:
                 if allow_held:
                     return  # the planner waits for recovery within frames_held_max_s
@@ -1317,15 +1196,12 @@ class Session:
             if not await self.ring.wait_for(
                 lambda f, after=after, generation=generation: (
                     self.frames_held is not None
-                    or self.frames_unavailable is not None
                     or self._frame_generation != generation
                     or (self.frame_hold(f) is None and (after is None or f.t > after))
                 ),
                 5,
             ):
                 raise ValueError("waiting for a fresh frame")
-            if self.frames_unavailable is not None:
-                raise ValueError(self.capture_issue_message())
             if self._frame_generation != generation and not allow_held:
                 # Any hold during the wait refuses the action, even one
                 # already cleared by now.
@@ -1438,13 +1314,10 @@ class Session:
         "open_scheme_refused": "only HTTP, HTTPS and mailto drafts are supported",
         "open_invalid_url": "check the link or mail address",
         "open_not_found": "no app or folder by that name",
-        "open_browser_unsupported": "opening in a named browser requires an updated Rashy Mac app",
         "off_target_app": "this session only acts in its target app",
         "stale_target": "the screen changed; try again",
         "mode_unavailable": "that mode is not available",
         "guide_mode": "Guide mode never acts; switch to Background or Drive to run it",
-        "background_pointer": "Background mode can't click, drag or scroll at a point; switch to Drive mode and try again",
-        "background_app_hidden": "the app opened in Background is behind another window; switch to Drive mode first",
     }
     # An instant scroll the app accepted, but the screen did not show it.
     SCROLL_NOT_SEEN = {
@@ -1455,7 +1328,7 @@ class Session:
     def start_instant(self, text, intent, mode=None, decider=None, user=False):
         """Run an instant command as a task of its own (src/rashy/instant.py)."""
         self.mode = mode or self.mode
-        t = self.tasks.add(strip_wake(text), activate=True)
+        t = self.tasks.add(text, activate=True)
         if user:
             self.user_tasks.add(t.id)
         if self.telemetry:
@@ -1480,21 +1353,14 @@ class Session:
         status = "stopped"
         try:
             async with asyncio.timeout(self.cfg.max_seconds):
-                # The app already said why it cannot send screen frames (locked
-                # screen, sleeping display, no display, permission off): fail
-                # at once with that reason, not a Screen Recording guess.
-                if (why := self.capture_issue_message()) is not None:
-                    raise instant.InstantError(why)
                 await self.fresh(allow_held=True)
                 b = self.brain(decider=decider, model=NoModel())
                 # Frames held by the app: the newest is from before the hold.
                 if (why := await b._wait_frames()) is not None:
                     raise instant.InstantError(f"Nothing was done: the app stopped sending the screen ({why}).")
                 frame = self.ring.newest() or await self.ring.wait_first()
-                if (why := self.capture_issue_message()) is not None:
-                    raise instant.InstantError(why)
                 if frame is None:
-                    raise instant.InstantError(no_frames_error(self.capture_issue()))
+                    raise instant.InstantError("No screen frame yet: Rashy needs Screen Recording to act.")
                 lines = instant.plan(intent, frame.width, frame.height, self.pointer_px(frame))
                 await self.publish_tasks()
                 await b.raw(lines)
@@ -1519,9 +1385,7 @@ class Session:
                     failed[0].extra.get("error")
                     if failed and failed[0].extra.get("error")
                     else (
-                        "confirmation was not granted"
-                        if failed and failed[0].extra.get("not_confirmed")
-                        else "guide_mode"
+                        "guide_mode"
                         if failed and b.cfg.guide
                         else "blocked by the safety gate"
                         if failed
@@ -1598,15 +1462,12 @@ class Session:
                 log(f"refused live.start: {exc}")
                 await self.emit("live.state", on=False, provider=redact(provider[:256]), error=str(exc))
                 raise LiveStartError(str(exc)) from None
-        if (voice_stays_local(cfg) or self.speech_on_device) and split_spec(spec)[0] != "fake":
+        if voice_stays_local(cfg) and split_spec(spec)[0] != "fake":
             # Live streams the microphone to its model; "voice stays on this
-            # Mac" (stt = whisper-local, or the client's own on-device speech)
-            # rules that out, so refuse in code. A speech model the brain runs
-            # itself does too, with that switch off: name the model then (#1237).
-            if voice_stays_local(cfg):
-                why = f"{cfg.stt} is in use on this Mac" if is_local(cfg.stt) else "Voice stays on this Mac is on"
-            else:
-                why = "Speech recognition is on this Mac"
+            # Mac" (stt = whisper-local) rules that out, so refuse in code.
+            # A speech model the brain runs itself does too, with that switch
+            # off: name the model then (#1237).
+            why = f"{cfg.stt} is in use on this Mac" if is_local(cfg.stt) else "Voice stays on this Mac is on"
             await self.emit(
                 "live.state",
                 on=False,
@@ -1748,9 +1609,6 @@ class Session:
             self.validate_mode(self.mode)
             if self.live is not None and scripted(self.live.backend.name) and not self.scripted_ok(self.mode):
                 return ["denied: " + DryRunOnly.MESSAGE]
-            if (why := self.capture_issue_message()) is not None:
-                # The app cannot send frames now: nothing acts on an older one.
-                return [why]
             if self.frames_held is not None:
                 # The last frame may be stale: nothing acts on it.
                 return [self.held_message()]
@@ -1873,17 +1731,14 @@ class Session:
                 gate=ChangeGate(self.cfg.change_threshold, self.cfg.heartbeat_s),
             ).start()
         if self.local and op in ("act", "decide") and not await self.ring.wait_first():
-            raise ValueError(self.capture_issue_message() or no_frames_error())
-        if op in ("act", "observe", "decide") and (why := self.capture_issue_message()) is not None:
-            # MCP: the app cannot send frames now, so nothing is shown, judged or acted on.
-            raise ValueError(why)
+            raise ValueError("no screen frame")
         if op in ("act", "observe", "decide") and self.frames_held is not None:
             # MCP: the newest frame may be stale, so nothing is shown, judged or acted on.
             raise ValueError(self.held_message())
         match op:
             case "observe":
                 if not await self.ring.wait_first():
-                    raise ValueError(self.capture_issue_message() or no_frames_error())
+                    raise ValueError("no screen frame")
                 await self.fresh()
                 f = self.ring.newest()
                 return dict(

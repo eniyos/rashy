@@ -6,13 +6,11 @@ One command per line; a line is executed as soon as its newline arrives.
     drag X1 Y1 X2 Y2    scroll X Y DX DY                        type "text"
     press KEY[+KEY]     hold KEY | release KEY                  wait MS
     hold mouse [left|right|middle] | release mouse
-    media play|pause|playpause|next|previous   (system media keys, macOS)
     inspect X Y W H     say "short spoken reply"                done "summary"
     task add "..." | task activate ID | task done ID | note "..."
     point "Click the Apply button"   (hand one mouse step to the pointer lane)
     open "Safari" | open "Downloads"  (open or bring forward an app, or open a
                                        folder; the client resolves the name)
-    open "https://example.com" in brave (HTTP(S) in a named browser)
     copy X Y W H        (copy that part of the screenshot to the clipboard as
                          an image; the brain crops the frame, the client only
                          puts the picture on the clipboard)
@@ -42,7 +40,7 @@ from typing import Any, Union
 
 from . import draw
 from .act.keys import MODIFIERS, normalize_key, parse_combo
-from .open_links import BROWSERS, browser_link_error, instant_link, link_error
+from .open_links import link_error
 
 # Every drawing verb (draw.py); the `ink ` prefix takes any of them.
 INK_VERBS = draw.DRAW_VERBS
@@ -67,7 +65,6 @@ VERBS = {
     "open",
     "ink",
     "copy",
-    "media",
 } | INK_VERBS
 VERB_ALIASES = {
     "doubleclick": "double",
@@ -88,8 +85,7 @@ VERB_ALIASES = {
 # Element commands (internal verbs; the wire line is `press #N`, `type #N "..."`,
 # `focus #N`). They act on an accessibility element by its id in the table.
 ELEMENT_VERBS = {"el_press", "el_type", "el_focus"}
-MUTATING = {"click", "double", "drag", "type", "press", "hold", "scroll", "open", "copy", "media"} | ELEMENT_VERBS
-MEDIA_ACTIONS = ("play", "pause", "playpause", "next", "previous")
+MUTATING = {"click", "double", "drag", "type", "press", "hold", "scroll", "open", "copy"} | ELEMENT_VERBS
 POINTER = {"move", "click", "double", "drag", "scroll", "inspect"}
 # Mouse drawing in one turn, enforced by the brain where lines run (not only
 # said in the prompt): at most this many strokes (a `drag` line, or a `hold
@@ -226,7 +222,6 @@ Parsed = Union[Command, Rejected]
 _PREFIX = re.compile(r"^\s*(?:[-*•>]+\s*|\d+[.)]\s+|`+)?")
 _NUM = r"-?\d+(?:\.\d+)?"
 _SMART = str.maketrans({"“": '"', "”": '"', "„": '"', "‘": "'", "’": "'"})
-_OPEN_IN = re.compile(r"""((?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'))\s+in\b(.*)""", re.I)
 
 
 def _unquote(text: str) -> str:
@@ -263,59 +258,13 @@ def _unterminated_quote(text: str) -> bool:
     return True
 
 
-def _normalize_typed_text(text: str) -> str:
-    """Turn curly quotes around the whole typed text into straight delimiters.
-
-    Curly punctuation inside the text (don’t, “quoted”) is what the user asked
-    to type, so it stays as written; only a wrapping pair is syntax.
-    """
-    if not text:
-        return text
-    close = {"“": "”", "‘": "’"}.get(text[0])
-    if close is None:
-        return text
-    quote = '"' if text[0] == "“" else "'"
-    if len(text) >= 2 and text[-1] == close:
-        return quote + text[1:-1] + quote
-    return quote + text[1:]
-
-
-def _smart(line: str) -> str:
-    """Normalize smart quotes as syntax without touching typed text."""
-    m = re.match(r"([A-Za-z_]+)(\b.*)$", line, re.S)
-    if not m or m.group(1).lower() not in {"type", "write"}:
-        return line.translate(_SMART)
-    word, rest = m.group(1), m.group(2)
-    lead = re.match(r"^\s*", rest).group(0)
-    tail = rest[len(lead) :]
-    if tail.startswith(":"):
-        tail = tail[1:]
-        gap = re.match(r"^\s*", tail).group(0)
-        lead += ":" + gap
-        tail = tail[len(gap) :]
-    else:
-        em = _ELEMENT.match(tail)
-        if em:
-            after = em.group(2)
-            gap = re.match(r"^\s*", after).group(0)
-            prefix = f"#{em.group(1)}{gap}"
-            tail = after[len(gap) :]
-            if tail.startswith(":"):
-                tail = tail[1:]
-                gap = re.match(r"^\s*", tail).group(0)
-                prefix += ":" + gap
-                tail = tail[len(gap) :]
-            lead += prefix
-    return word + lead + _normalize_typed_text(tail)
-
-
 def _clean(line: str) -> str:
-    s = line.strip()
+    s = line.translate(_SMART).strip()
     s = _PREFIX.sub("", s, count=1)
     s = s.rstrip("`").strip()
     # click(10, 20) / click 10,20 -> click 10 20
     s = re.sub(r"^([A-Za-z_]+)\((.*)\)\s*;?$", r"\1 \2", s)
-    return _smart(s)
+    return s
 
 
 def _nums(tokens: list[str], n: int) -> list[int] | None:
@@ -465,21 +414,6 @@ def parse_line(
     if verb in INK_VERBS:
         return draw.parse(verb, verb_word, rest, raw, index, in_bounds, (width, height), elements, Command)
 
-    if verb == "open" and (t := _OPEN_IN.fullmatch(rest.removeprefix(":").strip())):
-        browser = t[2].strip().lower()
-        if browser not in BROWSERS:
-            return bad(f"open in needs a supported browser: {', '.join(BROWSERS)}")
-        text = _unquote(t[1])
-        if not (text and len(text) <= MAX_OPEN_CHARS and text.isprintable()):
-            return bad(f"open needs a link (1-{MAX_OPEN_CHARS} printable chars)")
-        text = instant_link(text) or text
-        if error := browser_link_error(text):
-            return bad(error)
-        if len(text) > MAX_OPEN_CHARS:
-            return bad(f"open address exceeds {MAX_OPEN_CHARS} characters")
-        line = f"open {quote(text)} in {browser}"
-        return Command("open", {"text": text, "browser": browser}, line, index, raw if raw != line else None)
-
     if verb in STRING_VERBS:
         quoted = len(rest) >= 2 and rest[0] in "\"'" and rest[-1] == rest[0]
         if not quoted and m.group(1)[0].isupper():
@@ -565,14 +499,6 @@ def parse_line(
         if not in_bounds(v[0], v[1]):
             return bad("copy region starts outside screenshot")
         return Command("copy", {"x": v[0], "y": v[1], "w": v[2], "h": v[3]}, raw, index)
-
-    if verb == "media":
-        action = rest.strip().lower()
-        if action in MEDIA_ACTIONS:
-            return Command("media", {"action": action}, raw, index)
-        if verb_word[0].isupper():
-            return None  # "Media controls ..." is prose, not a command
-        return bad(f"media needs one of: {', '.join(MEDIA_ACTIONS)}")
 
     if verb == "press":
         if not tokens:

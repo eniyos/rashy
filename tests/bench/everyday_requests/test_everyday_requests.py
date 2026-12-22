@@ -91,11 +91,7 @@ async def run_case(case: Case, monkeypatch, timeout: float = 20.0) -> tuple[Fake
         at = now()
         await ws.send(HEADER.pack(1, at, seq) + mac.jpeg())
         await _send(ws, "media.frame.meta", seq=seq, display=7, captured=at)
-        state = dict(held=[], frontmost_app=mac.front)
-        focus = mac.ax_focus()
-        if focus is not None:
-            state["ax_focus"] = focus
-        await _send(ws, "client.state", **state)
+        await _send(ws, "client.state", held=[], frontmost_app=mac.front)
 
     with socket_dir() as tmp:
         async with ws_connection(hub.websocket, tmp + "/ws") as ws:
@@ -119,22 +115,13 @@ async def run_case(case: Case, monkeypatch, timeout: float = 20.0) -> tuple[Fake
                 nonlocal state
                 while s.job is None:
                     await asyncio.sleep(0.01)
-                quiet = 0.0
                 while True:
                     try:
                         raw = await asyncio.wait_for(ws.recv(), 0.05)
                     except TimeoutError:
                         if s.job.done():
-                            # The job can end a moment before the last
-                            # task.updated of the run reaches this socket
-                            # (a slow runner was seen to exit first and read
-                            # the task as still active). Keep reading until
-                            # the wire has been quiet, not until the job is.
-                            quiet += 0.05
-                            if quiet >= 0.4:
-                                return
+                            return
                         continue
-                    quiet = 0.0
                     if isinstance(raw, bytes):
                         continue
                     event = json.loads(raw)

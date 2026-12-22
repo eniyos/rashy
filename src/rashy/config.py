@@ -31,7 +31,6 @@ DEFAULT_KEY_ENVS: dict[str, list[str]] = {
     "deepseek": ["DEEPSEEK_API_KEY"],
     "vercel": ["AI_GATEWAY_API_KEY"],
     "openai-compatible": ["OPENAI_COMPATIBLE_API_KEY"],
-    "custom": ["RASHY_CUSTOM_API_KEY"],
     # Optional Bearer key for authenticated Ollama-compatible gateways (stock
     # local Ollama runs without one; public #1276, #1283). Only Ollama's own
     # variable: a key meant for another OpenAI-compatible server never goes
@@ -169,9 +168,6 @@ def check_base_url(vendor: str, url: str) -> None:
         raise ValueError(f"base URL for {vendor!r} must not contain credentials")
     if parts.scheme not in ("http", "https") or not host:
         raise ValueError(f"base URL for {vendor!r} must be an http:// or https:// URL")
-    if vendor == "custom":
-        if any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in url) or any(ch in url for ch in "\\?#"):
-            raise ConfigError("base URL for 'custom' must not contain whitespace, backslashes, a query, or a fragment")
     cleartext_ok = os.environ.get("RASHY_ALLOW_CLEARTEXT_BASE_URL") == "1"
     if parts.scheme == "http" and not _is_loopback(host) and not cleartext_ok:
         raise ValueError(
@@ -328,15 +324,8 @@ class Config:
 
     def base_url(self, vendor: str) -> str:
         url = self.base_url_unchecked(vendor)
-        if vendor == "custom" and not url:
-            raise ConfigError("custom provider needs a base URL: set RASHY_CUSTOM_BASE_URL or [base_urls] custom")
         if url:
-            try:
-                check_base_url(vendor, url)
-            except ValueError as exc:
-                if vendor == "custom":
-                    raise ConfigError(str(exc)) from None
-                raise
+            check_base_url(vendor, url)
         return url
 
     def base_url_unchecked(self, vendor: str) -> str:
@@ -344,8 +333,7 @@ class Config:
         stricter check of their own (whisper-local: loopback only, in
         audio/stt.loopback_url)."""
         env = os.environ.get(f"RASHY_{vendor.upper().replace('-', '_')}_BASE_URL")
-        url = env or self.base_urls.get(vendor) or ""
-        return (url.strip() if vendor == "custom" else url).rstrip("/")
+        return (env or self.base_urls.get(vendor) or "").rstrip("/")
 
     def ollama_think(self, model: str) -> bool:
         """True when config keeps Ollama thinking on for `model`."""
@@ -536,9 +524,6 @@ def _app_provider(cfg: Config, app: str, user_named: bool) -> None:
     On another service the app's choice stays: the app told the user which
     company gets the screen, and that company must not change behind it.
     Through OpenRouter or Vercel the service is the model's company."""
-    if split_spec(app)[0] == "custom":
-        cfg.provider = app
-        return
     if user_named and _service(cfg.provider) == _service(app):
         if cfg.provider != app:
             cfg.provider_note = f"planner {cfg.provider} from your config file or environment, not the app's {app}"

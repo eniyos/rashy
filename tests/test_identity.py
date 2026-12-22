@@ -9,7 +9,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-import rashy
 from rashy import cli
 from rashy.identity import BUNDLE_ID, FIXTURE_BUNDLE_ID
 from rashy.providers import _http
@@ -91,5 +90,5 @@ def test_no_source_hardcodes_the_bundle_identifier():
     assert offenders == [], offenders
 
 
-def test_provider_user_agent_follows_the_package_version():
-    assert _http.USER_AGENT == f"rashy/{rashy.__version__}"
+def test_provider_user_agent_is_the_brand_literal():
+    assert _http.USER_AGENT == "rashy/0.1"

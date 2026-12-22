@@ -3,7 +3,6 @@ server that speaks /v1/chat/completions. OpenRouter subclasses this."""
 
 from __future__ import annotations
 
-import os
 from typing import AsyncIterator, Sequence
 from urllib.parse import urlsplit
 
@@ -95,47 +94,29 @@ class OpenAICompatibleProvider:
         if not self.base_url:
             raise ProviderError(f"no base URL for {self.vendor}")
         self.timing = StreamTiming()
-        url = f"{self.base_url}/chat/completions"
-        headers = self.headers()
-        payload = self.payload(messages, images, max_tokens)
-        # Some gateways (GMI serving with openai/gpt-6-luna, live QA pass 4)
-        # finish a stream normally with finish_reason "stop" and billed
-        # completion tokens but no content delta: the model answered and the
-        # stream dropped its text. Nothing was yielded, so no line ran yet;
-        # the same request is sent once more, bounded to one retry.
-        for attempt in range(2):
-            saw_text = False
-            finished = False
-            async for ev in sse_json(
-                url,
-                headers=headers,
-                payload=payload,
-                timing=self.timing,
-                base_url=self.base_url,
-                model_spec=self.name,
-            ):
-                if "error" in ev:
-                    err = ev["error"]
-                    msg = err.get("message", "") if isinstance(err, dict) else str(err)
-                    raise ProviderError(f"{self.vendor} error: {redact_provider_text(msg)[:200]}")
-                for choice in ev.get("choices") or []:
-                    text = (choice.get("delta") or {}).get("content")
-                    if text:
-                        if not isinstance(text, str) or text.strip():
-                            saw_text = True
-                        self.timing.mark_token()
-                        yield text
-                    reason = choice.get("finish_reason")
-                    if reason == "length":
-                        self.timing.truncated = True
-                    elif reason == "stop":
-                        finished = True
-                usage = ev.get("usage")
-                if usage:
-                    self.timing.input_tokens = usage.get("prompt_tokens")
-                    self.timing.output_tokens = usage.get("completion_tokens")
-            if saw_text or attempt == 1 or not finished or (self.timing.output_tokens or 0) <= 0:
-                break
+        async for ev in sse_json(
+            f"{self.base_url}/chat/completions",
+            headers=self.headers(),
+            payload=self.payload(messages, images, max_tokens),
+            timing=self.timing,
+            base_url=self.base_url,
+            model_spec=self.name,
+        ):
+            if "error" in ev:
+                err = ev["error"]
+                msg = err.get("message", "") if isinstance(err, dict) else str(err)
+                raise ProviderError(f"{self.vendor} error: {redact_provider_text(msg)[:200]}")
+            for choice in ev.get("choices") or []:
+                text = (choice.get("delta") or {}).get("content")
+                if text:
+                    self.timing.mark_token()
+                    yield text
+                if choice.get("finish_reason") == "length":
+                    self.timing.truncated = True
+            usage = ev.get("usage")
+            if usage:
+                self.timing.input_tokens = usage.get("prompt_tokens")
+                self.timing.output_tokens = usage.get("completion_tokens")
         self.timing.mark_done()
 
 
@@ -151,16 +132,12 @@ def is_ollama(vendor: str, base_url: str) -> bool:
 
 
 def create(model: str, config, vendor: str = "openai-compatible") -> OpenAICompatibleProvider:
-    key_vendor = vendor if vendor == "custom" or vendor in config.key_envs else "openai-compatible"
+    key_vendor = vendor if vendor in config.key_envs else "openai-compatible"
     base_url = config.base_url(vendor)
-    if vendor == "custom" and "RASHY_APP_KEYS" in os.environ:
-        key = os.environ.get("RASHY_CUSTOM_API_KEY")
-    else:
-        key = config.api_key(key_vendor)
     think_off = is_ollama(vendor, base_url) and not config.ollama_think(model)
     return OpenAICompatibleProvider(
         model,
-        key,
+        config.api_key(key_vendor),
         base_url,
         vendor=vendor,
         think_off=think_off,

@@ -1,12 +1,9 @@
 """Release-lead checks for `open` links (#134, public #543).
 
-Only http, https, mailto and the three messaging deep-link schemes added in
-Wave 12 (tg://resolve?domain=<user>, sms:<phone>, imessage://<phone|email>)
-may be opened, each in its one strict documented shape. file, javascript,
-data, tel, facetime, custom app schemes and anything that would start a
-program are refused before a line reaches a client, by the parser and by the
-instant path. Opening a mail draft or a messaging composer is fine; sending
-still asks.
+Only http, https and mailto may be opened. file, javascript, data, custom
+app schemes and anything that would start a program are refused before a
+line reaches a client, by the parser and by the instant path. Opening a mail
+draft is fine; sending it still asks.
 """
 
 import asyncio
@@ -64,19 +61,6 @@ MUST_DENY_INVALID = [
     "mailto:a@example.org?subject=x%0D%0ABcc:b@example.org",
     "mailto:a@example.org,b@example.org",
     "mailto:a@example.org#fragment",
-    "tg://resolve?domain=abc",
-    "tg://resolve?domain=bad-name",
-    "tg://resolve?domain=durov&start=1",
-    "tg://join?invite=abc",
-    "TG://resolve?domain=durov",
-    "sms:12345",
-    "sms:+1234567890123456",
-    "sms:+1 555 123 4567",
-    "sms:+15551234567?body=hi",
-    "imessage://",
-    "imessage://12345",
-    "imessage://bad address@example.com",
-    "imessage://user@",
 ]
 
 MUST_ALLOW = [
@@ -85,11 +69,6 @@ MUST_ALLOW = [
     "HTTPS://Example.org/a#top",
     "mailto:a@example.org",
     "mailto:a@example.org?subject=Hello%20there&body=See%20you%20at%205",
-    "https://wa.me/919876543210?text=hello+there",
-    "tg://resolve?domain=durov",
-    "sms:+15551234567",
-    "imessage://+15551234567",
-    "imessage://alice@example.com",
 ]
 
 
