@@ -5,7 +5,6 @@ import asyncio
 import json
 import socket
 import statistics
-import sys
 import time
 from contextlib import asynccontextmanager
 from io import BytesIO
@@ -81,7 +80,7 @@ from ws_test_server import APP_OWNER_TOKEN, owner_fields, socket_dir, ws_connect
     ],
 )
 def test_grammar_matches(text, kind, extra):
-    m = instant.match(text, platform="macos")  # cmd zoom; ctrl off macOS (test_platform.py)
+    m = instant.match(text, platform="macos")  # cmd zoom
     assert m is not None and m.kind == kind
     for k, v in extra.items():
         assert getattr(m, k) == v
@@ -203,21 +202,19 @@ def test_plan_lines_parse_and_pass_through_the_gate():
     assert instant.plan(instant.match("scroll up"), 640, 400, (5, 6)) == ["scroll 5 6 0 -360"]
 
 
-@pytest.mark.parametrize("platform", ["macos", "windows"])
-def test_open_is_a_gated_command(monkeypatch, platform):
-    # The client's own platform, with its brain on the same machine.
-    as_brain_host(monkeypatch, platform)
-    gate = SafetyGate(platform=platform)
+def test_open_is_a_gated_command(monkeypatch):
+    as_brain_host(monkeypatch, "macos")
+    gate = SafetyGate(platform="macos")
     cmd = parse_line('open "Safari"')
     assert isinstance(cmd, Command) and cmd.verb == "open" and cmd.args["text"] == "Safari"
     assert isinstance(parse_line('open ""'), Rejected)
     assert gate.needs_risk_check(cmd)
     # Scrolls and the tab and zoom combos are navigation: no risk call.
     for text in ["scroll down", "next tab", "previous tab", "zoom in", "zoom out"]:
-        line = instant.plan(instant.match(text, platform=platform), 640, 400)[0]
+        line = instant.plan(instant.match(text, platform="macos"), 640, 400)[0]
         assert not gate.needs_risk_check(parse_line(line, width=640, height=400)), line
     # Dangerous text typed instantly is still denied by the gate's rules.
-    typed = instant.plan(instant.match('type "sudo rm -rf /"', platform=platform), 10, 10)[0]
+    typed = instant.plan(instant.match('type "sudo rm -rf /"', platform="macos"), 10, 10)[0]
     assert asyncio.run(gate.check(parse_line(typed))).action == "deny"
 
 
@@ -256,30 +253,16 @@ async def until(ws, kind, **fields):
 
 
 class NoNetwork:
-    """Fails and counts any attempt to reach the network (unix sockets pass).
-
-    On Windows only, a connection to a socket this process listens on passes
-    too: it never leaves the process, asyncio builds its self-pipe that way
-    there, and the test server listens on loopback TCP (ws_test_server).
-    The Windows proactor connects with ConnectEx, not socket.connect, so there
-    an asyncio connection to an IP literal is not seen by this guard."""
+    """Fails and counts any attempt to reach the network (unix sockets pass)."""
 
     def __init__(self, monkeypatch):
         self.calls = []
         real_connect = socket.socket.connect
         real_connect_ex = socket.socket.connect_ex
-        real_listen = socket.socket.listen
-        listening = set()
         me = self
 
-        def listen(sock, *args):
-            result = real_listen(sock, *args)
-            if sock.family in (socket.AF_INET, socket.AF_INET6):
-                listening.add(sock.getsockname()[:2])
-            return result
-
         def leaves_process(sock, address):
-            return sock.family in (socket.AF_INET, socket.AF_INET6) and tuple(address[:2]) not in listening
+            return sock.family in (socket.AF_INET, socket.AF_INET6)
 
         def connect(sock, address):
             if leaves_process(sock, address):
@@ -301,8 +284,6 @@ class NoNetwork:
             me.calls.append(("model", args[:1]))
             raise AssertionError("a model was built")
 
-        if sys.platform == "win32":
-            monkeypatch.setattr(socket.socket, "listen", listen)
         monkeypatch.setattr(socket.socket, "connect", connect)
         monkeypatch.setattr(socket.socket, "connect_ex", connect_ex)
         monkeypatch.setattr(socket, "getaddrinfo", getaddrinfo)
@@ -348,26 +329,6 @@ async def ack(ws, c, ok=True, error=None):
     if error:
         r["error"] = error
     await send(ws, "computer.command.results", results=[r])
-
-
-@pytest.mark.parametrize("platform", ["win32", "darwin"])
-def test_no_network_passes_only_this_process_listeners_and_only_on_windows(monkeypatch, platform):
-    monkeypatch.setattr(sys, "platform", platform)
-    net = NoNetwork(monkeypatch)
-    with socket.socket() as server:
-        server.bind(("127.0.0.1", 0))
-        server.listen()
-        own = server.getsockname()
-        blocked = [("127.0.0.1", 9), ("127.0.0.2", own[1])]  # a local model server; same port, other host
-        if platform == "win32":
-            with socket.socket() as inside:
-                inside.connect(own)
-        else:
-            blocked.insert(0, own)  # macOS and Linux stay as strict as before
-        for address in blocked:
-            with socket.socket() as outside, pytest.raises(AssertionError, match="network call"):
-                outside.connect(address)
-    assert net.calls == [("connect", a) for a in blocked]
 
 
 def test_done_check_scroll_down_text_to_posted_event_under_50_ms_no_network(monkeypatch):

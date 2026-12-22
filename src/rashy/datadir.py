@@ -15,7 +15,6 @@ import os
 import re
 import sqlite3
 import stat
-import sys
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -69,8 +68,6 @@ def _privacy(folder: Path) -> tuple[str, str]:
         info = folder.stat()
     except OSError:
         return "missing", "not created yet"
-    if sys.platform == "win32":
-        return "private", "your user profile's access rules apply"
     if info.st_uid != os.getuid():
         return "shared", f"owned by user {info.st_uid}, not you"
     if info.st_mode & 0o077:

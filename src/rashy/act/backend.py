@@ -2,18 +2,10 @@
 
 from __future__ import annotations
 
-import sys
-
-from .quartz import DryRunBackend
+from .quartz import DryRunBackend, QuartzBackend
 
 
 def live_backend():
-    if sys.platform == "win32":
-        from .windows import WindowsBackend
-
-        return WindowsBackend()
-    from .quartz import QuartzBackend
-
     return QuartzBackend()
 
 

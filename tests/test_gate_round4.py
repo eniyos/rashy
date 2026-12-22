@@ -6,7 +6,7 @@ N1 A Tab typed on one line, then Space, Return or spaced text on the next,
    pressed the next control: the planned focus stayed on the field.
 N2 A run that ended with the mouse held let go wherever the pointer was.
 N3 after_cmd was not capped at the commands the session sent.
-Rust clients report text fields as "field": a click on one left focus unknown.
+Clients report text fields as "field": a click on one left focus unknown.
 "orders" alone asked on every Orders nav link.
 "SUBMİT" (Turkish dotted İ) stopped matching once text was casefolded.
 """
@@ -36,7 +36,7 @@ def test_a_typed_tab_then_a_press_asks(monkeypatch, script, asked_line):
 
 
 def test_a_typed_tab_then_return_in_the_next_turn_asks_with_no_focus_report(monkeypatch):
-    # The Rust clients never send a focus report.
+    # Older clients never send a focus report.
     ran, asked = run(
         monkeypatch, [SEARCH, DELETE], ['type #3 "Jev\\t"\n', 'press return\ndone "x"\n'], step_done=0.0, delay_s=0.05
     )
@@ -98,7 +98,7 @@ def test_a_report_naming_no_command_yet_counts(monkeypatch):
     assert asked == [] and "press return" in ran
 
 
-# ------------------------------------------------ Rust text fields
+# ------------------------------------------------ text fields
 @pytest.mark.parametrize("role", ["field", "combobox"])
 def test_a_click_on_a_rust_text_field_names_the_focus(monkeypatch, role):
     # A browser's address bar (its exact name): its Return loads, and the

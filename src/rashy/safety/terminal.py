@@ -11,9 +11,6 @@ from __future__ import annotations
 
 import sys
 
-# A held key repeats; never spin forever draining the Windows console.
-_MAX_DRAIN = 65536
-
 
 def discard_typeahead(stream=None) -> None:
     """Discard the keys waiting in the terminal input buffer of `stream`
@@ -23,14 +20,6 @@ def discard_typeahead(stream=None) -> None:
     stream = sys.stdin if stream is None else stream
     if stream is None or not stream.isatty():
         return
-    if sys.platform == "win32":
-        import msvcrt
-
-        for _ in range(_MAX_DRAIN):
-            if not msvcrt.kbhit():
-                return
-            msvcrt.getwch()
-        raise OSError("console input kept arriving while discarding it")
     import termios
 
     termios.tcflush(stream.fileno(), termios.TCIFLUSH)

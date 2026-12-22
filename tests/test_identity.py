@@ -73,11 +73,10 @@ def test_no_source_hardcodes_the_bundle_identifier():
     generated = {
         ROOT / "src" / "rashy" / "identity.py",
         ROOT / "app" / "Sources" / "RashyCore" / "Identity.swift",
-        ROOT / "clients" / "linux" / "src" / "identity.rs",
     }
     allowed = generated | {ROOT / "tests" / "test_identity.py", ROOT / "identity.json"}
     offenders = []
-    for folder in ("app", "src", "clients/linux/src", "tests"):
+    for folder in ("app", "src", "tests"):
         for path in (ROOT / folder).rglob("*"):
             if not path.is_file() or path in allowed:
                 continue

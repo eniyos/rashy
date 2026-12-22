@@ -11,6 +11,10 @@ import Foundation
 ///     press #N | click #N    type #N "text"    focus #N   (element N of the
 ///                                                         ax.elements table)
 ///     open "Safari" | open "Downloads"   (open an app or a folder, see OpenTarget)
+///     window move X Y | window resize W H | window maximize | window close
+///                                         (macOS key window control; X Y and
+///                                          W H are screenshot pixels, see
+///                                          WindowControl)
 ///     point X Y ["label"] | point #N ["label"]           (show, never act)
 ///     circle X Y R    arrow X1 Y1 X2 Y2    highlight X Y W H    clear
 ///     box, ellipse, line, stroke, step, label, card, text, pen, marker,
@@ -50,6 +54,13 @@ public enum Command: Equatable, Sendable {
     /// Open (or bring forward) an app, or open a folder, by name. No OS events,
     /// but it acts: refused in Guide.
     case open(target: String)
+    /// macOS window control for the frontmost/target app's key window: X Y
+    /// and W H are screenshot pixels converted through the frame mapping to
+    /// Quartz points (see WindowControl). Mutating; refused in Guide.
+    case windowMove(x: Int, y: Int)
+    case windowResize(w: Int, h: Int)
+    case windowMaximize
+    case windowClose
     /// Copy that part of the screenshot to the clipboard as a picture. The
     /// brain cuts it from the frame and sends it with the command; the client
     /// only writes the clipboard. No OS events, but it acts: refused in Guide.
@@ -112,6 +123,7 @@ public enum Command: Equatable, Sendable {
         case .typeElement: return "type"
         case .focusElement: return "focus"
         case .open: return "open"
+        case .windowMove, .windowResize, .windowMaximize, .windowClose: return "window"
         case .copyRegion: return "copy"
         case .pointAt, .pointElement: return "point"
         case .draw(let d): return d.shape.rawValue
@@ -120,7 +132,7 @@ public enum Command: Equatable, Sendable {
     }
 
     /// Commands that change the outside world.
-    public var isMutating: Bool { ["click", "double", "drag", "type", "press", "hold", "scroll", "focus", "open", "copy"].contains(verb) }
+    public var isMutating: Bool { ["click", "double", "drag", "type", "press", "hold", "scroll", "focus", "open", "window", "copy"].contains(verb) }
 
     /// The screenshot point a pointer command acts on (first point for drag).
     public var point: (x: Int, y: Int)? {
@@ -152,7 +164,7 @@ public enum CommandParser {
     static let inkVerbs: Set<String> = DrawParser.verbs
     static let verbs: Set<String> = Set([
         "move", "click", "double", "drag", "scroll", "type", "press", "hold", "release",
-        "wait", "inspect", "say", "done", "task", "note", "focus", "open", "point", "ink", "copy",
+        "wait", "inspect", "say", "done", "task", "note", "focus", "open", "window", "point", "ink", "copy",
     ]).union(inkVerbs)
     public static let maxElementID = 100_000
     public static let maxOpenChars = 200
@@ -368,6 +380,8 @@ public enum CommandParser {
             guard let v = nums(tokens, 1) else { return bad("wait needs MS") }
             if !(0...maxWaitMs).contains(v[0]) { return bad("wait must be 0-\(maxWaitMs) ms") }
             return ok(.wait(ms: v[0]))
+        case "window":
+            return window(verbWord: verbWord, tokens: tokens, ok: ok, bad: bad, inBounds: inBounds, width: width, height: height)
         case "task":
             let parts = rest.split(separator: " ", maxSplits: 1).map(String.init)
             let sub = parts.first?.lowercased() ?? ""
@@ -391,6 +405,42 @@ public enum CommandParser {
 }
 
 extension CommandParser {
+    /// `window move X Y | window resize W H | window maximize | window close`.
+    /// X Y are inside the screenshot when its size is known; W H are positive
+    /// and no larger than the screenshot. Capitalised prose that lacks the
+    /// arguments is ignored like other verbs.
+    static func window(verbWord: String, tokens: [String], ok: (Command) -> ParsedLine, bad: (String) -> ParsedLine,
+                       inBounds: (Int, Int) -> Bool, width: Int?, height: Int?) -> ParsedLine?
+    {
+        let proseLike = verbWord.first?.isUppercase == true
+        guard let first = tokens.first else {
+            return proseLike ? nil : bad("window needs move X Y, resize W H, maximize or close")
+        }
+        let op = first.lowercased()
+        guard ["move", "resize", "maximize", "close"].contains(op) else {
+            return proseLike ? nil : bad("window needs move X Y, resize W H, maximize or close")
+        }
+        let rest = Array(tokens.dropFirst())
+        let hasNumber = rest.contains { $0.range(of: #"^-?\d"#, options: .regularExpression) != nil }
+        func wrongArgs(_ msg: String) -> ParsedLine? { proseLike && !hasNumber ? nil : bad(msg) }
+        switch op {
+        case "move":
+            guard rest.count == 2, let xy = nums(rest, 2) else { return wrongArgs("window move needs X Y") }
+            if !inBounds(xy[0], xy[1]) { return bad("point \(xy[0]),\(xy[1]) outside screenshot") }
+            return ok(.windowMove(x: xy[0], y: xy[1]))
+        case "resize":
+            guard rest.count == 2, let wh = nums(rest, 2) else { return wrongArgs("window resize needs W H") }
+            if wh[0] <= 0 || wh[1] <= 0 { return bad("window resize needs positive W H") }
+            if let w = width, let h = height, wh[0] > w || wh[1] > h {
+                return bad("window resize \(wh[0]),\(wh[1]) outside screenshot")
+            }
+            return ok(.windowResize(w: wh[0], h: wh[1]))
+        default:
+            if !rest.isEmpty { return bad("window \(op) takes no arguments") }
+            return ok(op == "maximize" ? .windowMaximize : .windowClose)
+        }
+    }
+
     /// An optional quoted label after a point (mirror of `_label`): "" when
     /// absent, nil when the tail is not one short quoted string.
     static func label(_ raw: String) -> String? {

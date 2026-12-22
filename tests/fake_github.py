@@ -28,8 +28,6 @@ from rashy.update import FEED_REPO as REPO  # the one place the feed repo is nam
 MANIFEST = "rashy-update.json"
 NAMES = {
     "macos-arm64": "Rashy-macOS.dmg",
-    "windows-x64": "Rashy-windows-x64.msi",
-    "linux-x86_64": "Rashy-linux-x86_64.AppImage",
 }
 
 
@@ -67,8 +65,6 @@ def manifest_for(version: str, files: dict[str, bytes], team_id: str | None = No
         a = {"name": NAMES[plat], "sha256": hashlib.sha256(data).hexdigest(), "size": len(data)}
         if plat == "macos-arm64":
             a["team_id"] = team_id
-        if plat == "windows-x64":
-            a["publisher"] = None
         assets[plat] = a
     return {
         "schema": 1,
