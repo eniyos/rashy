@@ -37,7 +37,7 @@ fail() { printf '\nerror: %s\n' "$1" >&2; exit 1; }
 START=$(date +%s)
 
 [ "$(uname -s)" = Darwin ] || fail "the DMG is built on macOS"
-[ "$(uname -m)" = arm64 ] || fail "the bundled runtime is Apple silicon only for now; build on an Apple silicon Mac"
+[ "$(uname -m)" = arm64 ] || fail "the bundled runtime is Apple silicon only; build on an Apple silicon Mac"
 command -v swift >/dev/null 2>&1 || fail "Swift is missing on this build machine: xcode-select --install"
 
 pick_python() {
@@ -131,6 +131,9 @@ hdiutil verify -quiet "$DMG"
 END=$(date +%s)
 SIZE=$(du -h "$DMG" | cut -f1 | tr -d ' ')
 step "Built $DMG ($SIZE) in $((END - START)) s"
+APP_VERSION="$(plutil -extract CFBundleShortVersionString raw -o - "$APP/Contents/Info.plist")"
+BRAIN_COMMIT="$(plutil -extract rashy.commit raw -o - "$APP/Contents/Resources/brain/manifest.json")"
+echo "    Rashy $APP_VERSION, brain commit $BRAIN_COMMIT"
 cat "$DIST/SHA256SUMS"
 case "$MODE" in
   notarize) echo "    Developer ID signed, notarized and stapled (app and DMG)." ;;

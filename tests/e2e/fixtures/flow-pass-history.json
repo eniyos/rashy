@@ -1,0 +1,74 @@
+[
+  {
+    "id": "TEST-TASK-1",
+    "run": "s_test/1",
+    "title": "Send a message to Amma in SafeChat",
+    "state": "done",
+    "mode": "drive",
+    "started": 819700000.0,
+    "ended": 819700042.5,
+    "notes": [],
+    "steps": [
+      {
+        "id": "c_000000000001",
+        "line": "open \"SafeChat\"",
+        "text": "Opened SafeChat",
+        "status": "done",
+        "ok": true,
+        "via": "open",
+        "think": 500.0,
+        "send": 2800.0,
+        "see": 18.2,
+        "act": 42.0
+      },
+      {
+        "id": "c_000000000002",
+        "line": "click #1",
+        "text": "Clicked",
+        "status": "done",
+        "ok": true,
+        "via": "ax",
+        "think": 1200.0,
+        "send": 4100.0,
+        "see": 2.1,
+        "act": 31.5
+      },
+      {
+        "id": "c_000000000003",
+        "line": "type \"Hello Amma, this is Rashy's safe test.\"",
+        "text": "Typed \"Hello Amma, this is Rashy's safe test.\"",
+        "status": "done",
+        "ok": true,
+        "via": "hid-events",
+        "think": 900.0,
+        "send": 3600.0,
+        "see": 1.8,
+        "act": 55.0
+      },
+      {
+        "id": "c_000000000004",
+        "line": "click #4",
+        "text": "Clicked",
+        "status": "done",
+        "ok": true,
+        "via": "ax",
+        "think": 1100.0,
+        "send": 3900.0,
+        "see": 2.0,
+        "act": 28.4
+      },
+      {
+        "id": "c_000000000005",
+        "line": "window close",
+        "text": "Closed the window",
+        "status": "done",
+        "ok": true,
+        "via": "ax",
+        "think": 700.0,
+        "send": 2500.0,
+        "see": 2.4,
+        "act": 22.0
+      }
+    ]
+  }
+]

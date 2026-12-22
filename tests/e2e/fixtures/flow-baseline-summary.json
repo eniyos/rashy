@@ -1,0 +1,13 @@
+{
+  "target": "SafeChat",
+  "recipient": "Amma",
+  "pass": true,
+  "medians_ms": {
+    "think": 1608.8,
+    "send": 5227.8,
+    "see": 20.3,
+    "act": 121.7,
+    "model_total": 6836.6,
+    "step_total": 6978.6
+  }
+}

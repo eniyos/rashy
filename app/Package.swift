@@ -49,6 +49,7 @@ let package = Package(
         .executable(name: "RashyApp", targets: ["RashyApp"]),
         .executable(name: "rashy-client", targets: ["rashy-client"]),
         .executable(name: "FixtureApp", targets: ["FixtureApp"]),
+        .executable(name: "SafeChat", targets: ["SafeChat"]),
     ],
     targets: [
         // Pure Foundation: protocol, parser, mapping, event planning, kill switch.
@@ -78,7 +79,8 @@ let package = Package(
             linkerSettings: [.linkedFramework("Carbon"), .linkedFramework("Security")]
         ),
         .executableTarget(name: "rashy-client", dependencies: ["RashyCore", "RashyClient"], swiftSettings: v5),
-        .executableTarget(name: "FixtureApp", swiftSettings: v5),
+        .executableTarget(name: "FixtureApp", exclude: ["SafeChat"], swiftSettings: v5),
+        .executableTarget(name: "SafeChat", path: "Sources/FixtureApp/SafeChat", swiftSettings: v5),
         .testTarget(name: "RashyAppTests", dependencies: ["RashyApp"], swiftSettings: testSwift, linkerSettings: testLink),
         .testTarget(name: "RashyCoreTests", dependencies: ["RashyCore"], swiftSettings: testSwift, linkerSettings: testLink),
         .testTarget(
