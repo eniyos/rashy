@@ -142,22 +142,11 @@ def test_return_in_a_search_field_still_runs(monkeypatch):
         ("macos", "cmd+return"),
         ("macos", "cmd+enter"),
         ("macos", "cmd+shift+d"),
-        ("windows", "ctrl+return"),
-        ("windows", "ctrl+enter"),
-        ("windows", "alt+s"),
     ],
 )
 def test_send_shortcuts_ask(monkeypatch, platform, combo):
     ran, asked = run(monkeypatch, [FIELD], f'press {combo}\ndone "sent"\n', platform=platform)
     assert len(asked) == 1 and not any(line.startswith("press") for line in ran)
-
-
-def test_windows_send_shortcuts_confirm_by_rule(monkeypatch):
-    as_brain_host(monkeypatch, "windows")
-    gate = SafetyGate(FakeDecider({"risk": 0}), platform="windows")
-    for combo in ("ctrl+enter", "alt+s"):
-        v = asyncio.run(gate.check(parse_line(f"press {combo}")))
-        assert v.action == "confirm" and v.reason.startswith("sends:"), combo
 
 
 # ------------------------------------------------ 3. Second-step dialogs

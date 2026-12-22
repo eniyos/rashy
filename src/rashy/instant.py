@@ -5,11 +5,10 @@
     scroll down a [full] page | page down | scroll up 2 pages | half a page
                                -> scroll X Y 0 DY   (a page is 85% of the frame height)
     next tab | previous tab    -> press control+tab | press control+shift+tab
-    zoom in | zoom out         -> press cmd+= | press cmd+-   (ctrl on Windows and Linux)
+    zoom in | zoom out         -> press cmd+= | press cmd+-
     find | open the find bar | go back | go forward | reload | new tab | undo
     (and Spanish: buscar en esta página, atrás, adelante, recargar, nueva pestaña, deshacer)
                                -> press cmd+f | cmd+[ | cmd+] | cmd+r | cmd+t | cmd+z
-                                  (ctrl+f, alt+left, alt+right, ctrl+r, ctrl+t, ctrl+z off macOS)
                                   all but undo only in a known browser (is_browser)
     press <key chord>          -> press <chord>
     click | double click | right click   -> at the pointer
@@ -34,7 +33,6 @@ import unicodedata
 from dataclasses import dataclass
 
 from .act.keys import parse_combo
-from .platforms import resolve_platform
 from .commands import MAX_TYPE_CHARS, quote
 from .commands import MAX_OPEN_CHARS as MAX_LINK_CHARS
 from .open_links import instant_link, link_error
@@ -98,8 +96,8 @@ _SHORTCUT = re.compile("^(?:" + "|".join(f"(?P<{name}>{rx})" for name, rx in _SH
 # when the app input goes to is a known browser; anywhere else (or when the
 # brain does not know the app) the phrase goes to the model. Undo is global.
 BROWSER_ONLY = frozenset({"find", "back", "forward", "reload", "new_tab"})
-# Browser app names as the clients report them (macOS localizedName, the
-# Windows and Linux target's name), lowercased, without ".exe".
+# Browser app names as the client reports them (macOS localizedName),
+# lowercased.
 _BROWSER_NAMES = frozenset(
     {
         "chrome",
@@ -140,18 +138,17 @@ def is_browser(app: str | None) -> bool:
     """True when `app` (a reported or target app name) is a known web browser."""
     if not isinstance(app, str):
         return False
-    name = re.sub(r"\.exe$", "", app.strip().lower()).strip()
+    name = app.strip().lower()
     return name in _BROWSER_NAMES or bool(_BROWSER_FAMILY.match(name))
 
 
-def _shortcut_keys(name: str, platform: str | None) -> tuple[str, ...]:
-    mac = resolve_platform(platform) == "macos"
+def _shortcut_keys(name: str) -> tuple[str, ...]:
     if name == "back":
-        return ("cmd", "[") if mac else ("alt", "left")
+        return ("cmd", "[")
     if name == "forward":
-        return ("cmd", "]") if mac else ("alt", "right")
+        return ("cmd", "]")
     key = {"find": "f", "reload": "r", "new_tab": "t", "undo": "z"}[name]
-    return ("cmd" if mac else "control", key)
+    return ("cmd", key)
 
 
 _REPEAT = re.compile(
@@ -199,7 +196,7 @@ def match(
 
     `last_scroll` is (time, dx, dy) of the last scroll that ran in this
     session; "again" and "a little more" match only within 15 s of it.
-    `platform` (session.create; None: the brain's own OS): zoom uses ctrl off macOS.
+    `platform` is accepted for the session's platform (macOS only).
     `app` is the app input goes to (the target app, else the frontmost app
     the client reports; None: unknown). Find, back, forward, reload and new
     tab match only when it is a known browser (BROWSER_ONLY).
@@ -259,7 +256,7 @@ def match(
                 # Not here, and not as anything else either: "open the find
                 # bar" must not become `open "find bar"`.
                 return None
-            return Intent("press", keys=_shortcut_keys(m.lastgroup, platform))
+            return Intent("press", keys=_shortcut_keys(m.lastgroup))
 
     if verb == "type" and rest:
         q = _quoted(rest)
@@ -334,8 +331,7 @@ def match(
 
     m = _ZOOM.match(low)
     if m:
-        shortcut = "cmd" if resolve_platform(platform) == "macos" else "control"  # ctrl on Windows and Linux
-        return Intent("press", keys=(shortcut, "=") if m.group(1) == "in" else (shortcut, "-"))
+        return Intent("press", keys=("cmd", "=") if m.group(1) == "in" else ("cmd", "-"))
 
     if verb == "press" and rest:
         chord = re.sub(r"^(the\s+)", "", rest, flags=re.I)

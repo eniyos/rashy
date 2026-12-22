@@ -28,8 +28,6 @@ def make(dist: Path, names: list[str], sums: dict[str, str] | None = None) -> Pa
 
 RELEASE = [
     "Rashy-macOS.dmg",
-    "Rashy-linux-x86_64.AppImage",
-    "Rashy-windows-x64.msi",
     "rashy-sbom.spdx.json",
 ]
 
@@ -65,12 +63,10 @@ def test_no_installer_fails(tmp_path):
 def test_sha256sums_must_match_the_files_exactly(tmp_path):
     good = {n: hashlib.sha256(n.encode()).hexdigest() for n in RELEASE}
     missing = dict(good)
-    del missing["Rashy-windows-x64.msi"]
-    assert "SHA256SUMS does not list Rashy-windows-x64.msi" in release_files.problems(
-        make(tmp_path / "a", RELEASE, missing)
-    )
-    wrong = dict(good, **{"Rashy-macOS.dmg": "0" * 64})
-    assert "SHA256SUMS has the wrong SHA-256 for Rashy-macOS.dmg" in release_files.problems(
+    del missing["Rashy-macOS.dmg"]
+    assert "SHA256SUMS does not list Rashy-macOS.dmg" in release_files.problems(make(tmp_path / "a", RELEASE, missing))
+    wrong = dict(good, **{"rashy-sbom.spdx.json": "0" * 64})
+    assert "SHA256SUMS has the wrong SHA-256 for rashy-sbom.spdx.json" in release_files.problems(
         make(tmp_path / "b", RELEASE, wrong)
     )
     ghost = dict(good, **{"rashy.rb": "0" * 64})

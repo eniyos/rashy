@@ -274,6 +274,8 @@ public enum EventPlanner {
             return []  // done through NSWorkspace, not OS input events
         case .copyRegion:
             return []  // writes the clipboard, not OS input events
+        case .windowMove, .windowResize, .windowMaximize, .windowClose:
+            return []  // acted on through Accessibility (WindowControl), not OS input events
         case .pointAt, .pointElement, .draw, .clearInk:
             return []  // drawn on the overlay only: never an OS event
         }

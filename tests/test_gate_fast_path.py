@@ -311,17 +311,10 @@ def test_line_breaks_still_ask_by_rule():
     assert v.action == "confirm" and not v.fast and risk_calls(d) == 0  # rule 2, no decider needed
 
 
-def test_held_keys_turn_typing_into_chords_and_are_never_fast(monkeypatch):
+def test_held_keys_turn_typing_into_chords_and_are_never_fast():
     # hold cmd, type "d" with shift held is Mail's Send: the chord rule asks.
     v, _ = asyncio.run(assess('type #1 "d"', FIELD, held={"cmd", "shift"}))
     assert v.action == "confirm" and not v.fast
-    # On Windows, alt held and "s" typed is Send in many mail apps: it asks too.
-    as_brain_host(monkeypatch, "windows")
-    d = FakeDecider({"risk": 0})
-    win = SafetyGate(d, platform="windows")
-    v, _ = asyncio.run(assess('type #1 "s"', FIELD, gate=win, decider=d, held={"option"}))
-    assert v.action == "confirm" and not v.fast
-    as_brain_host(monkeypatch, "macos")
     v, d = asyncio.run(assess('type #1 "x"', FIELD, held={"shift"}))  # no chord, but still no fast path
     assert not v.fast and risk_calls(d) == 1
     v, d = asyncio.run(assess("press #1", FIELD, held={"mouse"}))

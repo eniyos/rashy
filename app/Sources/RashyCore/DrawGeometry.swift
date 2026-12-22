@@ -408,6 +408,12 @@ public enum OverlayGeometry {
         CGRect(x: d.x, y: mainHeight - (d.y + d.heightPt), width: d.widthPt, height: d.heightPt)
     }
 
+    /// AppKit rect (bottom-left origin of the main display) in Quartz global
+    /// points (top-left origin, Y down), for screen frames and visible areas.
+    public static func quartzRect(fromAppKit r: CGRect, mainHeight: Double) -> CGRect {
+        CGRect(x: r.minX, y: mainHeight - r.maxY, width: r.width, height: r.height)
+    }
+
     /// A global point in display `d`'s panel (top-left origin, points).
     public static func local(_ p: CGPoint, in d: DisplayGeometry) -> CGPoint {
         CGPoint(x: p.x - d.x, y: p.y - d.y)

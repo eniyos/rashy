@@ -63,7 +63,7 @@ def iter_run(path: str | Path) -> Iterator[dict[str, Any]]:
         raise RunRecordError(0, "not a regular file")
     with path.open("rb") as fh:
         for lineno, row in enumerate(fh, 1):
-            # Windows PowerShell may prepend a BOM to the file, never to each record.
+            # A UTF-8 BOM may be prepended to the file, never to each record.
             if lineno == 1:
                 row = row.removeprefix(BOM_UTF8)
             if not row.strip():

@@ -4,15 +4,14 @@ Internal engineering notes. Not shipped in any artifact.
 
 ## Version 0.3.1
 
-The v0.3.0 Windows MSI reused the upstream installer identity and shipped on
-2026-12-19. 0.3.1 replaces it with Rashy's own installer identity and is the
-release that carries this rebrand cleanup and the parity rebuild. The protocol
-wire version is still v1; see "Protocol and on-disk compatibility" below.
+v0.3.0 shipped on 2026-12-19. 0.3.1 is the release that carries this rebrand
+cleanup and the parity rebuild, and makes Rashy macOS-only: the Windows and
+Linux clients are removed. The protocol wire version is still v1; see
+"Protocol and on-disk compatibility" below.
 
 ## Parity rebuild (0.3.1)
 
-The brain, Mac app, Windows and Linux clients and protocol follow the upstream
-0.3.0 behaviour again. Rashy-only behaviour added on main after the 0.3.0 tag
+The brain, Mac app and protocol follow the upstream 0.3.0 behaviour again. Rashy-only behaviour added on main after the 0.3.0 tag
 is removed: the playbook/doctrine layer and deterministic rungs, saved
 reports/failures/playbooks, the explicit-send policy, external dictation
 (Wispr Flow), on-device speech as the primary speech-to-text mode, the Show in
@@ -44,9 +43,8 @@ There is no legacy import path. Copy data by hand if needed.
 
 `identity.json` at the repository root is the single config location for the
 bundle identifier (`ai.rashy.app`) and the fixture bundle identifier.
-`scripts/generate_identity.py` generates the Python, Swift and Rust bindings
-from it, and `app/scripts/bundle.sh` fills the Info.plist templates at build
-time. Change the bundle identifier in `identity.json`, run the generator, and
+`scripts/generate_identity.py` generates the app's bindings from it, and
+`app/scripts/bundle.sh` fills the Info.plist templates at build time. Change the bundle identifier in `identity.json`, run the generator, and
 rebuild; do not edit generated files by hand.
 
 Changing the bundle identifier later resets macOS TCC grants, Keychain items
@@ -64,22 +62,6 @@ Provider requests send `rashy/0.1`, a literal string matching the upstream
 0.3.0 value, renamed. The brain hello reports `rashy/0.2` (also the upstream
 0.3.0 literal, renamed).
 
-## Windows MSI identity
-
-The 0.3.0 MSI (published 2026-12-19) reused the upstream project's
-UpgradeCode and two component GUIDs, so installing it over an upstream build
-could upgrade or remove that build. 0.3.1 uses new GUIDs:
-
-- UpgradeCode: `{6956D037-B7F3-4DED-812D-F0E8BB77687C}`
-- PathEntry component: `{E69E0E15-0805-467C-AAAB-F24B408BB14D}`
-- StartMenuEntry component: `{3CA6B250-94A6-4DD6-9BB8-83D3A83D3C46}`
-
-MajorUpgrade remains for future Rashy releases sharing the new UpgradeCode.
-Rashy 0.3.1 installs side by side with any upstream build and does not use
-the upstream UpgradeCode. Product name, install folder
-(`Program Files\Rashy`), PATH entry, Start menu entry and registry keys were
-already Rashy-specific; the MSI now also ships `LICENSE.txt` and `NOTICE.txt`.
-
 ## Protocol and on-disk compatibility
 
 - The protocol schema is `rashy-protocol.v1.json` with the upstream 0.3.0
@@ -91,9 +73,8 @@ already Rashy-specific; the MSI now also ships `LICENSE.txt` and `NOTICE.txt`.
   notes and history). Existing `tasks.sqlite` files may still hold the
   removed `reports`, `failures` and `playbooks` tables; the restored code
   ignores them, so no destructive migration is needed.
-- The only intentional identity changes are the bundle identifier
-  centralization in `identity.json` (value `ai.rashy.app`) and the Windows MSI
-  identity.
+- The only intentional identity change is the bundle identifier
+  centralization in `identity.json` (value `ai.rashy.app`).
 
 ## Binary assets
 

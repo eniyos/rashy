@@ -9,13 +9,29 @@ from PIL import Image, ImageChops, ImageStat
 THUMB = (96, 60)
 
 
+def _round_half_up(value: float) -> int:
+    return int(value + 0.5)
+
+
 def fit_size(width: int, height: int, max_edge: int) -> tuple[int, int]:
-    """Size with the long edge capped at max_edge, aspect kept, never upscaled."""
+    """Size with the long edge capped at max_edge, aspect kept, never upscaled.
+    Rounds halves up like the macOS client's `Mapping.frameSize`."""
     long_edge = max(width, height)
     if long_edge <= max_edge:
         return width, height
     s = max_edge / long_edge
-    return max(1, round(width * s)), max(1, round(height * s))
+    return max(1, _round_half_up(width * s)), max(1, _round_half_up(height * s))
+
+
+def frame_size(width_pt: float, height_pt: float, scale: float, max_edge: int = 1280) -> tuple[int, int]:
+    """Frame pixel size for a source rect: backing pixels capped at max_edge,
+    aspect kept, never upscaled. Mirrors `Mapping.frameSize` in the Swift client."""
+    pw, ph = width_pt * scale, height_pt * scale
+    long_edge = max(pw, ph)
+    if long_edge <= max_edge:
+        return max(1, _round_half_up(pw)), max(1, _round_half_up(ph))
+    k = max_edge / long_edge
+    return max(1, _round_half_up(pw * k)), max(1, _round_half_up(ph * k))
 
 
 def downscale(img: Image.Image, max_edge: int) -> Image.Image:

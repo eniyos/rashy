@@ -22,11 +22,10 @@ from test_brain import _clicks, _live, _screen_moves_after_each_action
 # ---------------------------------------------------------------- the prompt
 
 
-@pytest.mark.parametrize("platform", ["macos", "windows", "linux"])
 @pytest.mark.parametrize("draw", [True, False])
 @pytest.mark.parametrize("space", ["pixels", "norm1000"])
-def test_the_acting_prompt_says_the_model_can_draw_with_the_mouse(platform, draw, space):
-    prompt = system_prompt(space, platform=platform, app_client=True, draw=draw)
+def test_the_acting_prompt_says_the_model_can_draw_with_the_mouse(draw, space):
+    prompt = system_prompt(space, platform="macos", app_client=True, draw=draw)
     assert DRAW_IN_APP in prompt
     assert "You can draw." in prompt and "Never reply that you cannot draw." in prompt
     # The commands it names are the ones the command list offers.

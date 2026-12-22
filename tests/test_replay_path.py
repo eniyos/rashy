@@ -5,7 +5,6 @@ died with a MemoryError: the reader opened whatever it was given.
 """
 
 import os
-import sys
 
 import pytest
 
@@ -13,7 +12,6 @@ from rashy.cli import main
 from rashy.telemetry import RunRecordError, iter_run
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="no character devices or FIFOs")
 def test_replay_refuses_a_character_device(capsys):
     assert main(["replay", "/dev/zero"]) == 1
     err = capsys.readouterr().err
@@ -21,13 +19,11 @@ def test_replay_refuses_a_character_device(capsys):
     assert "Traceback" not in err
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="no character devices or FIFOs")
 def test_the_reader_refuses_a_character_device():
     with pytest.raises(RunRecordError, match="not a regular file"):
         list(iter_run("/dev/zero"))
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="POSIX FIFOs")
 def test_the_reader_refuses_a_fifo_instead_of_blocking(tmp_path):
     fifo = tmp_path / "run.fifo"
     os.mkfifo(fifo)

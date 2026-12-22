@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 /// A display in Quartz global points: origin at the main display's top-left,
@@ -32,6 +33,14 @@ public struct DisplayGeometry: Equatable, Sendable, Codable {
 
 /// Screenshot pixels <-> Quartz global points. Pure math; mirrors `act/mapping.py`.
 /// Retina is handled by mapping to points, never backing pixels.
+///
+/// `display` is the Quartz rect the frame's pixels cover (the whole display,
+/// or a Private-mode crop around the target app's windows) with the display's
+/// backing scale. `shotW`/`shotH` are the actual captured pixel dimensions
+/// (long edge capped at `maxEdge` and rounded by the capture system). Every
+/// conversion is derived from those two facts, never from assumed display
+/// bounds: moved or resized windows, 1x/2x displays, downscaled frames and a
+/// changed display resolution all map exactly.
 public struct Mapping: Equatable, Sendable {
     public var shotW: Int
     public var shotH: Int
@@ -41,6 +50,35 @@ public struct Mapping: Equatable, Sendable {
         self.shotW = max(1, shotW)
         self.shotH = max(1, shotH)
         self.display = display
+    }
+
+    /// Mapping from the actual captured frame dimensions and the Quartz
+    /// source rect the pixels cover. `pixelScale` overrides the source's
+    /// backing scale when the capture reports its own.
+    public init(frameWidth: Int, frameHeight: Int, source: DisplayGeometry, pixelScale: Double? = nil) {
+        var area = source
+        if let s = pixelScale, s.isFinite, s > 0 { area.scale = s }
+        self.init(shotW: frameWidth, shotH: frameHeight, display: area)
+    }
+
+    /// Backing pixels per point on the display (1x or 2x).
+    public var pixelScale: Double { display.scale.isFinite && display.scale > 0 ? display.scale : 1 }
+
+    /// Frame pixels per point, per axis (`pixelScale * downscale`).
+    public var frameScale: (x: Double, y: Double) {
+        (Double(shotW) / max(display.widthPt, 0.0001), Double(shotH) / max(display.heightPt, 0.0001))
+    }
+
+    /// Frame pixels per backing pixel, per axis. A frame at the display's
+    /// native resolution is 1; a frame capped to `maxEdge` is below 1.
+    public var downscale: (x: Double, y: Double) {
+        let ps = pixelScale, f = frameScale
+        return (f.x / ps, f.y / ps)
+    }
+
+    /// Quartz global rect the frame's pixels cover.
+    public var sourceRect: CGRect {
+        CGRect(x: display.x, y: display.y, width: display.widthPt, height: display.heightPt)
     }
 
     /// Size of a frame whose long edge is capped at `maxEdge` pixels.
@@ -59,10 +97,22 @@ public struct Mapping: Equatable, Sendable {
         return ((gx * 10).rounded() / 10, (gy * 10).rounded() / 10)
     }
 
-    /// Global point -> screenshot pixel, or nil if not on this display.
+    /// Screenshot grid coordinate (a pixel edge, not a centre) in Quartz
+    /// global points: 0 is the source rect's left/top edge, `shotW`/`shotH`
+    /// its right/bottom edge. Used for window frames, where `window move X Y`
+    /// puts the window's top-left on the corner of screenshot pixel X Y.
+    public func toGlobalCorner(_ x: Double, _ y: Double) -> (x: Double, y: Double) {
+        let cx = min(max(x, 0), Double(shotW))
+        let cy = min(max(y, 0), Double(shotH))
+        let gx = display.x + cx * display.widthPt / Double(shotW)
+        let gy = display.y + cy * display.heightPt / Double(shotH)
+        return ((gx * 10).rounded() / 10, (gy * 10).rounded() / 10)
+    }
+
+    /// Global point -> screenshot pixel, or nil if not on this frame.
     public func toShot(_ gx: Double, _ gy: Double) -> (x: Int, y: Int)? {
         let lx = gx - display.x, ly = gy - display.y
-        guard lx >= 0, lx < display.widthPt, ly >= 0, ly < display.heightPt else { return nil }
+        guard lx.isFinite, ly.isFinite, lx >= 0, lx < display.widthPt, ly >= 0, ly < display.heightPt else { return nil }
         return (Int(lx * Double(shotW) / display.widthPt), Int(ly * Double(shotH) / display.heightPt))
     }
 

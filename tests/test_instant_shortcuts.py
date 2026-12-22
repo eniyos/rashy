@@ -21,15 +21,6 @@ MAC = {
     "new_tab": ("cmd", "t"),
     "undo": ("cmd", "z"),
 }
-OTHER = {
-    "find": ("control", "f"),
-    "back": ("alt", "left"),
-    "forward": ("alt", "right"),
-    "reload": ("control", "r"),
-    "new_tab": ("control", "t"),
-    "undo": ("control", "z"),
-}
-
 PHRASES = [
     ("Open the find bar.", "find"),
     ("find", "find"),
@@ -62,16 +53,13 @@ PHRASES = [
 
 
 @pytest.mark.parametrize("text, name", PHRASES)
-def test_shortcut_phrases_map_to_one_chord_per_platform(text, name):
+def test_shortcut_phrases_map_to_one_chord(text, name):
     # In a browser (all but undo match only there: test_instant_browser_only).
-    mac = instant.match(text, platform="macos", app="Safari")
-    win = instant.match(text, platform="windows", app="chrome.exe")
+    got = instant.match(text, platform="macos", app="Safari")
     if name is None:
-        assert mac is None and win is None
+        assert got is None
         return
-    assert mac is not None and mac.kind == "press" and mac.keys == MAC[name], text
-    assert win is not None and win.kind == "press" and win.keys == OTHER[name], text
-    assert instant.match(text, platform="linux", app="Firefox").keys == OTHER[name]
+    assert got is not None and got.kind == "press" and got.keys == MAC[name], text
 
 
 @pytest.mark.parametrize(
@@ -97,14 +85,13 @@ def test_ambiguous_quoted_or_longer_requests_go_to_the_model(text):
     assert instant.match(text, platform="macos", app="Safari") is None
 
 
-@pytest.mark.parametrize("platform", ["macos", "windows"])
-def test_every_shortcut_line_gets_the_gate_verdict_a_model_line_gets(monkeypatch, platform):
+def test_every_shortcut_line_gets_the_gate_verdict_a_model_line_gets(monkeypatch):
     """One `press` line each, decided by the same gate as the same line from
     a model (the gate's own key policy, unchanged here), never denied."""
-    as_brain_host(monkeypatch, platform)
-    gate = SafetyGate(platform=platform)
+    as_brain_host(monkeypatch, "macos")
+    gate = SafetyGate(platform="macos")
     for text in ("find", "go back", "go forward", "reload", "new tab", "undo"):
-        line = instant.plan(instant.match(text, platform=platform, app="Google Chrome"), 640, 400)
+        line = instant.plan(instant.match(text, platform="macos", app="Google Chrome"), 640, 400)
         assert len(line) == 1 and line[0].startswith("press ")
         cmd = parse_line(line[0], width=640, height=400)
         assert asyncio.run(gate.check(cmd)).action == "allow", line
