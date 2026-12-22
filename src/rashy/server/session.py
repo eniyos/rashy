@@ -737,13 +737,14 @@ class Session:
         vendor = key_vendor(spec)
         if vendor and (status := self.cfg.rejected_keys.get(vendor)):
             raise STTKeyRejected(vendor, status)
-        if self._stt_down_spec == spec and self._stt_down_error is not None:
+        down_error = self._stt_down_error
+        if self._stt_down_spec == spec and down_error is not None:
             if self._stt_fallback_spec:
                 try:
                     return await make_stt(self._stt_fallback_spec, self.cfg).transcribe(pcm, 24000)
                 except Exception:
-                    raise self._stt_down_error from None
-            raise self._stt_down_error
+                    raise down_error from None
+            raise down_error
         try:
             return await make_stt(spec, self.cfg).transcribe(pcm, 24000)
         except AudioTooLong:
@@ -780,8 +781,9 @@ class Session:
             except Exception:
                 if status is not None:
                     raise STTKeyRejected(vendor, status) from None
-                if self._stt_down_spec == spec and self._stt_down_error is not None:
-                    raise self._stt_down_error from None
+                down_error = self._stt_down_error
+                if self._stt_down_spec == spec and down_error is not None:
+                    raise down_error from None
                 raise exc from None
 
     async def heard(self, text: str) -> None:
