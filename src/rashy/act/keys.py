@@ -5,10 +5,7 @@ Pure data, no pyobjc import, so the parser and tests can use it anywhere.
 
 from __future__ import annotations
 
-import sys
-
-if sys.platform != "darwin":
-    raise RuntimeError("Rashy is macOS-only")
+import sys  # noqa: F401  (tests/brain_host.py pins the host by patching keys.sys)
 
 KEY_CODES: dict[str, int] = {
     # letters
