@@ -119,7 +119,7 @@ public enum EventPlanner {
             let (gx, gy) = try g(x, y)
             func lines(_ d: Int) -> Int {
                 guard d != 0 else { return 0 }
-                let l = -Int((Double(d) / Double(scrollPxPerLine)).rounded(.toNearestOrEven))
+                let l = -Int((Double(d) / Double(scrollPxPerLine)).rounded())
                 return l != 0 ? l : (d > 0 ? -1 : 1)
             }
             return [OSEvent(.mouseMove, x: gx, y: gy, flags: f), OSEvent(.scroll, x: gx, y: gy, flags: f, dx: lines(dx), dy: lines(dy))]
@@ -183,8 +183,6 @@ public enum EventPlanner {
             return []  // acted on through accessibility, not planned as OS events
         case .open:
             return []  // done through NSWorkspace, not OS input events
-        case .media:
-            return []  // system-defined NX_SYSDEFINED event, posted by Executor.media(_:)
         case .copyRegion:
             return []  // writes the clipboard, not OS input events
         case .pointAt, .pointElement, .draw, .clearInk:

@@ -62,9 +62,6 @@ public struct Shortcut: Codable, Equatable, Hashable, Sendable {
     /// shortcut where macOS holds ⌃Space for input sources), not ⌃⌥ (the
     /// VoiceOver keys), and none of macOS's own Space shortcuts.
     public static let defaultOpen = Shortcut(keyCode: 49, modifiers: [.shift, .cmd])
-    /// Hold to dictate with the external dictation app: ⌃⌘D. Not Option (the
-    /// trigger Rashy synthesizes for Wispr Flow), not talk or open.
-    public static let defaultDictate = Shortcut(keyCode: 2, modifiers: [.control, .cmd])
 
     public var carbonModifiers: UInt32 { modifiers.reduce(0) { $0 | $1.carbon } }
 
@@ -295,7 +292,7 @@ public enum ShortcutRules {
         !(conflict(s, other: other)?.blocking ?? false)
     }
 
-    /// The same rules against every other Rashy shortcut (talk, stop, open, dictate).
+    /// The same rules against every other Rashy shortcut (talk, stop, open).
     public static func conflict(_ s: Shortcut, others: [Shortcut]) -> Conflict? {
         if s.keyCode != Shortcut.escapeKeyCode, others.contains(s) {
             return Conflict(message: "\(s.display) is already a Rashy shortcut. Each one needs its own keys.", blocking: true)

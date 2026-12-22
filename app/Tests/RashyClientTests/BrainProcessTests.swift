@@ -307,27 +307,6 @@ import Testing
         b.stop()
     }
 
-    @Test(.enabled(if: BrainProcessTests.hasVenv)) func customURLReachesTheBrainAndChangesRestartIt() async throws {
-        let b = repoBrain("custom-url")
-        defer { b.stop() }
-        let url = "ws://127.0.0.1:\(freePort())/v1/session"
-        func launch(_ endpoint: String) async -> BrainProcess.Outcome {
-            await withCheckedContinuation { continuation in
-                b.ensure(brainURL: url, providerSpec: "custom:org/model:latest", customBaseURL: endpoint, keys: { [:] }) {
-                    continuation.resume(returning: $0)
-                }
-            }
-        }
-        #expect(await launch("http://127.0.0.1:8000/v1") == .started)
-        let pid = try #require(b.process?.processIdentifier)
-        #expect(b.process?.environment?[CustomEndpoint.baseURLEnv] == "http://127.0.0.1:8000/v1")
-        #expect(await launch("http://127.0.0.1:8000/v1") == .started)
-        #expect(b.process?.processIdentifier == pid)
-        #expect(await launch("http://127.0.0.1:8000/other/v1") == .started)
-        #expect(b.process?.processIdentifier != pid)
-        #expect(b.process?.environment?[CustomEndpoint.baseURLEnv] == "http://127.0.0.1:8000/other/v1")
-    }
-
     @Test(.enabled(if: BrainProcessTests.hasVenv)) func voiceSettingsReachTheBrainAndRestartIt() throws {
         let b = repoBrain("voice")
         let port = freePort()
@@ -378,7 +357,7 @@ import Testing
 
     @Test(.enabled(if: KeychainStoreTests.enabled)) func roundTripOnATestService() {
         let saved = KeychainStore.service
-        KeychainStore.service = "\(Identity.bundleID).test.\(UUID().uuidString)"
+        KeychainStore.service = "ai.rashy.test.\(UUID().uuidString)"
         defer { KeychainStore.service = saved }
         let account = "OPENROUTER_API_KEY"
         #expect(!KeychainStore.has(account: account))

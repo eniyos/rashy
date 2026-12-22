@@ -101,20 +101,4 @@ import Testing
         let small = try EventPlanner.plan(.scroll(x: 5, y: 5, dx: 0, dy: -5), mapping: m, held: &held)
         #expect(small[1].dy == 1)
     }
-
-    @Test func scrollRoundingMatchesPythonAndRustHalfToEven() throws {
-        var held = HeldState()
-        let m = Mapping(shotW: 100, shotH: 100, display: DisplayGeometry(id: 1, x: 0, y: 0, widthPt: 100, heightPt: 100, scale: 1))
-        // The parity fixture (clients/brain/lines/tests/fixtures/lines_cases.json)
-        // has scroll 5 5 -20 100 -> dx=1, dy=-2: halves round to even.
-        let fixture = try EventPlanner.plan(.scroll(x: 5, y: 5, dx: -20, dy: 100), mapping: m, held: &held)
-        #expect(fixture[1].dx == 1 && fixture[1].dy == -2)
-        for (pixels, lines) in [(40, -1), (-40, 1), (60, -2), (-60, 2), (100, -2), (-100, 2), (140, -4), (-140, 4),
-                                (400, -10), (-5, 1), (1, -1)] {
-            let evs = try EventPlanner.plan(.scroll(x: 5, y: 5, dx: 0, dy: pixels), mapping: m, held: &held)
-            #expect(evs[1].dy == lines, "dy \(pixels)")
-            let xevs = try EventPlanner.plan(.scroll(x: 5, y: 5, dx: pixels, dy: 0), mapping: m, held: &held)
-            #expect(xevs[1].dx == lines, "dx \(pixels)")
-        }
-    }
 }

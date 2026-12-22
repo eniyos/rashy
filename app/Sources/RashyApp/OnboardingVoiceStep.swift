@@ -2,8 +2,6 @@ import RashyClient
 import RashyCore
 import SwiftUI
 
-enum OnboardingVoiceMode { case none, onDevice, cloud }
-
 extension OnboardingView {
     var voiceStep: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -175,14 +173,14 @@ extension OnboardingView {
     }
 
     var speechNote: String {
-        if speech.working != nil { return "Download continues in the background. Until it’s ready, Rashy uses Apple’s on-device speech where available." }
-        if state.voiceKeptLocal { return "Live mode stays off. The text of what you say still goes with your request." }
-        return "Nothing downloads until you pick a model. You can set up a model later in Settings > Voice."
+        if speech.working != nil { return "Download continues in the background. You can keep going and pick the model later in Settings > Voice." }
+        if !state.speechModel.isEmpty { return "Your voice stays on this Mac, so Live mode stays off. The text of what you say still goes to your model." }
+        return "Nothing downloads until you pick a model. You can continue without one and pick it later in Settings > Voice."
     }
 
     func speechRow(_ model: LocalSpeechModel) -> some View {
         let status = speech.state(model.id)
-        let selected = state.onboardingSpeechChoice == model.id
+        let selected = state.speechModel == model.id
         let usable = speech.available && !speech.needsRuntime
         let detail = model.note.replacingOccurrences(of: "Recommended. ", with: "")
         let action: String = switch status {
@@ -223,9 +221,8 @@ extension OnboardingView {
                 if case .downloading = status {
                     Button("Cancel") {
                         speech.cancel()
-                        if selected { selectAppleSpeech() }
                     }.buttonStyle(OBTextButton())
-                        .obControl("Cancel \(model.name) download", hint: "Stops the download and keeps audio on this Mac.")
+                        .obControl("Cancel \(model.name) download", hint: "Stops the download. Nothing half-downloaded is kept.")
                 }
             }
             if case .downloading(let progress) = status {
@@ -242,7 +239,7 @@ extension OnboardingView {
     }
 
     var cloudRow: some View {
-        let selected = state.onboardingVoiceMode == .cloud
+        let selected = state.speechModel.isEmpty
         return Button { chooseCloudSpeech() } label: {
             HStack(spacing: 8) {
                 radio(selected)
@@ -280,14 +277,6 @@ extension OnboardingView {
     }
 
     func chooseCloudSpeech() {
-        state.onboardingSpeechChoice = "cloud"
-        state.speechModel = ""
-        if state.voiceLocal { state.setVoiceLocal(false) }
-        state.applyBrainSettings()
-    }
-
-    func selectAppleSpeech() {
-        state.onboardingSpeechChoice = "apple"
         state.speechModel = ""
         if state.voiceLocal { state.setVoiceLocal(false) }
         state.applyBrainSettings()
@@ -296,18 +285,16 @@ extension OnboardingView {
     func selectSpeechModel(_ model: LocalSpeechModel) {
         switch speech.state(model.id) {
         case .ready:
-            state.onboardingSpeechChoice = model.id
             state.speechModel = model.id
+            if state.voiceLocal { state.setVoiceLocal(false) }
             state.applyBrainSettings()
         case .missing, .failed:
             guard speech.working == nil else { return }
-            state.onboardingSpeechChoice = model.id
-            state.speechModel = ""
-            if state.voiceLocal { state.setVoiceLocal(false) }
-            state.applyBrainSettings()
             speech.install(model.id) { [weak state] in
-                guard let state, state.onboardingSpeechChoice == model.id else { return }
+                guard let state else { return }
                 state.speechModel = model.id
+                if state.voiceLocal { state.setVoiceLocal(false) }
+                state.applyBrainSettings()
             }
         default: break
         }

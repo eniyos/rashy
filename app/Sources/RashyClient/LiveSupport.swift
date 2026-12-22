@@ -163,9 +163,7 @@ public enum AXSearch {
         guard let a else { return nil }
         let root = AXNode.application(pid: a.processIdentifier)
         AXUIElementSetMessagingTimeout(root.element, 0.1)
-        // Browsers and Electron apps often report the page (AXWebArea) as the
-        // focused element: resolve its focused control, or fail closed to nil.
-        guard let raw = root.focused, let f = raw.resolvedWebFocus() else { return nil }
+        guard let f = root.focused else { return nil }
         let role = isSecure(role: f.role, subrole: f.subrole) ? "AXSecureTextField" : reportedRole(role: f.role, subrole: f.subrole)
         var title = ElementContext.name(title: f.title, label: f.label, placeholder: f.string("AXPlaceholderValue") ?? "",
                                         help: f.string(kAXHelpAttribute) ?? "")

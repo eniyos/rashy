@@ -65,23 +65,17 @@ enum OnboardingRender {
         Shot(name: "1-agent-checking", step: .agent) { s in
             s.agentAccounts = Dictionary(uniqueKeysWithValues: AgentCLI.allCases.map { ($0, AgentAccount.checking) })
         },
-        Shot(name: "2-privacy-whole-screen", step: .share) { s in
-            s.applyCustomEndpoint(CustomEndpoint(baseURL: "https://api.gmi-serving.com/v1", model: "vision-model"))
-        },
+        Shot(name: "2-privacy-whole-screen", step: .share),
         Shot(name: "1-share-private", step: .share) { s in s.captureMode = .app; s.privateApp = "Safari" },
         Shot(name: "2-permissions", step: .permissions),
         Shot(name: "2-permissions-none", step: .permissions, grants: [false, false, false]),
         Shot(name: "2-permissions-all", step: .permissions, grants: [true, true, true]),
-        Shot(name: "3-voice-no-selection", step: .voice),
+        Shot(name: "3-voice-cloud", step: .voice),
         Shot(name: "3-voice-downloading", step: .voice,
-             speech: speech(ready: ["whisper:small"], downloading: LocalSpeechModel.defaultID, progress: 0.68)) { s in
-            s.onboardingSpeechChoice = LocalSpeechModel.defaultID
-        },
+             speech: speech(ready: ["whisper:small"], downloading: LocalSpeechModel.defaultID, progress: 0.68)),
         Shot(name: "3-voice-python-missing", step: .voice, speechAvailable: false),
-        Shot(name: "3-voice-cloud-selected", step: .voice) { s in s.onboardingSpeechChoice = "cloud" },
         Shot(name: "3-voice-ready", step: .voice, speech: speech(ready: [LocalSpeechModel.defaultID])) { s in
             s.speechModel = LocalSpeechModel.defaultID
-            s.onboardingSpeechChoice = LocalSpeechModel.defaultID
             s.voiceOn = true
         },
         Shot(name: "4-practice", step: .practice),
@@ -101,7 +95,6 @@ enum OnboardingRender {
         s.chatgptSignIn = .missing
         s.agentAccounts = accounts([])
         s.speechModel = ""
-        s.onboardingSpeechChoice = nil
         s.captureMode = .screen
         s.privateApp = ""
         s.mode = .background

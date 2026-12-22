@@ -11,7 +11,6 @@ import RashyCore
         config.captureMode = .app
         config.targetApp = "PrivateTestTarget"
         let session = ClientSession(config: config)
-        session.screenState = { InputReadiness.ScreenState() }
         let source = ScreenCapturer(options: session.configCapture(), clock: session.clock) { _ in }
         session.capturer = source
         session.capturing = true
@@ -35,7 +34,6 @@ import RashyCore
         var config = SessionConfig()
         config.captureMode = .app
         let session = ClientSession(config: config)
-        session.screenState = { InputReadiness.ScreenState() }
         let source = ScreenCapturer(options: session.configCapture(), clock: session.clock) { _ in }
         session.capturer = source
         var errors: [String] = []

@@ -9,12 +9,8 @@ public enum Displays {
         CGGetActiveDisplayList(0, nil, &count)
         var ids = [CGDirectDisplayID](repeating: 0, count: Int(count))
         CGGetActiveDisplayList(count, &ids, &count)
-        return ordered(ids, main: CGMainDisplayID()).map(geometry(for:))
-    }
-
-    /// Main display first, the rest in the order given.
-    static func ordered(_ ids: [CGDirectDisplayID], main: CGDirectDisplayID) -> [CGDirectDisplayID] {
-        ids.filter { $0 == main } + ids.filter { $0 != main }
+        let main = CGMainDisplayID()
+        return ids.sorted { a, _ in a == main }.map(geometry(for:))
     }
 
     public static func geometry(for id: CGDirectDisplayID) -> DisplayGeometry {

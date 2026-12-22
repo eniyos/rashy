@@ -21,7 +21,7 @@ public enum PostError: Error, CustomStringConvertible, Equatable {
     public var description: String {
         switch self {
         case .createFailed(let k): return "could not create \(k) event"
-        case .noPostAccess: return "no_post_access: macOS has not allowed Rashy to post events (Accessibility), so nothing was sent"
+        case .noPostAccess: return "no permission to post events (Accessibility)"
         }
     }
 }
@@ -39,30 +39,15 @@ public final class CGEventPoster: EventPoster {
     let source: CGEventSource?
     /// Last position we sent to each target, used for button events without coordinates.
     var lastPoint: [PostTarget: CGPoint] = [:]
-    /// Whether macOS lets this process post events right now. Status only:
-    /// the Drive session refuses to start without it; posting does not check
-    /// it per event (a preflight costs ~14-17 ms).
-    public var canPost: () -> Bool
 
-    public init(canPost: @escaping () -> Bool = { CGPreflightPostEventAccess() }) {
-        self.canPost = canPost
+    public init() {
         source = CGEventSource(stateID: .privateState)
         source?.userData = Rashy.eventTag
         // Let our events through right after real user input.
         source?.localEventsSuppressionInterval = 0
     }
 
-    /// Status only: never prompts.
     public static var canPost: Bool { CGPreflightPostEventAccess() }
-
-    /// Ask macOS for post-event access. Call it when the user opts into Drive;
-    /// on macOS 26 and later a preflight alone never grants it. Returns the
-    /// grant's status at the moment of the call (a new grant can need a relaunch).
-    @discardableResult
-    public static func requestPostAccess() -> Bool {
-        PostEventAccess.ensure(preflight: { CGPreflightPostEventAccess() },
-                               request: { CGRequestPostEventAccess() })
-    }
 
     /// kCGMouseEventWindowUnderMousePointer(ThatCanHandleThisEvent).
     static let windowUnderPointer = CGEventField(rawValue: 91)!
@@ -73,23 +58,15 @@ public final class CGEventPoster: EventPoster {
         guard let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
             return nil
         }
-        return windowID(pid: pid, at: p, info: info)
-    }
-
-    /// Window routing for a click, scroll or move posted to one process:
-    /// the app's topmost visible window containing the point (menus, popovers
-    /// and panels included), else its frontmost normal window.
-    static func windowID(pid: pid_t, at p: CGPoint, info: [[String: Any]]) -> CGWindowID? {
         var fallback: CGWindowID?
         for w in info {
-            guard (w[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid,
-                  let id = (w[kCGWindowNumber as String] as? NSNumber)?.uint32Value,
-                  let b = w[kCGWindowBounds as String] as? [String: CGFloat] else { continue }
-            let alpha = (w[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1
-            if alpha <= 0 { continue }
+            guard (w[kCGWindowOwnerPID as String] as? pid_t) == pid, (w[kCGWindowLayer as String] as? Int) == 0,
+                let id = w[kCGWindowNumber as String] as? CGWindowID,
+                let b = w[kCGWindowBounds as String] as? [String: CGFloat]
+            else { continue }
             let r = CGRect(x: b["X"] ?? 0, y: b["Y"] ?? 0, width: b["Width"] ?? 0, height: b["Height"] ?? 0)
-            if r.width > 0, r.height > 0, r.contains(p) { return id }
-            if fallback == nil, ((w[kCGWindowLayer as String] as? NSNumber)?.intValue ?? 0) == 0 { fallback = id }
+            if r.contains(p) { return id }
+            if fallback == nil { fallback = id }
         }
         return fallback
     }
@@ -97,12 +74,6 @@ public final class CGEventPoster: EventPoster {
     func tag(_ ev: CGEvent, flags: UInt64) {
         ev.setIntegerValueField(.eventSourceUserData, value: Rashy.eventTag)
         ev.flags = CGEventFlags(rawValue: flags)
-    }
-
-    func routeToWindow(_ ev: CGEvent, pid: pid_t, at point: CGPoint) {
-        guard let wid = Self.windowID(pid: pid, at: point) else { return }
-        ev.setIntegerValueField(Self.windowUnderPointer, value: Int64(wid))
-        ev.setIntegerValueField(Self.windowThatCanHandle, value: Int64(wid))
     }
 
     func deliver(_ ev: CGEvent, _ target: PostTarget) {
@@ -147,10 +118,11 @@ public final class CGEventPoster: EventPoster {
             if e.kind == .mouseDown || e.kind == .mouseUp {
                 ev.setIntegerValueField(.mouseEventClickState, value: Int64(e.clickState))
             }
-            if case .process(let pid) = target {
+            if case .process(let pid) = target, let wid = Self.windowID(pid: pid, at: point) {
                 // Events posted to a process skip the window server's hit test;
-                // without a window number AppKit cannot route them.
-                routeToWindow(ev, pid: pid, at: point)
+                // without a window number AppKit cannot route the click.
+                ev.setIntegerValueField(Self.windowUnderPointer, value: Int64(wid))
+                ev.setIntegerValueField(Self.windowThatCanHandle, value: Int64(wid))
             }
             tag(ev, flags: e.flags)
             deliver(ev, target)
@@ -178,7 +150,6 @@ public final class CGEventPoster: EventPoster {
                 throw PostError.createFailed("scroll")
             }
             ev.location = point
-            if case .process(let pid) = target { routeToWindow(ev, pid: pid, at: point) }
             tag(ev, flags: e.flags)
             deliver(ev, target)
         }
