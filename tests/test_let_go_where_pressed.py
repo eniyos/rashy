@@ -5,7 +5,7 @@ it went down, not over whatever a drag ended on.
    the caller then went back to Listening.
 6. After a 3 s stall on the move back, the server sent the move but not the
    release. The clients' own stops (Esc twice, takeover, closing) are tested
-   in Swift (ClientTests) and Rust (session_fake.rs).
+   in Swift (ClientTests).
 
 The fake planner and a fake decider scoring every action low; no real model.
 """

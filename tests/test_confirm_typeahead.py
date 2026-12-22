@@ -14,17 +14,14 @@ import select
 import sys
 import threading
 import time
-import types
 from unittest.mock import AsyncMock
 
 import pytest
 
 from rashy import cli
 from rashy.commands import parse_line
-from rashy.safety import terminal, terminal_confirm
+from rashy.safety import terminal_confirm
 from rashy.safety.gate import Verdict
-
-posix_only = pytest.mark.skipif(sys.platform == "win32", reason="pseudo-terminals are POSIX")
 
 
 @pytest.fixture
@@ -77,7 +74,6 @@ def confirm_send() -> bool:
     return asyncio.run(terminal_confirm(cmd, Verdict("confirm", reason="sends a message")))
 
 
-@posix_only
 @pytest.mark.parametrize("reply", [b"\n", b"n\n"])
 def test_a_yes_typed_before_the_prompt_opens_does_not_approve(tty, reply):
     master = tty()
@@ -87,14 +83,12 @@ def test_a_yes_typed_before_the_prompt_opens_does_not_approve(tty, reply):
     reader.join(5)
 
 
-@posix_only
 def test_a_yes_typed_after_the_prompt_opens_approves(tty):
     reader = answer_when_prompted(tty(), b"[y/N] ", b"y\n")
     assert confirm_send() is True
     reader.join(5)
 
 
-@posix_only
 def test_only_the_keys_before_the_prompt_are_dropped(tty):
     master = tty()
     os.write(master, b"n\n")  # an earlier no is dropped too; the answer after the prompt counts
@@ -103,7 +97,6 @@ def test_only_the_keys_before_the_prompt_are_dropped(tty):
     reader.join(5)
 
 
-@posix_only
 def test_a_flush_that_fails_does_not_approve(tty, monkeypatch):
     import termios
 
@@ -119,51 +112,14 @@ def test_a_flush_that_fails_does_not_approve(tty, monkeypatch):
 def test_piped_stdin_is_read_as_before(monkeypatch):
     monkeypatch.setattr(sys, "stdin", io.StringIO("y\n"))
     monkeypatch.setattr(sys, "stdout", io.StringIO())
-    if sys.platform != "win32":
-        import termios
+    import termios
 
-        monkeypatch.setattr(termios, "tcflush", lambda *_: pytest.fail("flushed a pipe"))
+    monkeypatch.setattr(termios, "tcflush", lambda *_: pytest.fail("flushed a pipe"))
     assert confirm_send() is True
     monkeypatch.setattr(sys, "stdin", io.StringIO(""))
     assert confirm_send() is False  # EOF still means no
 
 
-class FakeConsole:
-    def __init__(self, keys: str | None):
-        self.keys = list(keys) if keys is not None else None
-        self.read = 0
-
-    def kbhit(self) -> bool:
-        return self.keys is None or bool(self.keys)  # None: keys never stop
-
-    def getwch(self) -> str:
-        self.read += 1
-        return "y" if self.keys is None else self.keys.pop(0)
-
-
-class FakeTty(io.StringIO):
-    def isatty(self) -> bool:
-        return True
-
-
-def test_windows_console_drains_waiting_keys(monkeypatch):
-    console = FakeConsole("y\r")
-    monkeypatch.setattr(sys, "platform", "win32")
-    monkeypatch.setitem(sys.modules, "msvcrt", types.SimpleNamespace(kbhit=console.kbhit, getwch=console.getwch))
-    terminal.discard_typeahead(FakeTty())
-    assert console.keys == [] and console.read == 2
-
-
-def test_windows_console_that_never_empties_does_not_approve(monkeypatch):
-    console = FakeConsole(None)
-    monkeypatch.setattr(sys, "platform", "win32")
-    monkeypatch.setitem(sys.modules, "msvcrt", types.SimpleNamespace(kbhit=console.kbhit, getwch=console.getwch))
-    monkeypatch.setattr(sys, "stdin", FakeTty("y\n"))
-    monkeypatch.setattr(sys, "stdout", io.StringIO())
-    assert confirm_send() is False
-
-
-@posix_only
 def test_the_live_prompt_ignores_live_typed_before_it(tty, monkeypatch):
     start = AsyncMock(return_value=0)
     monkeypatch.setattr(cli, "_run_async", start)
@@ -175,7 +131,6 @@ def test_the_live_prompt_ignores_live_typed_before_it(tty, monkeypatch):
     start.assert_not_awaited()
 
 
-@posix_only
 def test_the_live_prompt_still_takes_live_typed_after_it(tty, monkeypatch):
     start = AsyncMock(return_value=0)
     monkeypatch.setattr(cli, "_run_async", start)

@@ -7,9 +7,7 @@ failed safety check is never a default.
 
 The brain's own default (`default_spec`, Config.provider) is the safe best
 OpenRouter model. A brain started with no provider never picks a company on
-its own: it stays on that default and asks for its key, because a client
-without a consent step (the Windows and Linux ones) could otherwise send the
-screen to a company the user never chose. `pick` is the app's rule, kept here
+its own: it stays on that default and asks for its key. `pick` is the app's rule, kept here
 in step with `ModelChoice.firstWorking`
 (app/Sources/RashyCore/ModelChoice.swift), which runs it before its
 consent step:

@@ -6,7 +6,6 @@ No real codex, claude or agy runs: PATH is empty and the fakes sit in the home's
 from __future__ import annotations
 
 import stat
-import sys
 import time
 from pathlib import Path
 
@@ -14,8 +13,6 @@ import pytest
 
 from rashy import accounts
 from rashy.cli import agent_accounts_check
-
-pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="shell-script fakes and POSIX ownership checks")
 
 
 @pytest.fixture

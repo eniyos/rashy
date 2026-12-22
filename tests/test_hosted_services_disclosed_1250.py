@@ -5,11 +5,11 @@ shell, uses OpenAI for the safety check and speech-to-text. The app named
 only its own settings, so it never said OpenAI. Now:
 
 - session.created reports the speech-to-text spec next to the planner and
-  the safety check, so the app (and the Windows and Linux clients) can name
-  every company the brain sends screen, text or audio to;
-- `serve --only-named-hosted` (the Windows client's bundled brain, which
-  keeps the shell's keys) uses a hosted safety check or speech-to-text only
-  when the user named one;
+  the safety check, so the app can name every company the brain sends screen,
+  text or audio to;
+- `serve --only-named-hosted` (a brain started by hand, which keeps the
+  shell's keys) uses a hosted safety check or speech-to-text only when the
+  user named one;
 - a brain the app started says "paste it in Settings > Models" for a missing
   key: a variable never reaches it.
 """
@@ -136,13 +136,6 @@ def test_speech_to_text_turned_off_stays_off_with_a_deepseek_planner(env):
     args = cli.build_parser().parse_args(["serve", "--provider", "deepseek:deepseek-v4"])
     args.func(args)
     assert seen["cfg"].stt == "deepseek:asr"
-
-
-def test_the_linux_appimage_starts_its_brain_with_only_named_hosted():
-    app_run = (Path(__file__).resolve().parents[1] / "clients/linux/packaging/AppRun").read_text()
-    code = [ln.strip() for ln in app_run.splitlines() if not ln.strip().startswith("#")]
-    assert "( brain --only-named-hosted ) &" in code
-    assert 'brain) shift; brain "$@" ;;' in code  # `Rashy.AppImage brain` by hand: unchanged
 
 
 def test_session_created_reports_speech_to_text():

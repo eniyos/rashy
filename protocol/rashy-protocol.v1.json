@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:rashy:protocol:v1",
   "title": "Rashy client-brain protocol v1",
-  "description": "One WebSocket per session. Text frames carry one JSON envelope each and validate against this schema. Binary frames carry media (see x-media). Every client (macOS, Windows, Linux) and the brain are checked against this file by tests.",
+  "description": "One WebSocket per session. Text frames carry one JSON envelope each and validate against this schema. Binary frames carry media (see x-media). The macOS client (Rashy.app) and the brain are checked against this file by tests.",
   "x-version": 1,
   "x-endpoint": {
     "path": "/v1/session",
@@ -57,11 +57,7 @@
       "brain": "at most 12 draw lines per model turn, 24 per 10 s, 8 kept drawings, 2 answer cards per turn; over a limit the line is refused with feedback and the run goes on",
       "client": "at most 24 drawings on screen (the oldest one not kept fades first) and 8 kept (draw_limit); never over a secure text field (draw_secure_field: only the field's frame is read, never its value); drawing turned off by the user (draw_paused)"
     },
-    "user": "One Esc clears every drawing (draw.event cleared); Esc twice still stops everything. A click on a drawing's outline, label or close button dismisses it; its context menu erases it or every drawing in its window. Drawings on a window or element follow it when it moves (draw.event moved).",
-    "x-todo": {
-      "windows": "TODO: not implemented; the Windows client does not send draw, so it only gets point and the v1 lines (which it acknowledges as no input).",
-      "linux": "TODO: not implemented; same as Windows."
-    }
+    "user": "One Esc clears every drawing (draw.event cleared); Esc twice still stops everything. A click on a drawing's outline, label or close button dismisses it; its context menu erases it or every drawing in its window. Drawings on a window or element follow it when it moves (draw.event moved)."
   },
   "$ref": "#/$defs/Envelope",
   "$defs": {
@@ -147,7 +143,7 @@
         "drive_consent": {"type": "boolean"},
         "capture": {"enum": ["screen", "app"]},
         "confirmations": {"type": "boolean"},
-        "platform": {"enum": ["macos", "windows", "linux"], "description": "The keyboard the planner writes for: ctrl shortcuts on windows and linux, cmd on macos. Absent: the brain assumes its own OS."},
+        "platform": {"enum": ["macos"], "description": "The keyboard the planner writes for: cmd shortcuts on macos. Absent: the brain assumes its own OS (macos)."},
         "app_notes": {"type": "boolean"},
         "owner_nonce": {"type": "string", "pattern": "^[A-Za-z0-9]{32,128}$", "description": "Fresh per session, from the app that started the brain only."},
         "owner_proof": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "hex HMAC-SHA256(owner token, \"rashy owner app\\n\" + owner_nonce). The token itself is never sent."}

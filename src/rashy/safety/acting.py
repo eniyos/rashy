@@ -9,26 +9,18 @@ a terminal (public #63) cannot start a second agent behind the first one's
 back, however the command was typed (in pieces, from shell history, through
 an alias).
 
-The lock is flock on macOS and Linux and msvcrt.locking on Windows. Both
-belong to the open file, so a run that crashes or is killed lets go at once,
-and two sessions in one brain exclude each other like two processes do.
+The lock is flock, which belongs to the open file, so a run that crashes
+or is killed lets go at once, and two sessions in one brain exclude each
+other like two processes do.
 """
 
 from __future__ import annotations
 
+import fcntl
 import os
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
-
-try:
-    import fcntl
-except ImportError:  # Windows: msvcrt.locking below instead
-    fcntl = None
-try:
-    import msvcrt
-except ImportError:  # macOS and Linux: fcntl.flock above
-    msvcrt = None
 
 FILE_NAME = "acting.lock"
 MESSAGE = (
@@ -62,20 +54,11 @@ def lock_path() -> Path:
 
 
 def _try_lock(fd: int) -> bool:
-    if fcntl is not None:
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            return False
-        return True
-    if msvcrt is not None:
-        os.lseek(fd, 0, os.SEEK_SET)
-        try:
-            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
-        except OSError:
-            return False
-        return True
-    return True  # no lock call on this system
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return False
+    return True
 
 
 @contextmanager
@@ -91,11 +74,6 @@ def acting() -> Iterator[None]:
     try:
         if not _try_lock(fd):
             raise AgentActing()
-        try:
-            yield
-        finally:
-            if fcntl is None and msvcrt is not None:
-                os.lseek(fd, 0, os.SEEK_SET)
-                msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+        yield
     finally:
         os.close(fd)  # closing releases a flock

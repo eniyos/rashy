@@ -44,11 +44,8 @@ def test_every_package_is_identified_and_the_locks_are_in_it():
         assert p["filesAnalyzed"] is False
         assert p["downloadLocation"]
     names = {p["name"] for p in doc["packages"]}
-    # One Python pin from the brain lock the DMG installs, one Rust crate from
-    # clients/Cargo.lock, and one workspace crate built from this repository.
+    # Python pins from the brain lock the DMG installs.
     assert "cryptography" in names
-    assert "serde" in names
-    assert "rashy-lines" in names
 
 
 def test_the_written_file_is_json_and_main_returns_zero(tmp_path, capsys):

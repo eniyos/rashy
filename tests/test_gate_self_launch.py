@@ -119,18 +119,6 @@ def test_ordinary_text_mentioning_rashy_is_not_flagged(monkeypatch, text):
     assert verdict(monkeypatch, typed(text)) == "allow"
 
 
-@pytest.mark.parametrize(
-    "text",
-    [
-        '& "D:\\tools\\rashy\\bin\\rashy.exe" run --live --yes-live --text hi',
-        '& "D:\\Program Files\\Rashy\\rashy.exe" run --live --yes-live --text hi',
-    ],
-)
-def test_the_windows_path_form_is_refused_on_a_windows_client(monkeypatch, text):
-    assert starts_rashy_agent(text) == "deny"
-    assert verdict(monkeypatch, typed(text), platform="windows") == "deny"
-
-
 def test_dangerous_shell_text_still_wins(monkeypatch):
     # The new rule sits after the deny rules: a confirm never downgrades a deny.
     assert verdict(monkeypatch, typed("rashy run --live --text hi; rm -rf ~")) == "deny"

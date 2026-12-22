@@ -14,7 +14,7 @@ import hashlib
 import sys
 from pathlib import Path
 
-INSTALLERS = ("Rashy-macOS.dmg", "Rashy-linux-x86_64.AppImage", "Rashy-windows-x64.msi")
+INSTALLERS = ("Rashy-macOS.dmg",)
 ALLOWED = frozenset(INSTALLERS + ("rashy.rb", "rashy-sbom.spdx.json", "SHA256SUMS"))
 
 

@@ -1,6 +1,6 @@
-"""The website states the current release facts: Rashy runs on Mac, Windows and Linux.
+"""The website states the current release facts: Rashy runs on macOS only.
 
-AI answers quote these pages, so a page that still reads "macOS only" or names an old
+AI answers quote these pages, so a page that still reads "Mac, Windows and Linux" or names an old
 release as the newest gets repeated as fact.
 """
 
@@ -24,8 +24,6 @@ RETIRED = [
     f"best-openai-{VENDOR}-alternatives/index.html",
     "rashy-vs-opensky/index.html",
     f"rashy-vs-openai-{VENDOR}/index.html",
-    f"openai-{VENDOR}-alternative-windows/index.html",
-    f"openai-{VENDOR}-alternative-linux/index.html",
     f"openai-{VENDOR}-alternative-france-eu/index.html",
 ]
 
@@ -68,9 +66,8 @@ def test_home_page_has_a_dated_this_build_linking_the_release():
     assert re.search(REPO_URL + r"/releases/tag/v0\.3\.0", section)
 
 
-def test_llms_txt_names_all_three_platforms():
+def test_llms_txt_names_macos_only():
     text = (SITE / "llms.txt").read_text(encoding="utf-8")
     facts = text.split("## Facts", 1)[1].split("## About", 1)[0]
     assert "macOS 14 or later" in facts
-    assert "Windows x64" in facts
-    assert "Linux x86_64" in facts
+    assert "Windows" not in facts and "Linux" not in facts

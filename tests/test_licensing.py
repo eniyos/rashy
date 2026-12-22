@@ -49,23 +49,3 @@ def test_dmg_ships_both_files_at_root_and_inside_the_app():
     assert '[ -f "$MNT/$f" ]' in check and '[ -f "$APP/Contents/Resources/$f" ]' in check
     helper = (ROOT / "scripts" / "dmg_brain.py").read_text(encoding="utf-8")
     assert '("pyproject.toml", "README.md", "LICENSE", "NOTICE")' in helper
-
-
-def test_msi_ships_both_files_and_checks_them():
-    ps1 = (ROOT / "clients" / "windows" / "packaging" / "build-msi.ps1").read_text(encoding="utf-8")
-    assert 'Copy-Item -LiteralPath (Join-Path $Root "NOTICE") -Destination (Join-Path $Stage "NOTICE.txt")' in ps1
-    assert 'ReadAllText((Join-Path $Root "NOTICE"))' in ps1
-    check = (ROOT / "clients" / "windows" / "packaging" / "check-msi.ps1").read_text(encoding="utf-8")
-    assert '"LICENSE.txt", "NOTICE.txt"' in check
-    import importlib.util
-
-    spec = importlib.util.spec_from_file_location("check_msi", ROOT / "scripts" / "ci" / "check_msi.py")
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    assert "NOTICE.txt" in mod.REQUIRED_FILES
-
-
-def test_appimage_ships_both_files():
-    script = (ROOT / "clients" / "linux" / "packaging" / "build-appimage.sh").read_text(encoding="utf-8")
-    assert 'install -m 0644 "$ROOT/LICENSE" "$APPDIR/usr/share/licenses/rashy/LICENSE"' in script
-    assert 'install -m 0644 "$ROOT/NOTICE" "$APPDIR/usr/share/licenses/rashy/NOTICE"' in script
