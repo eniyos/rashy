@@ -31,7 +31,7 @@ from rashy.keycheck import (
     request,
 )
 from rashy.providers.base import ProviderError
-from rashy.server.session import Session, failure_message
+import rashy.server.session as session_mod
 
 
 def _status_error(status: int, url="https://api.openai.com/v1/decisions") -> httpx.HTTPStatusError:
@@ -235,7 +235,7 @@ def test_session_created_reports_local_and_off_and_tells_the_app_why(tmp_path):
 
     async def run():
         ws = WS()
-        s = Session(cfg, ws=ws)
+        s = session_mod.Session(cfg, ws=ws)
         await s.create({"mode": "dry-run", "modes": ["dry-run"]})
         await s.close()
         return ws.sent
@@ -380,11 +380,14 @@ def test_a_failed_decider_reason_reaches_the_task_error_and_the_warning_log():
     assert "step_done returned no verdict" in result.error
     assert "TimeoutError: offline test" in result.error
     assert any("decide step_done failed" in w and "offline test" in w for w in warnings)
-    assert "verification" in failure_message(result) and "offline test" in failure_message(result)
+    assert "verification" in session_mod.failure_message(result) and "offline test" in session_mod.failure_message(
+        result
+    )
     # The exact old message is still used when the decider answered nothing.
     plain = RunResult("unverified", summary="sent", error="model said done but step_done returned no verdict")
     assert (
-        failure_message(plain) == "Task ended without verification: model said done but step_done returned no verdict"
+        session_mod.failure_message(plain)
+        == "Task ended without verification: model said done but step_done returned no verdict"
     )
 
 
@@ -472,7 +475,7 @@ def test_startup_rejected_speech_uses_this_mac_without_any_cloud_call(monkeypatc
     )
 
     async def run():
-        s = Session(cfg)
+        s = session_mod.Session(cfg)
         s.emit = AsyncMock()
         await s.listen(b"\x00\x20" * 400)
         await s.close()
@@ -489,8 +492,6 @@ def test_startup_rejected_speech_uses_this_mac_without_any_cloud_call(monkeypatc
 def test_runtime_rejected_speech_logs_once_and_never_calls_the_vendor_again(monkeypatch, capsys, tmp_path):
     from unittest.mock import AsyncMock
 
-    import rashy.server.session as session_mod
-
     cfg = Config(provider="fake:demo", decider="local", stt="openai:gpt-4o-mini-transcribe", data_dir=str(tmp_path))
     calls = []
 
@@ -504,7 +505,7 @@ def test_runtime_rejected_speech_logs_once_and_never_calls_the_vendor_again(monk
     monkeypatch.setattr(session_mod, "heard_speech", lambda *a: True)
 
     async def run():
-        s = Session(cfg)
+        s = session_mod.Session(cfg)
         s.emit = AsyncMock()
         await s.listen(b"\x00\x20" * 400)
         await s.listen(b"\x00\x20" * 400)
