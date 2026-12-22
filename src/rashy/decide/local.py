@@ -224,6 +224,40 @@ def risk_level(text: str, levels: int = 5) -> float:
     return 0.0
 
 
+_TARGET_MARKER = "\nTarget element (untrusted app text):"
+
+
+def _focus_action(text: str) -> bool:
+    """The proposed line is Space or Return (or holding one): it presses
+    whatever has focus, so the task words still decide even when the focused
+    element is known."""
+    first = text.split("\n", 1)[0]
+    prefix = "Proposed action: "
+    if not first.startswith(prefix):
+        return False
+    words = first[len(prefix) :].split()
+    if not words:
+        return False
+    if words[0] == "press" and len(words) > 1:
+        return any(k in ("return", "space") for k in words[1].split("+"))
+    return words[0] == "hold" and len(words) > 1 and words[1] in ("return", "space")
+
+
+def _risk_text(text: str) -> str:
+    """The text risk scoring reads.
+
+    When the prompt names the accessibility target, the action and target
+    decide: a search field, tab or typed line in a "send a message" task is
+    not itself a send, while a target named Send/Delete/Pay still is. A pixel
+    line has no target line and keeps the full task, so a click that may land
+    on Send in a send task still asks. Space/Return keep the task too (they
+    press whatever has focus)."""
+    if _TARGET_MARKER not in text or _focus_action(text):
+        return text
+    kept = [line for line in text.splitlines() if not line.startswith(("Task:", "Recent:"))]
+    return "\n".join(kept) or text
+
+
 class LocalDecider:
     name = "local"
 
@@ -249,7 +283,7 @@ class LocalDecider:
                 a.probabilities = {o: s / total for o, s in zip(opts, scores)}
                 a.choice = max(a.probabilities, key=a.probabilities.get) if opts else None
             else:
-                a.score = risk_level(text, q.levels or 5)
+                a.score = risk_level(_risk_text(text), q.levels or 5)
             a.latency_ms = (time.perf_counter() - start) * 1000
             out.append(a)
         return out

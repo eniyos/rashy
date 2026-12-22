@@ -572,7 +572,7 @@ def load_config(
         elif p.stat().st_size > MAX_CONFIG_BYTES:
             raise ConfigError(f"cannot read config {p}: larger than {MAX_CONFIG_BYTES} bytes")
         try:
-            # Windows PowerShell 5.1 writes a leading BOM with -Encoding UTF8.
+            # Some editors and shells write a leading UTF-8 BOM.
             data = tomllib.loads(p.read_bytes().decode("utf-8-sig"))
             if path is None and p == CWD_CONFIG:
                 data = _only_adds_exclusions(cfg, _untrusted(data))

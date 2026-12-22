@@ -13,6 +13,7 @@ from contextlib import AsyncExitStack, contextmanager, suppress
 from dataclasses import asdict, replace
 from io import BytesIO
 
+import httpx
 from PIL import Image
 
 from .. import draw, instant
@@ -20,7 +21,7 @@ from ..app_notes import AppNotes
 from ..audio import local_speech
 from ..audio.local_speech import LocalSpeechError, is_local
 from ..audio.early import EarlyTranscriber, early_enabled
-from ..audio.stt import AudioTooLong, MissingSTTKey, SpeechOff, make_stt, voice_stays_local
+from ..audio.stt import LOCAL_VENDOR, AudioTooLong, MissingSTTKey, SpeechOff, make_stt, voice_stays_local
 from ..audio.utterance import clean_transcript, heard_speech, is_stop
 from ..brain import BrainConfig
 from ..brain.loop import REFUSED_STUCK
@@ -41,7 +42,7 @@ from ..safety.gate import TypedLine
 from ..tasks import TaskStore
 from ..tasks.routines import Recording
 from ..elements import ElementStore
-from ..types import Frame
+from ..types import DisplayGeometry, Frame
 from .dispatch import DryRunOnly, MissingKey, SessionBrain, WireGate, WireSink, scripted
 from . import routines
 
@@ -173,7 +174,7 @@ def log(line: str) -> None:
     print(line, file=sys.stderr, flush=True)
 
 
-def slow_local_hint(cfg, platform) -> str:
+def slow_local_hint(cfg) -> str:
     """What helps when a model on this computer timed out (public #1225): it is
     usually slow on a large screenshot. "" for a hosted model."""
     from ..safety.egress import is_local
@@ -184,11 +185,6 @@ def slow_local_hint(cfg, platform) -> str:
         local = False
     if not local:
         return ""
-    if platform == "linux":
-        return (
-            " The model on this computer is too slow for this screenshot size: start the Linux client "
-            "with --max-width 1280 to send smaller screenshots, or pick a smaller model."
-        )
     return " The model on this computer is too slow: pick a smaller model."
 
 
@@ -316,6 +312,15 @@ class Session:
         # (audio/early.py); one per recording, handed to listen() at the end.
         # It only transcribes: nothing is planned or run before the release.
         self.early = None
+        # Sticky local-Whisper fallback: the first time the configured Whisper
+        # server does not answer, this session stops dialling it for every
+        # next utterance. A downloaded on-device model answers instead when
+        # there is one; otherwise the cached error goes to the app, which can
+        # transcribe on device, without another network call or log line.
+        self._stt_down_spec: str | None = None
+        self._stt_down_error: LocalSpeechError | None = None
+        self._stt_fallback_spec: str | None = None
+        self._stt_down_logged = False
         self.warming = None  # the chosen provider getting ready (warm_provider)
         self.display = 0
         self.live = None
@@ -346,8 +351,8 @@ class Session:
         # The brain's half of the owner proof (Hub.owner_proof), sent back in
         # session.created so the app knows this is the brain it started.
         self.owner_proof = None
-        # The client's OS from session.create (macos, windows, linux); None
-        # until a client names one: the brain's own OS (platforms.py).
+        # The client's OS from session.create (macOS only); None until a
+        # client names one (platforms.py).
         self.platform = None
         self.app_notes = getattr(cfg, "app_notes", True)  # per-app notes in the prompt
         self.last_error = None
@@ -524,6 +529,54 @@ class Session:
         except Exception as exc:
             log(f"provider warm-up skipped: {type(exc).__name__}")
 
+    def _frame_display(self, d: dict) -> DisplayGeometry | None:
+        """Where a wire frame's pixels sit in global screen points: its
+        `region` (a crop, or the source rect newer clients always send), else
+        the display from session.create. None when the client gave neither."""
+        display = d.get("display")
+        display_id = display if type(display) is int else self.display
+        if type(display_id) is not int:
+            return None
+        info = self.displays.get(display_id)
+        scale = d.get("scale")
+        if isinstance(scale, bool) or not isinstance(scale, (int, float)) or not math.isfinite(scale) or scale <= 0:
+            info_scale = info.get("scale") if isinstance(info, dict) else None
+            valid = (
+                not isinstance(info_scale, bool)
+                and isinstance(info_scale, (int, float))
+                and math.isfinite(info_scale)
+                and info_scale > 0
+            )
+            scale = info_scale if valid else 1.0
+
+        def number(v) -> bool:
+            return not isinstance(v, bool) and isinstance(v, (int, float)) and math.isfinite(v)
+
+        region = d.get("region")
+        if (
+            isinstance(region, (list, tuple))
+            and len(region) == 4
+            and all(number(v) for v in region)
+            and region[2] > 0
+            and region[3] > 0
+        ):
+            x, y, w, h = (float(v) for v in region)
+            return DisplayGeometry(display_id, x, y, w, h, float(scale))
+        if not isinstance(info, dict):
+            return None
+        origin, w, h = info.get("origin"), info.get("width_pt"), info.get("height_pt")
+        if not (
+            isinstance(origin, (list, tuple))
+            and len(origin) == 2
+            and all(number(v) for v in origin)
+            and number(w)
+            and w > 0
+            and number(h)
+            and h > 0
+        ):
+            return None
+        return DisplayGeometry(display_id, float(origin[0]), float(origin[1]), float(w), float(h), float(scale))
+
     def media(self, msg):
         kind, ts, seq = HEADER.unpack_from(msg)
         if not math.isfinite(ts) or ts < 0:
@@ -613,6 +666,8 @@ class Session:
             self.early = None
 
     def feed_early(self, payload):
+        if self._stt_down_spec == self.cfg.stt:
+            return  # already known unreachable this session: no extra dial per recording
         if self.early is None:
             try:
                 vendor = key_vendor(self.cfg.stt)
@@ -649,19 +704,46 @@ class Session:
         self._key_notices.add(message)
         await self.emit("error", code="key_rejected", message=message)
 
+    @staticmethod
+    def _stt_unreachable(exc: BaseException) -> bool:
+        """A local Whisper server that did not answer (no loopback listener,
+        timeout or transport failure), as opposed to an HTTP error it returned."""
+        if isinstance(exc, httpx.TransportError):
+            return True
+        if isinstance(exc, LocalSpeechError):
+            detail = str(getattr(exc, "detail", "") or exc)
+            return "No local Whisper server answers" in detail
+        return False
+
     async def transcribe(self, pcm: bytes) -> str:
         """The configured speech-to-text. When it cannot transcribe (no key,
         voice kept local, model not ready, or it failed), a speech model
         downloaded on this computer is tried next. If that fails too, the
         error tells the app (`speech_fallback`), which can use Apple's
-        on-device speech. Nothing is sent anywhere on the fallback path."""
+        on-device speech. Nothing is sent anywhere on the fallback path.
+
+        A local Whisper server that did not answer is remembered for this
+        session: later utterances do not dial it again (the fallback model or
+        the cached error answers immediately)."""
         if self.cfg.stt_key_rejected:
             vendor = self.cfg.stt_key_rejected
             raise STTKeyRejected(vendor, self.cfg.rejected_keys.get(vendor, 401))
         spec = self.cfg.stt
+        if self._stt_down_spec is not None and self._stt_down_spec != spec:
+            self._stt_down_spec = None
+            self._stt_down_error = None
+            self._stt_fallback_spec = None
+            self._stt_down_logged = False
         vendor = key_vendor(spec)
         if vendor and (status := self.cfg.rejected_keys.get(vendor)):
             raise STTKeyRejected(vendor, status)
+        if self._stt_down_spec == spec and self._stt_down_error is not None:
+            if self._stt_fallback_spec:
+                try:
+                    return await make_stt(self._stt_fallback_spec, self.cfg).transcribe(pcm, 24000)
+                except Exception:
+                    raise self._stt_down_error from None
+            raise self._stt_down_error
         try:
             return await make_stt(spec, self.cfg).transcribe(pcm, 24000)
         except AudioTooLong:
@@ -671,7 +753,23 @@ class Session:
             if status is not None and vendor not in self.cfg.rejected_keys:
                 self.note_stt_rejected(vendor, status)
                 await self.notify_key_problems()
-            local = local_speech.downloaded(exclude=spec)
+            local = self._stt_fallback_spec or local_speech.downloaded(exclude=spec)
+            if split_spec(spec)[0] == LOCAL_VENDOR and self._stt_unreachable(exc):
+                cached = (
+                    exc
+                    if isinstance(exc, LocalSpeechError)
+                    else LocalSpeechError(
+                        "No local Whisper server. See Settings.",
+                        f"No local Whisper server answers ({type(exc).__name__}). Start it as in the README "
+                        "section Voice that stays on your Mac, pick a speech model on this Mac, or turn off "
+                        "Voice stays on this Mac in Settings > Voice.",
+                    )
+                )
+                self._stt_down_spec = spec
+                self._stt_down_error = cached
+                self._stt_fallback_spec = local
+                if local is None:
+                    raise cached from (exc.__cause__ or exc)
             if local is None:
                 if status is not None:
                     raise STTKeyRejected(vendor, status) from None
@@ -682,6 +780,8 @@ class Session:
             except Exception:
                 if status is not None:
                     raise STTKeyRejected(vendor, status) from None
+                if self._stt_down_spec == spec and self._stt_down_error is not None:
+                    raise self._stt_down_error from None
                 raise exc from None
 
     async def heard(self, text: str) -> None:
@@ -748,7 +848,15 @@ class Session:
                 f"{exc.limit_s:.0f} s at a time. Nothing was sent. Say it in shorter parts, or type it.",
             )
         except LocalSpeechError as exc:
-            await self.audio_error(_fit(str(exc), "Speech model not ready. See Settings."), exc.detail, fallback=True)
+            repeated = self._stt_down_spec == self.cfg.stt and self._stt_down_logged
+            await self.audio_error(
+                _fit(str(exc), "Speech model not ready. See Settings."),
+                exc.detail,
+                fallback=True,
+                log_line=not repeated,
+            )
+            if self._stt_down_spec == self.cfg.stt:
+                self._stt_down_logged = True
         except MissingKey as exc:
             # Speech was recognized; the model has no key. Same code and words
             # as a typed request, so the app can send the user to Settings.
@@ -805,6 +913,10 @@ class Session:
                         f.meta.update(
                             {k: d[k] for k in ("display", "scale", "changed_rect", "region", "windows") if k in d}
                         )
+                        if any(k in d for k in ("display", "scale", "region")):
+                            geometry = self._frame_display(d)
+                            if geometry is not None:
+                                f.display = geometry
                         # When the pixels were captured (client clock). Only a
                         # real time at or before the frame's own `ts` counts:
                         # _settle trusts it to place the frame after an input.
@@ -1164,7 +1276,7 @@ class Session:
         vendor = key_vendor(spec)
         if vendor is not None and self.cfg.api_key(vendor) is None:
             envs = self.cfg.key_envs.get(vendor) or [vendor.upper() + "_API_KEY"]
-            raise MissingKey(vendor, envs[0], self.platform)
+            raise MissingKey(vendor, envs[0])
 
     async def start(self, text, mode=None, provider=None, decider=None, key=None, user=False):
         """user=True only for tasks the user started in the app (typed, spoken,
@@ -1345,13 +1457,13 @@ class Session:
             else:
                 message = failure_message(result)
                 if result.status == "timeout" or timed_out(result.error or ""):
-                    message = with_hint(message, slow_local_hint(self.cfg, self.platform))
+                    message = with_hint(message, slow_local_hint(self.cfg))
                 self.tasks.note(failure_note(result, message), t.id)
                 self.stopped.add(t.id)
                 log(f"task {t.id} {result.status}: {message}")
                 await self.emit("error", code=result.status, message=message)
         except TimeoutError:
-            message = with_hint("Task exceeded its time limit", slow_local_hint(self.cfg, self.platform))
+            message = with_hint("Task exceeded its time limit", slow_local_hint(self.cfg))
             self.stopped.add(t.id)
             self.tasks.note(message, t.id)
             log(f"task {t.id} timeout: {message}")
@@ -1376,7 +1488,7 @@ class Session:
         """An unexpected exception ended the task: name it instead of a bare "Task failed"."""
         message = f"Task failed: {error_text(exc)}"[:300]
         if timed_out(type(exc).__name__):  # httpx ReadTimeout, ConnectTimeout... (public #1225)
-            message = with_hint(message, slow_local_hint(self.cfg, getattr(self, "platform", None)))
+            message = with_hint(message, slow_local_hint(self.cfg))
         self.stopped.add(t.id)
         self.tasks.note(message, t.id)
         log(f"task {t.id} failed: {message}")

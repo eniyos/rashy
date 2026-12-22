@@ -21,6 +21,27 @@ public final class SessionClock: @unchecked Sendable {
     }
 }
 
+/// Bounds for the confirmation countdown (Settings > Safety and the
+/// on-screen confirmation pill). A short countdown was too easy to miss; the
+/// minimum keeps a confirmation on screen long enough to read and cancel.
+public enum Confirmation: Sendable {
+    public static let defaultCountdown = 5
+    public static let minCountdown = 3
+    public static let maxCountdown = 10
+    public static let countdownRange = minCountdown...maxCountdown
+
+    public static func clamped(_ seconds: Int) -> Int {
+        min(maxCountdown, max(minCountdown, seconds))
+    }
+
+    /// A saved countdown: absent or below the minimum (an old build saved 1)
+    /// uses the new default instead of a countdown too short to cancel.
+    public static func stored(_ seconds: Int?) -> Int {
+        guard let seconds, seconds >= minCountdown else { return defaultCountdown }
+        return clamped(seconds)
+    }
+}
+
 /// Esc twice within `window` seconds stops everything. Pure logic.
 public struct KillSwitch: Sendable {
     public var window: Double
