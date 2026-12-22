@@ -25,7 +25,7 @@ import Testing
         #expect(anon.value(forHTTPHeaderField: "Authorization") == nil)
 
         // Base URLs the brain would refuse are never sent to.
-        for base in ["http://gw.example/v1", "https://user:pass@Gw.example/v1", "ftp://gw.example/v1", "",
+        for base in ["http://gw.example/v1", "https://user:pass@localhost/v1", "ftp://gw.example/v1", "",
                      "https://gw.example/v1?token=x"] {
             #expect(KeyCheck.customEndpointPlan(baseURL: base, key: "k") == .saveUnchecked, "\(base)")
         }
@@ -73,7 +73,7 @@ import Testing
         let before = requests.count
         let invalid = await probe(base: "http://gw.example/v1", status: 200, data: body)
         #expect(invalid.verdict == .notVerified && invalid.models.isEmpty)
-        #expect(await KeyCheck.checkCustomEndpoint(baseURL: "https://user:pass@gw.example/v1", key: "k") { _ in
+        #expect(await KeyCheck.checkCustomEndpoint(baseURL: "https://user:pass@localhost/v1", key: "k") { _ in
             Issue.record("must not send")
             return (200, nil)
         } == .notVerified)
