@@ -1,3 +1,4 @@
+import AppKit
 import ApplicationServices
 import CoreGraphics
 import Foundation
@@ -29,9 +30,67 @@ public enum PostError: Error, CustomStringConvertible, Equatable {
 /// Records events instead of posting them (dry-run and tests).
 public final class RecordingPoster: EventPoster {
     public private(set) var log: [(OSEvent, PostTarget)] = []
+    /// Called after each recorded event; tests use it to simulate the target app.
+    public var onPost: ((OSEvent) -> Void)?
     public init() {}
-    public func post(_ e: OSEvent, to target: PostTarget) throws { log.append((e, target)) }
+    public func post(_ e: OSEvent, to target: PostTarget) throws {
+        log.append((e, target))
+        onPost?(e)
+    }
     public func clear() { log.removeAll() }
+}
+
+/// One pasteboard item's types and data, copied so the clipboard can be put
+/// back exactly as it was after a typing paste fallback.
+public struct PasteboardEntry: Equatable, Sendable {
+    public var type: String
+    public var data: Data
+    public init(type: String, data: Data) {
+        self.type = type
+        self.data = data
+    }
+}
+
+public struct PasteboardSnapshot: Equatable, Sendable {
+    public var items: [[PasteboardEntry]]
+    public init(items: [[PasteboardEntry]]) { self.items = items }
+}
+
+/// The general clipboard, replaceable in tests.
+public protocol Clipboard: AnyObject {
+    func snapshot() -> PasteboardSnapshot
+    func setString(_ text: String)
+    func restore(_ snapshot: PasteboardSnapshot)
+}
+
+public final class SystemClipboard: Clipboard {
+    let board: NSPasteboard
+
+    public init(board: NSPasteboard = .general) { self.board = board }
+
+    public func snapshot() -> PasteboardSnapshot {
+        let items: [[PasteboardEntry]] = (board.pasteboardItems ?? []).map { item in
+            item.types.compactMap { type in
+                item.data(forType: type).map { PasteboardEntry(type: type.rawValue, data: $0) }
+            }
+        }
+        return PasteboardSnapshot(items: items)
+    }
+
+    public func setString(_ text: String) {
+        board.clearContents()
+        board.setString(text, forType: .string)
+    }
+
+    public func restore(_ snapshot: PasteboardSnapshot) {
+        board.clearContents()
+        let items = snapshot.items.map { entries -> NSPasteboardItem in
+            let item = NSPasteboardItem()
+            for entry in entries { item.setData(entry.data, forType: NSPasteboard.PasteboardType(entry.type)) }
+            return item
+        }
+        if !items.isEmpty { board.writeObjects(items) }
+    }
 }
 
 /// Builds CGEvents tagged with `Rashy.eventTag` and posts them.
@@ -80,6 +139,21 @@ public final class CGEventPoster: EventPoster {
         switch target {
         case .system: ev.post(tap: .cghidEventTap)
         case .process(let pid): ev.postToPid(pid)
+        }
+    }
+
+    /// One unicode chunk of at most `EventPlanner.typeChunk` UTF-16 units as a
+    /// key-down/key-up pair. `EventPlanner.typeUnits` guarantees the limit.
+    func postUnicode(_ text: String, flags: UInt64, to target: PostTarget) throws {
+        let units = Array(text.utf16)
+        guard !units.isEmpty, units.count <= EventPlanner.typeChunk else { throw PostError.createFailed("unicode") }
+        for down in [true, false] {
+            guard let ev = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: down) else {
+                throw PostError.createFailed("unicode")
+            }
+            units.withUnsafeBufferPointer { ev.keyboardSetUnicodeString(stringLength: units.count, unicodeString: $0.baseAddress) }
+            tag(ev, flags: flags)
+            deliver(ev, target)
         }
     }
 
@@ -136,14 +210,17 @@ public final class CGEventPoster: EventPoster {
             deliver(ev, target)
             downStrokes[key] = e.kind == .keyDown ? stroke : nil
         case .unicode:
-            let units = Array((e.text ?? "").utf16)
-            for down in [true, false] {
-                guard let ev = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: down) else {
-                    throw PostError.createFailed("unicode")
+            let text = e.text ?? ""
+            guard !text.isEmpty else { return }
+            // A raw unicode event may arrive with any length: one CGEvent takes
+            // at most 20 UTF-16 units, so split it here too and send newlines
+            // and tabs as Return and Tab key events.
+            for unit in EventPlanner.typeUnits(text, flags: e.flags) {
+                if unit.events.count == 1, unit.events[0].kind == .unicode {
+                    try postUnicode(unit.text, flags: e.flags, to: target)
+                } else {
+                    for sub in unit.events { try post(sub, to: target) }
                 }
-                units.withUnsafeBufferPointer { ev.keyboardSetUnicodeString(stringLength: units.count, unicodeString: $0.baseAddress) }
-                tag(ev, flags: e.flags)
-                deliver(ev, target)
             }
         case .scroll:
             guard let ev = CGEvent(scrollWheelEvent2Source: source, units: .line, wheelCount: 2, wheel1: Int32(e.dy), wheel2: Int32(e.dx), wheel3: 0) else {
