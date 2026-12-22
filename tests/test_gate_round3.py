@@ -197,8 +197,6 @@ def test_every_line_break_in_typed_text_asks(brk):
     [
         ("macos", 'hold cmd\nhold shift\ntype "d"\nrelease all\ndone "sent"\n'),
         ("macos", 'hold cmd\ntype "x\\n"\nrelease all\ndone "sent"\n'),
-        ("windows", 'hold alt\ntype "s"\nrelease all\ndone "sent"\n'),
-        ("windows", 'hold ctrl\ntype "x\\n"\nrelease all\ndone "sent"\n'),
     ],
 )
 def test_typing_under_held_modifiers_is_a_chord(monkeypatch, platform, script):

@@ -31,9 +31,6 @@ from rashy.types import Frame
 STUB = Path(__file__).with_name("codex_stub.py")
 MSGS = [Message("system", "SYSTEM PROMPT"), Message("user", "Task: open a new Safari tab")]
 FRAME = Frame(b"\xff\xd8jpeg", 64, 40, 0.0)
-# Trusting a Codex rests on POSIX owners and mode bits; on Windows none is
-# trusted (test_doctor_without_posix_ownership_checks), and the stub runs by shebang.
-posix_only = pytest.mark.skipif(sys.platform == "win32", reason="no Codex is trusted on Windows yet")
 
 
 @pytest.fixture(autouse=True)
@@ -50,8 +47,6 @@ def codex(tmp_path, monkeypatch):
     """A `codex` executable that is the stub, plus its JSONL log. Rashy gives
     Codex a trimmed environment, so the stub's settings travel in a file the
     wrapper loads, not in environment variables."""
-    if sys.platform == "win32":
-        pytest.skip("no Codex is trusted on Windows yet")
     exe = tmp_path / "bin" / "codex"
     exe.parent.mkdir()
     settings = tmp_path / "stub-settings.json"
@@ -101,7 +96,6 @@ def make_exe(path: Path, mode=0o755) -> Path:
     return path
 
 
-@posix_only
 def test_find_codex_uses_trusted_folders_and_never_installs(tmp_path):
     home = tmp_path / "home"
     exe = make_exe(home / ".local/bin/codex")
@@ -118,30 +112,6 @@ def unexpected_status(_):
     pytest.fail("doctor must not probe Codex login status")
 
 
-def test_doctor_without_posix_ownership_checks(tmp_path, monkeypatch):
-    """Windows has no getuid. Neither discovery nor an explicit path can establish trust."""
-    exe = make_exe(tmp_path / "bin/codex")
-    monkeypatch.delattr(os, "getuid", raising=False)
-    monkeypatch.setattr(Path, "home", lambda: tmp_path)
-    monkeypatch.setenv("PATH", str(exe.parent))
-    monkeypatch.delenv("RASHY_CODEX_BIN", raising=False)
-
-    assert chatgpt.find_codex() is None
-    assert chatgpt.trusted_executable(exe) is None
-    line, fix = chatgpt_plan_check(Config(provider="fake:demo"), status=unexpected_status)
-    assert "lookup skipped" in line and "ownership" in line and "not found" not in line
-    assert fix is None
-    cfg = Config(provider="codex:", codex_bin=str(exe))
-    assert chatgpt.find_codex(cfg) is None
-    selected_line, fix = chatgpt_plan_check(cfg, status=unexpected_status)
-    assert selected_line == line
-    assert fix and "Choose another provider" in fix and "could not find" not in fix
-    assert chatgpt_plan_check(Config(provider="chatgpt:"), status=unexpected_status) == (line, fix)
-    with pytest.raises(ProviderError, match="ownership"):
-        collect(get_provider("codex:", cfg))
-
-
-@posix_only
 def test_relative_empty_and_current_folder_path_entries_never_run(tmp_path, monkeypatch):
     """PATH=. or an empty PATH entry must not pick ./codex from wherever the brain runs."""
     work = tmp_path / "work"
@@ -175,7 +145,6 @@ def test_a_cloned_repo_config_cannot_choose_the_codex_binary(tmp_path, monkeypat
     assert config.load_config(tmp_path / "repo/rashy.toml").codex_bin == str(planted)  # explicit --config
 
 
-@posix_only
 def test_usual_install_folders_win_over_earlier_path_folders(tmp_path):
     home = tmp_path / "home"
     installed = make_exe(home / ".local/bin/codex")
@@ -183,7 +152,6 @@ def test_usual_install_folders_win_over_earlier_path_folders(tmp_path):
     assert chatgpt.find_codex(None, env={"PATH": str(shadow.parent)}, home=home) == str(installed)
 
 
-@posix_only
 @pytest.mark.parametrize("what", ["file", "folder", "link-target"])
 def test_codex_others_can_replace_is_refused(tmp_path, what):
     nobody = tmp_path / "nobody"

@@ -23,7 +23,6 @@ if SCRIPT is None:
 
 IS_MAC = sys.platform == "darwin" and shutil.which("hdiutil") is not None
 DMG = "Rashy-macOS.dmg"
-APPIMAGE = "Rashy-linux-x86_64.AppImage"
 
 
 def sha256(path: Path) -> str:
@@ -118,14 +117,6 @@ def detach_images_under(root: Path) -> None:
                 )
 
 
-@pytest.fixture
-def linux_release(tmp_path):
-    release = tmp_path / "release"
-    release.mkdir()
-    (release / APPIMAGE).write_bytes(b"\x7fELF fake appimage\n")
-    return release
-
-
 def test_shellcheck_clean():
     sc = shutil.which("shellcheck")
     if not sc:
@@ -195,45 +186,14 @@ def test_missing_release_fails(tmp_path):
     release = tmp_path / "empty"
     release.mkdir()
     dest = tmp_path / "Apps"
-    r = run(tmp_path, release, dest, RASHY_OS="Linux", RASHY_ARCH="x86_64")
+    r = run(tmp_path, release, dest)
     assert r.returncode != 0 and "could not download" in r.stderr
     assert not dest.exists()
-
-
-def test_linux_good_hash_installs_the_appimage(tmp_path, linux_release):
-    write_sums(linux_release, {APPIMAGE: sha256(linux_release / APPIMAGE)})
-    dest = tmp_path / "bin"
-    r = run(tmp_path, linux_release, dest, RASHY_OS="Linux", RASHY_ARCH="x86_64")
-    assert r.returncode == 0, r.stdout + r.stderr
-    installed = dest / "rashy"
-    assert installed.read_bytes() == (linux_release / APPIMAGE).read_bytes()
-    assert os.access(installed, os.X_OK)
-    assert not leftovers(tmp_path)
-
-
-def test_linux_bad_hash_installs_nothing(tmp_path, linux_release):
-    write_sums(linux_release, {APPIMAGE: "f" * 64})
-    dest = tmp_path / "bin"
-    r = run(tmp_path, linux_release, dest, RASHY_OS="Linux", RASHY_ARCH="x86_64")
-    assert r.returncode != 0 and "checksum mismatch" in r.stderr
-    assert not (dest / "rashy").exists() and not leftovers(tmp_path)
-
-
-def test_linux_other_arch_is_refused(tmp_path, linux_release):
-    r = run(tmp_path, linux_release, tmp_path / "bin", RASHY_OS="Linux", RASHY_ARCH="aarch64")
-    assert r.returncode != 0 and "x86_64" in r.stderr
-
-
-def test_windows_prints_the_msi_link(tmp_path, linux_release):
-    r = run(tmp_path, linux_release, tmp_path / "x", RASHY_OS="MINGW64_NT-10.0")
-    assert r.returncode == 0
-    assert linux_release.as_uri() + "/Rashy-windows-x64.msi" in r.stdout
-    assert not (tmp_path / "x").exists()
 
 
 def test_unrendered_template_refuses_to_guess_a_repo(tmp_path):
     if "{{REPO_SLUG}}" not in SCRIPT.read_text(encoding="utf-8"):
         pytest.skip("rendered copy")
-    env = {"PATH": os.environ.get("PATH", ""), "HOME": str(tmp_path), "RASHY_OS": "Linux"}
+    env = {"PATH": os.environ.get("PATH", ""), "HOME": str(tmp_path)}
     r = subprocess.run(["sh", str(SCRIPT)], env=env, capture_output=True, text=True, timeout=30)
     assert r.returncode != 0 and "unrendered template" in r.stderr

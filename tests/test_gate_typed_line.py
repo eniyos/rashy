@@ -59,12 +59,6 @@ def test_a_command_typed_in_pieces_is_checked_on_return(monkeypatch, lines, verd
     assert action == verdict and reason.endswith(TYPED_LINE_NOTE), out
 
 
-def test_windows_shell_rules_see_the_whole_line(monkeypatch):
-    as_brain_host(monkeypatch, "windows")
-    _, out = run(['type "de"', 'type "l /f /s /q *"', "press return"], platform="windows")
-    assert out[-1][0] == "deny", out
-
-
 @pytest.mark.parametrize(
     "lines",
     [

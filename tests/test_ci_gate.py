@@ -1,8 +1,7 @@
-"""The CI gate's own checks (scripts/ci/gate.py) and the Windows skip list (tests/conftest.py)."""
+"""The CI gate's own checks (scripts/ci/gate.py)."""
 
 from __future__ import annotations
 
-import ast
 import importlib.util
 import sys
 from pathlib import Path
@@ -31,7 +30,7 @@ permissions:
   contents: read
 jobs:
   a:
-    runs-on: ubuntu-latest
+    runs-on: macos-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -102,7 +101,7 @@ def test_leak_patterns(gate):
     assert gate.EMAIL.search(mail) and not gate.EMAIL_OK.search(mail)
     for ok in ("a" + "@" + "example.com", "1+a" + "@" + "users.noreply.github.com"):
         assert gate.EMAIL_OK.search(gate.EMAIL.search(ok).group(0))
-    assert not gate.EMAIL.search("cargo-deny" + "@" + "0.22.1")  # a version, not an address
+    assert not gate.EMAIL.search("actionlint" + "@" + "1.7.12")  # a version, not an address
 
 
 def test_conflict_markers_are_found(gate, tmp_path):
@@ -146,23 +145,6 @@ def test_the_real_cask_can_be_filled():
         pytest.skip("no Homebrew cask in this tree")
     out = load_script("fill_cask").fill(cask.read_text(), "1.2.3", "cd" * 32)
     assert 'version "1.2.3"' in out and "0" * 64 not in out
-
-
-def test_windows_skip_list_names_only_tests_that_exist():
-    """A stale entry would silently skip nothing; a typo would never skip. Both fail here."""
-    conftest = ROOT / "tests" / "conftest.py"
-    spec = importlib.util.spec_from_file_location("tests_conftest", conftest)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    missing = []
-    for node_id, reason in mod.WINDOWS_KNOWN_FAILURES.items():
-        assert reason.strip(), node_id
-        rel, name = node_id.split("::")
-        tree = ast.parse((ROOT / rel).read_text())
-        names = {n.name for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
-        if name not in names:
-            missing.append(node_id)
-    assert missing == []
 
 
 @pytest.mark.parametrize("key", ["  a:  # the only job\n", "  a :\n"])

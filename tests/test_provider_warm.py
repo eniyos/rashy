@@ -22,8 +22,6 @@ from rashy.providers import chatgpt
 from rashy.server import Hub
 from rashy.server import session as session_mod
 
-pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="no Codex is trusted on Windows yet")
-
 
 @pytest.fixture
 def codex(tmp_path):

@@ -65,7 +65,6 @@ def test_a_catalog_file_that_is_not_json_is_named(tmp_path):
     assert "vercel.json" in text and "fetched again" in text
 
 
-@pytest.mark.skipif(os.name == "nt", reason="POSIX mode bits")
 def test_a_folder_other_users_can_read_is_reported_as_shared(tmp_path):
     shared = tmp_path / "data"
     shared.mkdir(mode=0o755)

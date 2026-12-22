@@ -229,9 +229,8 @@ async def drive(s: Session, ws: FakeWS, sent: list, done) -> None:
 
 
 # A deleting combo the session's own gate confirms: cmd+delete (Move to
-# Trash) under the macOS key names; on a Windows brain `delete` is forward
-# delete, and Shift+Delete (permanent delete) is the one that asks.
-DELETING_COMBOS = ("press cmd+delete", "press shift+del")
+# Trash) under the macOS key names.
+DELETING_COMBOS = ("press cmd+delete",)
 
 
 def confirmed_combo(session) -> str:
@@ -246,18 +245,12 @@ def confirmed_combo(session) -> str:
     raise AssertionError(f"the gate confirms none of {DELETING_COMBOS} on {gate.platform}")
 
 
-@pytest.mark.parametrize("brain_os", ["darwin", "win32"])
-def test_every_frame_of_a_fake_dry_run_session_validates(brain_os, monkeypatch):
-    # Both key-name rules run on every host: the Windows one as a brain on
-    # Windows sees it (key names and the gate follow the brain's OS when the
-    # client names no platform).
+def test_every_frame_of_a_fake_dry_run_session_validates(monkeypatch):
     from types import SimpleNamespace
 
-    from rashy import platforms
     from rashy.act import keys
 
-    for module in (keys, platforms):
-        monkeypatch.setattr(module, "sys", SimpleNamespace(platform=brain_os))
+    monkeypatch.setattr(keys, "sys", SimpleNamespace(platform="darwin"))
     used = []
 
     async def run():
@@ -309,15 +302,15 @@ def test_every_frame_of_a_fake_dry_run_session_validates(brain_os, monkeypatch):
     } <= kinds
     bad = [(f["type"], errors(f)) for f in frames if errors(f)]
     assert not bad, bad
-    assert used == [{"darwin": "press cmd+delete", "win32": "press shift+del"}[brain_os]], used
+    assert used == ["press cmd+delete"], used
 
 
 # ------------------------------------------------------------------ Swift client (static)
 def swift_source() -> str:
-    for rel in ("app/Sources/RashyCore/Protocol.swift", "clients/macos/Sources/RashyCore/Protocol.swift"):
-        if (ROOT / rel).is_file():
-            return (ROOT / rel).read_text(encoding="utf-8")
-    pytest.skip("Swift client not in this checkout")
+    path = ROOT / "app/Sources/RashyCore/Protocol.swift"
+    if not path.is_file():
+        pytest.skip("Swift client not in this checkout")
+    return path.read_text(encoding="utf-8")
 
 
 def swift_event_names(src: str) -> dict[str, set[str]]:

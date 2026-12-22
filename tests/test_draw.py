@@ -298,7 +298,7 @@ async def client(mode="guide", capabilities=("ax.query", "ax.elements", "draw", 
     hub = Hub(Config(provider="fake", decider="fake", stt="fake:search"))
     with socket_dir() as tmp:
         async with ws_connection(hub.websocket, tmp + "/ws") as ws:
-            # A Mac client: drawing is not in the Windows and Linux clients yet.
+            # A Mac client: drawing is in its prompt.
             create = dict(
                 mode=mode,
                 modes=["dry-run", "background", mode],

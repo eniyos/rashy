@@ -18,7 +18,7 @@ def write(tmp_path, text: str):
     return path
 
 
-def test_utf8_config_from_windows_powershell(tmp_path, monkeypatch):
+def test_utf8_config_with_a_bom(tmp_path, monkeypatch):
     monkeypatch.delenv("RASHY_PROVIDER", raising=False)
     path = tmp_path / "rashy.toml"
     path.write_bytes(BOM_UTF8 + b'provider = "fake:demo"\r\n')
