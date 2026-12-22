@@ -139,7 +139,7 @@ def test_return_in_a_search_or_address_field_runs_without_asking(monkeypatch, fi
         monkeypatch,
         [field, MESSAGE],
         [f'{click}\ntype "jev"\npress return\ndone "searched"\n'],
-        task="Find jev on the page",
+        task="Look up jev",
         decider="fake",
         risk=0.1,
     )

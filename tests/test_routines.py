@@ -109,7 +109,7 @@ def test_save_then_replay_uses_the_current_elements_and_zero_planner_requests(tm
         async with app(tmp_path, monkeypatch) as first:
             planner = FakeProvider(script=['type #1 "Jev"\npress #2\ndone "searched"\n'])
             monkeypatch.setattr("rashy.server.session.get_provider", lambda *_: planner)
-            done = await first.ask("please find Jev on the page")
+            done = await first.ask("search for Jev")
             assert len(planner.calls) == 1
             assert any(e["type"] == "turn" for e in read_run(first.session.telemetry.path))
             assert done["state"] == "done" and done["routine"] == search().candidate("done").payload()
@@ -145,7 +145,7 @@ def test_changed_label_hands_only_the_remaining_work_to_normal_planning(tmp_path
             assert client.lines == ['type #1 "Jev"', "press #5", 'done "found"']
             assert len(planner.calls) == 1
             prompt = planner.calls[0]["messages"][1].content
-            assert "please find Jev on the page" in prompt and "1 of 2 actions already completed" in prompt
+            assert "search for Jev" in prompt and "1 of 2 actions already completed" in prompt
             assert "Find" in prompt
             assert "actions already completed" not in client.session.telemetry.path.read_text()
 
@@ -325,7 +325,7 @@ def test_blocked_or_sensitive_tasks_do_not_offer_save(tmp_path, monkeypatch):
             assert "routine" not in client.data("task.updated")[-1]
             client.approve = True
             client.frame(dict(FIELD, placeholder="Password"))
-            done = await client.ask("please find Jev on the page")
+            done = await client.ask("search for Jev")
             assert done["state"] == "done" and "routine" not in done
 
     asyncio.run(run())

@@ -5,9 +5,9 @@ permissions. After an install done by an AI agent, the grants often end up
 on the terminal while Rashy.app has none, and the app "does not take
 input". The app records its own grants in
 ~/Library/Application Support/Rashy/readiness.json (written by
-RashyCore/InputReadiness.swift at launch, on each request, and whenever
-capture health changes: no keys, no request text). This module reads that file
-and words the fixes for the app, not for the terminal.
+RashyCore/InputReadiness.swift at launch and on each request: no keys, no
+request text). This module reads that file and words the fixes for the app,
+not for the terminal.
 """
 
 from __future__ import annotations
@@ -72,33 +72,6 @@ MIC_WORDS = {
     "restricted": "restricted",
 }
 
-CAPTURE_WORDS = {
-    "screen_locked": "LOCKED (unlock the Mac)",
-    "display_asleep": "ASLEEP (wake the display)",
-    "no_display": "NO DISPLAY",
-    "screen_recording": "MISSING (Screen Recording off)",
-    "frames_missing": "NO FRAMES ARRIVING",
-    "capture_start_failed": "FAILED TO START",
-}
-
-CAPTURE_FIXES = {
-    "screen_locked": "Rashy.app cannot see the screen: the Mac's screen is locked. Unlock your Mac and try again.",
-    "display_asleep": "Rashy.app cannot see the screen: the display is asleep. Wake it and try again.",
-    "no_display": "Rashy.app cannot see the screen: no display is available. Connect a display and try again.",
-    "screen_recording": (
-        "Rashy.app cannot see the screen: Screen Recording is off for Rashy. Open "
-        f"{SETTINGS} > Screen & System Audio Recording, turn on Rashy (not this terminal), then quit and reopen Rashy."
-    ),
-    "frames_missing": (
-        "Rashy.app is not receiving screen frames. If the Mac is locked or asleep, unlock it and wake the display "
-        "and try again; otherwise reconnect Rashy."
-    ),
-    "capture_start_failed": (
-        "Rashy.app could not start screen capture. Unlock or wake your Mac and try again; if it still fails, "
-        "reconnect Rashy."
-    ),
-}
-
 
 def report(status: dict | None, app: Path | None, now: float | None = None) -> tuple[list[str], list[str]]:
     """(lines to print, fixes) for Rashy.app's own permissions."""
@@ -111,13 +84,8 @@ def report(status: dict | None, app: Path | None, now: float | None = None) -> t
             "The permissions listed at the top belong to this terminal, not to Rashy.app."
         ]
     where = status.get("app_path") or (str(app) if app else "Rashy.app")
-    issue = status.get("capture_issue")
-    if not isinstance(issue, str) or issue not in CAPTURE_WORDS:
-        issue = None
     lines = [f"Rashy.app's own permissions (recorded by the app {_age(status['checked_at'], now)}, {where}):"]
     lines.append(f"  {'Screen Recording':<17} {'ok' if status['screen_recording'] else 'MISSING'}")
-    if issue:
-        lines.append(f"  {'Capture':<17} {CAPTURE_WORDS[issue]}")
     lines.append(f"  {'Accessibility':<17} {'ok' if status['accessibility'] else 'MISSING'}")
     lines.append(f"  {'Microphone':<17} {MIC_WORDS.get(status['microphone'], status['microphone'])}")
     talk = status.get("talk_shortcut_problem")
@@ -130,19 +98,6 @@ def report(status: dict | None, app: Path | None, now: float | None = None) -> t
             "Rashy.app cannot see the screen: Screen Recording is off for Rashy. Open "
             f"{SETTINGS} > Screen & System Audio Recording, {tail}"
         )
-    elif issue == "screen_recording":
-        fixes.append(CAPTURE_FIXES["screen_recording"])
-    if issue and issue not in (
-        "screen_recording",
-        "screen_locked",
-        "display_asleep",
-        "no_display",
-        "frames_missing",
-        "capture_start_failed",
-    ):
-        fixes.append(f"Rashy.app cannot capture the screen: {issue}.")
-    elif issue in ("screen_locked", "display_asleep", "no_display", "frames_missing", "capture_start_failed"):
-        fixes.append(CAPTURE_FIXES[issue])
     if not status["accessibility"]:
         fixes.append(
             "Rashy.app cannot read or use other apps, so no screen is sent and nothing is clicked or typed: "

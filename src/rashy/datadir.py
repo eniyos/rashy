@@ -152,14 +152,7 @@ def stores(data_dir: str | Path) -> list[Store]:
         out.append(Store(NOTES_FILE, "per-app notes", _tree_size(notes), _notes_problem(notes)))
     tasks = folder / TASKS_FILE
     if tasks.exists():
-        out.append(
-            Store(
-                TASKS_FILE,
-                "tasks, notes, history, reports, failures and playbooks",
-                _tree_size(tasks),
-                _tasks_problem(tasks),
-            )
-        )
+        out.append(Store(TASKS_FILE, "tasks, notes and history", _tree_size(tasks), _tasks_problem(tasks)))
     catalog = folder / CATALOG_DIR
     if catalog.is_dir():
         lists = len(list(catalog.glob("*.json")))

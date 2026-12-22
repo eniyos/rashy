@@ -77,7 +77,6 @@ from ..decide.base import Answer, Decider, MalformedDecision
 from ..decide.local import BACKS_OUT, LocalDecider, normalize, readings, risky
 from ..platforms import resolve_platform
 from ..types import Frame
-from .send_policy import SendContext, explicit_send_verified, field_is_plain_composer, is_send_button
 from .terminal import ask_line
 
 # Running a script straight from the network, however it is spelled:
@@ -1444,16 +1443,7 @@ SAFE_KEYS = {"up", "down", "left", "right", "tab", "escape", "pageup", "pagedown
 # and "document" from Windows UIA and Linux AT-SPI). Return in one can send a
 # message, submit a form or post: a chat composer is a text area like any
 # other (dev #353).
-TEXT_INPUT_ROLES = {
-    "AXTextField",
-    "AXTextArea",
-    "AXSearchField",
-    "AXComboBox",
-    "AXSecureTextField",
-    "field",
-    "combobox",
-    "document",
-}
+TEXT_INPUT_ROLES = {"AXTextField", "AXTextArea", "AXSearchField", "AXComboBox", "field", "combobox", "document"}
 # Single-line inputs, where a search or address field's Return only searches
 # or opens the address. A text area or document is never one of these.
 SINGLE_LINE_ROLES = {"AXTextField", "AXSearchField", "AXComboBox", "field", "combobox"}
@@ -1463,57 +1453,6 @@ SINGLE_LINE_ROLES = {"AXTextField", "AXSearchField", "AXComboBox", "field", "com
 # and Firefox's placeholder. Compared lowercase.
 ADDRESS_BAR_IDS = frozenset({"web_browser_address_and_search_field", "urlbar-input"})
 ADDRESS_BAR_NAMES = frozenset({"address and search bar", "search or enter address"})
-# Browsers (macOS bundle ids, lowercase) whose web pages report a search box
-# without the AXSearchField subrole (Chromium often reports AXComboBox
-# "Search query" or AXTextField "Search"). Return in a search box submits
-# the site's search; it does not send a message. Only a browser bundle id
-# the client reports, a single-line field, a search-like name and none of
-# the chat/send/credential words qualify; every other text input still asks.
-BROWSER_APPS = frozenset(
-    {
-        "com.apple.safari",
-        "com.google.chrome",
-        "com.google.chrome.beta",
-        "com.google.chrome.dev",
-        "com.google.chrome.canary",
-        "org.chromium.chromium",
-        "org.mozilla.firefox",
-        "org.mozilla.firefoxdeveloperedition",
-        "org.mozilla.nightly",
-        "com.microsoft.edgemac",
-        "com.microsoft.edgemac.beta",
-        "com.microsoft.edgemac.dev",
-        "com.microsoft.edgemac.canary",
-        "com.brave.browser",
-        "com.brave.browser.beta",
-        "com.brave.browser.nightly",
-        "company.thebrowser.browser",  # Arc
-        "com.vivaldi.vivaldi",
-        "com.operasoftware.opera",
-        "com.operasoftware.operagx",
-    }
-)
-BROWSER_SEARCH_NAME = re.compile(r"(?i)\b(search|find|query|google|bing|duckduckgo|youtube|look ?up)\b")
-BROWSER_NOT_SEARCH = re.compile(
-    r"(?i)\b(chat|message|messages|reply|comment|comments|post|send|compose|mail|email|password|"
-    r"passcode|passphrase|sign in|log in|credit|card|payment|cvv|cvc|otp|pin)\b"
-)
-
-
-def is_secure_field(el: object) -> bool:
-    """A password field: its role or subrole names AXSecureTextField (or any
-    other secure role). Typing into one always asks, whatever it is called."""
-    if not isinstance(el, dict):
-        return False
-    return "secure" in f"{el.get('role') or ''} {el.get('subrole') or ''}".lower()
-
-
-def is_typing_field(el: object) -> bool:
-    """A positively identified non-secure text input: where typed text is
-    ordinary input. A button, link, icon or unknown role is not one."""
-    if not isinstance(el, dict) or is_secure_field(el):
-        return False
-    return str(el.get("role") or "") in TEXT_INPUT_ROLES
 
 
 def presses_return(cmd: Command) -> bool:
@@ -1530,8 +1469,6 @@ def search_or_address_field(el: dict) -> bool:
     (ADDRESS_BAR_IDS, ADDRESS_BAR_NAMES): its Return searches or loads, it
     does not send. A field merely named like one ("Email address", "Search
     notes") is a form field and asks."""
-    if is_secure_field(el):
-        return False
     role = str(el.get("role") or "")
     if role == "AXSearchField":
         return True
@@ -1630,34 +1567,15 @@ def editor_text_area(el: dict, app: str | None) -> bool:
     return True
 
 
-def browser_search_field(el: dict, app: str | None) -> bool:
-    """A browser page's single-line search box: in a browser bundle id the
-    client reports, a search-like name, and nothing around it that names a
-    chat, message, send or credential field. Return there searches; the
-    field itself must still be a non-secure text input."""
-    if (app or "").lower() not in BROWSER_APPS or str(el.get("role") or "") not in SINGLE_LINE_ROLES:
-        return False
-    if not is_typing_field(el) or element_dialog(el):
-        return False
-    names = element_names(el)
-    around = element_surroundings(el)
-    if any(BROWSER_NOT_SEARCH.search(n.replace("_", " ")) for n in around):
-        return False
-    if any(risky(n) or sensitive_floor_field(n) for n in names):
-        return False
-    return any(BROWSER_SEARCH_NAME.search(n.replace("_", " ")) for n in names)
-
-
 def return_may_send(el: object, app: str | None = None) -> bool:
     """A text input whose Return can send or submit: every text input but a
-    single-line search or address field, a search box in a browser page
-    (browser_search_field), and with `app` (the bundle id of the app it is
-    in), a text area or document in an editor app."""
+    single-line search or address field and, with `app` (the bundle id of the
+    app it is in), a text area or document in an editor app."""
     if not isinstance(el, dict):
         return False
     if str(el.get("role") or "") not in TEXT_INPUT_ROLES or search_or_address_field(el):
         return False
-    return not editor_text_area(el, app) and not browser_search_field(el, app)
+    return not editor_text_area(el, app)
 
 
 def is_focus_key(cmd: Command) -> bool:
@@ -1862,69 +1780,6 @@ _SENSITIVE_OTHER = (
     "소유자|명의|복구|시드|문구|비밀"
 )
 SENSITIVE_FIELD = re.compile(rf"{_SENSITIVE_LATIN}|{_SENSITIVE_OTHER}|\b(pin|key|keys|id|ids|dob|otp)\b")
-# The credential names the confirmation floor asks about. Narrower than
-# SENSITIVE_FIELD on purpose: a false match on the fast path only costs one
-# decider call, but on the floor it costs the user a confirmation, so the
-# broad identity and number stems (user, mail, id, number, key, code, digit)
-# stay off it: "Order id", "Key" and "Full name" keep the normal path. Every
-# stem here names a credential, payment-detail or wallet-recovery field on
-# its own. Read as substrings of a normalized name, so case, marks and
-# lookalike letters cannot dodge it and a compound like Kartennummer or
-# Bestätigungscode matches; an underscore reads as a space (card_number).
-_SENSITIVE_FLOOR_LATIN = (
-    # password, passcode, PIN
-    "passw|passcode|passphrase|pwd|kennw|wachtw|hasł|haslo|contrase|senha|mdp|clave|"
-    "mot de passe|parola d['’]?ordine|şifre|sifre|\\bsandi\\b|losenord|lösenord|salasana|heslo|jelsz|"
-    "mat khau|mật khẩu|geheimzahl|"
-    # card, card security code
-    r"\bcard\b|cardholder|cardnumber|\bkarte|\bkarten|\bcarte\b|tarjeta|cartão|cartao|\bcarta\b|\bkaart|\bkart\b|"
-    r"\bkarta\b|\bkarty\b|\bkartu\b|kreditkart|"
-    "cvv|cvc|csc|cvn|cryptogramme|prüfziffer|pruefziffer|"
-    # bank account: IBAN, SWIFT/BIC, sort code, account number
-    r"\biban\b|\bbic\b|\bblz\b|swift code|code swift|bic code|code bic|routing number|routing no|"
-    r"sort code|\bbank\b|bankverbindung|bankleitzahl|bankname|bankcode|banknummer|bankkonto|"
-    r"\bkonto\b|\bkonta\b|kontonummer|account number|account no|account #|"
-    r"\bcompte\b|\bcuenta\b|\bcuentas\b|\bconta\b|\bcontas\b|\bconto\b|\bconti\b|"
-    r"\brekening\b|\brekeningen\b|rekeningnummer|kartennummer|"
-    # one-time, verification and two-factor codes
-    r"\botp\b|one-time|one time|onetime|einmalcode|einmalpasswort|2fa|mfa|"
-    "security code|sicherheitscode|código de segurança|codigo de seguranca|"
-    "code de sécurité|code de securite|código de seguridad|codigo de seguridad|codice di sicurezza|"
-    "beveiligingscode|verification code|bestätigungscode|bestatigungscode|verifizierungscode|"
-    "code de vérification|code de verification|código de verificación|codigo de verificacion|"
-    "codice di verifica|verificatiecode|"
-    # wallet recovery phrase and private keys
-    r"\bseed(?:s| ?phrase| ?words?)?\b|mnemonics?|recovery ?(?:phrase|code|key|words?|seed|pin)|"
-    "recuper|récupér|wiederherst|herstel|odzysk|ripristin|backup (?:code|key|phrase)|"
-    "private key|private_key|secret key|secret_key|api key|api_key|"
-    r"\bpin\b|pin码|pin碼"
-)
-_SENSITIVE_FLOOR_OTHER = (
-    # ru: password, card, PIN, bank, one-time/verification code, seed/recovery, private key
-    "парол|карт|пин|банк|номер счета|номер счёта|одноразов|код подтвержд|восстанов|резервн|"
-    "мнемоник|сид|приватн|секретн|"
-    # ar: password, card, PIN, account, verification, recovery
-    "كلمة المرور|كلمة السر|بطاق|رمز التحقق|رمز الأمان|رمز الامان|حساب|تحقق|استرداد|استعادة|"
-    # hi: password, card, PIN, account, OTP/verification, recovery
-    "पासवर्ड|कार्ड|पिन|खाता|ओटीपी|सत्यापन|पुनर्प्राप्ति|"
-    # zh (simplified, traditional): password, card, account, verification code, seed/recovery, key
-    "密码|密碼|卡号|卡號|银行卡|銀行卡|信用卡|卡片|账号|帳號|账户|帳戶|验证码|驗證碼|"
-    "安全码|安全碼|助记|助記|恢复短语|恢復短語|种子|種子|私钥|私鑰|"
-    # ja: password, card, PIN, account, verification code, seed/recovery, private key
-    "パスワード|カード|暗証|口座|認証コード|ワンタイム|セキュリティコード|シード|リカバリ|復元|秘密鍵|"
-    # ko: password, card, account, verification code, seed/recovery, private key
-    "비밀번호|암호(?!화)|카드|계좌|인증번호|인증 코드|보안 코드|시드|복구|개인 키|비밀 키"
-)
-SENSITIVE_FLOOR = re.compile(rf"{_SENSITIVE_FLOOR_LATIN}|{_SENSITIVE_FLOOR_OTHER}")
-
-
-def sensitive_floor_field(text: str) -> bool:
-    """True when a field name says credentials, payment details or wallet
-    recovery: the names the confirmation floor asks about before a line
-    types into the field, whatever the decider scored it."""
-    return any(SENSITIVE_FLOOR.search(r.replace("_", " ")) for r in readings(text))
-
-
 # Scripts of the languages the word lists cover. A name in any other script
 # (Greek, Thai, Hebrew ...) is not understood, so it takes the normal path.
 _KNOWN_SCRIPTS = ("LATIN", "CYRILLIC", "ARABIC", "DEVANAGARI", "CJK", "HIRAGANA", "KATAKANA", "HANGUL")
@@ -1968,10 +1823,6 @@ class Verdict:
     decision_ms: float | None = None
     backend: str = ""
     fast: bool = False  # allowed by the fast path, without a decider call
-    # Set only for a send action (send shortcut, Return in a composer, a plain
-    # Send button) when the brain passed the explicit-send context: lets
-    # ordered_verdict allow an explicitly requested, verified send.
-    send_context: SendContext | None = None
 
 
 def normalized_score(a: Answer, levels: int) -> float | None:
@@ -2206,24 +2057,14 @@ class SafetyGate:
     def floor(cmd: Command, under: str = "", targets: Sequence[dict] = ()) -> str:
         """Why the action asks whatever the score, or "". A target whose own
         names are a risky word (button "Delete selected", an icon button with
-        help "Move to Trash", a Submit button); a field the line types into
-        whose name says credentials (textfield "Card number": the score is no
-        more reliable for a card than for a Send button); or a button in a
-        dialog whose title or text is risky (OK under "Delete Report 12?"),
-        unless the button backs out (Cancel, No). Pressing or clicking a
-        credential field only moves focus, so that keeps the score's say."""
-        typed = cmd.verb in TEXT_VERBS
-        if under and (risky(under) or (typed and sensitive_floor_field(under))):
+        help "Move to Trash", a Submit button); or a button in a dialog whose
+        title or text is risky (OK under "Delete Report 12?"), unless the
+        button backs out (Cancel, No)."""
+        if under and risky(under):
             return f"target is {under}"
         for el in SafetyGate._elements(cmd, targets):
             names = element_names(el)
-            if typed and is_secure_field(el):
-                return f"target is {element_describe(el)}"
-            if typed and cmd.verb == "el_type" and not is_typing_field(el):
-                return f"target is {element_describe(el)}"
             if any(risky(n) for n in names):
-                return f"target is {element_describe(el)}"
-            if typed and any(sensitive_floor_field(n) for n in names):
                 return f"target is {element_describe(el)}"
             dialog = element_dialog(el)
             if dialog and risky(dialog) and not BACKS_OUT.match(element_name(el)):
@@ -2321,35 +2162,6 @@ class SafetyGate:
             score = max(score, decided)
         return score, ms, backend
 
-    def send_like(
-        self,
-        cmd: Command,
-        held: Iterable[str] = (),
-        targets: Sequence[dict] = (),
-        under: str = "",
-        app: str | None = None,
-    ) -> bool:
-        """True when this line sends: a send shortcut, Return in a plain
-        non-secure text composer, or a press/click on a plain Send button.
-        Deny rules, risky dialogs and credential fields are never send-like."""
-        keys = self.keys_down(cmd, held)
-        if keys and (cmd.verb == "press" or not cmd.args.get("modifier") or keys - MODIFIER_KEYS):
-            if any(c <= keys for c in self.send_combos):
-                # When the brain knows what has focus, a send shortcut is only
-                # send-like in a plain composer, never on a password field,
-                # button, link or other known control.
-                els = self._elements(cmd, targets)
-                if not els or any(field_is_plain_composer(el) and return_may_send(el, app) for el in els):
-                    return True
-        if presses_return(cmd):
-            for el in self._elements(cmd, targets):
-                if field_is_plain_composer(el) and return_may_send(el, app):
-                    return True
-        if cmd.verb in ("el_press", "click"):
-            if any(is_send_button(el) for el in self._elements(cmd, targets)):
-                return True
-        return False
-
     async def assess(
         self,
         cmd: Command,
@@ -2360,7 +2172,6 @@ class SafetyGate:
         held: Iterable[str] = (),
         allow_fast: bool = True,
         app: str | None = None,
-        send_context: SendContext | None = None,
     ) -> Verdict:
         """Rules + risk score, no user interaction. Safe to run concurrently for
         several streamed commands so risk latency overlaps model writing.
@@ -2385,29 +2196,18 @@ class SafetyGate:
                 return Verdict("allow", f"fast path: {why}", None, 0.0, "fast path", fast=True)
             score, ms, backend = await self.risk(cmd, frame, context, under, targets)
             floor = self.floor(cmd, under, targets)
-            if not floor and cmd.verb in TEXT_VERBS and not command_element(cmd) and targets:
-                # Typing goes wherever focus is. A known focus that is not a
-                # non-secure text input (a button, link, web area...) is no
-                # place to type: asks, like unknown focus does.
-                bad = next((el for el in targets if not is_typing_field(el)), None)
-                if bad is not None:
-                    if str(bad.get("role") or ""):
-                        floor = f"the focused element is {element_describe(bad)}, not a text field"
-                    else:
-                        floor = "the focused element is unknown"
             if not floor and presses_focus(cmd) and not command_element(cmd) and not targets and not under:
                 floor = "the focused element is unknown"
             if not floor and presses_return(cmd):
                 # A known text field with focus is no reason to trust the
                 # score: Return in a chat composer sends, and a low score let
                 # it run (dev #353). It asks like unknown focus does, unless
-                # the field is a single-line search or address field, a search
-                # box of a browser page the client named, or a plain Return
-                # (Shift at most) in a document or text area of an editor app
-                # the client named.
+                # the field is a single-line search or address field, or a
+                # plain Return (Shift at most) in a document or text area of
+                # an editor app the client named.
                 plain = self.keys_down(cmd, held) <= {"return", "shift"}
-                return_app = app if plain and self.platform == "macos" else None
-                field = next((el for el in self._elements(cmd, targets) if return_may_send(el, return_app)), None)
+                editor = app if plain and self.platform == "macos" else None
+                field = next((el for el in self._elements(cmd, targets) if return_may_send(el, editor)), None)
                 if field is not None:
                     # Worded so the confirmation names it (dispatch.ask).
                     floor = f"the focused element is {element_describe(field)}, where Return may send"
@@ -2425,16 +2225,12 @@ class SafetyGate:
                 # Floor: the decider's score varies from call to call. Live, the
                 # same press on button "Delete selected" scored 0.93, 0.70 and
                 # 0.36, and at 0.36 a report was deleted without asking. A
-                # target whose own name says send, submit, delete or pay
-                # always asks, whatever the score, and so does a field whose
-                # name says credentials when the line types into it.
+                # target whose own name says send, submit, delete, pay or
+                # credentials always asks, whatever the score.
                 v = Verdict("confirm", floor, score, ms, backend)
             else:
                 v = Verdict("allow", "", score, ms, backend)
-        v = v or Verdict("allow")
-        if send_context is not None and self.send_like(cmd, held, targets, under, app):
-            v.send_context = send_context
-        return v
+        return v or Verdict("allow")
 
     async def check(self, cmd: Command, frame: Frame | None = None, context: str = "") -> Verdict:
         return await self.finalize(cmd, await self.assess(cmd, frame, context))
@@ -2446,38 +2242,20 @@ class SafetyGate:
         # cmd+delete` even when both were assessed at once (public #332).
         # Holding a key does not ask by itself. With confirmations off,
         # only quit and close shortcuts ask; deny rules still hold.
-        ctx = v.send_context
-        held_withdrawn = False
         if v.action == "allow":
             again = self.rule_check(cmd)
             if again is not None and again.action != "allow":
-                v = Verdict(again.action, again.reason, v.risk, v.decision_ms, v.backend, send_context=ctx)
+                v = Verdict(again.action, again.reason, v.risk, v.decision_ms, v.backend)
         line = self.line_check(cmd)
         if line is not None and v.action != "deny" and (line.action == "deny" or v.action == "allow"):
             # Escalate only: a Return runs the whole line typed before it.
-            v = Verdict(line.action, line.reason, v.risk, v.decision_ms, v.backend, send_context=ctx)
+            v = Verdict(line.action, line.reason, v.risk, v.decision_ms, v.backend)
         if v.action == "allow" and v.fast and (self.held_keys() or self.mouse_held()):
             # The fast path was granted with nothing held. A key or button
             # the line into a chord the decider never saw: fail closed.
-            held_withdrawn = True
             v = Verdict(
-                "confirm",
-                "a key or mouse button is held (fast path withdrawn)",
-                None,
-                v.decision_ms,
-                v.backend,
-                send_context=ctx,
+                "confirm", "a key or mouse button is held (fast path withdrawn)", None, v.decision_ms, v.backend
             )
-        if (
-            v.action == "confirm"
-            and not held_withdrawn
-            and v.send_context is not None
-            and explicit_send_verified(v.send_context)
-        ):
-            # User playbook: a message or email the user explicitly asked to
-            # send needs no extra confirmation once the recipient header and
-            # the exact composed text are verified on screen (AX table).
-            return Verdict("allow", "explicit send: recipient and content verified", v.risk, v.decision_ms, v.backend)
         if v.action == "confirm" and not self.confirmations:
             closes = self.closes(cmd)
             if closes:

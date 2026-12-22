@@ -91,11 +91,7 @@ async def run_case(case: Case, monkeypatch, timeout: float = 20.0) -> tuple[Fake
         at = now()
         await ws.send(HEADER.pack(1, at, seq) + mac.jpeg())
         await _send(ws, "media.frame.meta", seq=seq, display=7, captured=at)
-        state = dict(held=[], frontmost_app=mac.front)
-        focus = mac.ax_focus()
-        if focus is not None:
-            state["ax_focus"] = focus
-        await _send(ws, "client.state", **state)
+        await _send(ws, "client.state", held=[], frontmost_app=mac.front)
 
     with socket_dir() as tmp:
         async with ws_connection(hub.websocket, tmp + "/ws") as ws:

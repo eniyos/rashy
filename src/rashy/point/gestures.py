@@ -82,17 +82,13 @@ class Lane:
         if g.kind == "hold":
             if self.hold_from is None:
                 self.hold_from = (x, y)
-            # A pending hold sends no command, so the pointer has not moved:
-            # keep `cursor` at the last point actually commanded.
         elif g.kind == "release":
             sx, sy = self.hold_from or (x, y)
             self.hold_from = None
             if abs(sx - x) + abs(sy - y) < DRAG_MIN_PX:
                 out.append(f"click {sx} {sy}")
-                self.cursor = (sx, sy)
             else:
                 out.append(f"drag {sx} {sy} {x} {y}")
-                self.cursor = (x, y)
         elif self.held:
             # Any other gesture while a hold is pending: Dexter changed its
             # mind. Drop the hold (nothing was pressed) and do the gesture.
@@ -112,7 +108,7 @@ class Lane:
                 # Only a sent move changes where the pointer really is; a
                 # dropped step must stay measured from the last one sent.
                 self.cursor = (x, y)
-        if g.kind in {"click", "double", "right", "scroll"}:
+        else:
             self.cursor = (x, y)
         self.sent.extend(out)
         return out

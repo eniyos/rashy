@@ -4,7 +4,7 @@
 //! fixtures/backtracking.json, repeated n times and to the 2,000-character
 //! cap. A search must not grow faster than linear, must not hit the
 //! backtrack limit (an error, which denies where Python may allow), and in a
-//! release build must finish well under 50 ms at the cap.
+//! release build must finish in a few ms at the cap.
 
 use std::path::PathBuf;
 use std::time::Instant;
@@ -13,19 +13,12 @@ use rashy_gate::agent::{agent_search, starts_rashy_agent};
 use rashy_gate::deny::{deny_text, normalize_for_deny, windows_asks, windows_deny_text};
 use serde_json::Value;
 
-/// Below this a best-of timing is mostly noise, so a bigger text is only
-/// judged once its own time clears it.
+/// Below this a timing is mostly noise, so growth is not judged on it.
 const FLOOR_MS: f64 = 0.5;
-/// Timer granularity and first-call jitter at sub-millisecond scale.
-const MIN_MS: f64 = 0.05;
-/// Linear growth follows the input's size ratio. Allow twice the linear
-/// expectation: a 4x longer text may take 8x as long, which a doubled linear
-/// cost already trips, while scheduler jitter stays far under it.
-const LINEAR_TOLERANCE: f64 = 2.0;
-/// Release build on an M-series Mac: the slowest unit takes about 7.5 ms at
-/// the cap, and a loaded runner adds to that; only a real regression (growth
-/// past the tolerance above, or seconds here) should fail.
-const CAP_MS: f64 = 50.0;
+/// Linear growth doubles the time when the input doubles; quadratic is 4x.
+const MAX_RATIO: f64 = 3.0;
+/// Release build on an M-series Mac: the slowest unit takes about 5 ms.
+const CAP_MS: f64 = 15.0;
 /// A search this slow at a small size is exponential: fail before larger ones.
 const ABORT_MS: f64 = 500.0;
 
@@ -47,17 +40,12 @@ fn ms(check: Check, text: &str, runs: usize) -> f64 {
 /// try fails (other work on the machine makes single timings noisy).
 const TRIES: [usize; 3] = [5, 15, 31];
 
-/// The two timings when the bigger text grows past the linear expectation on
-/// every try.
+/// The two timings when the bigger text grows faster than linear on every try.
 fn grows(check: Check, small: &str, big: &str) -> Option<(f64, f64)> {
-    let span = big.chars().count() as f64 / small.chars().count() as f64;
-    // Comparing two sizes that differ 4x keeps the linear signal clear of
-    // jitter: linear is 4x, quadratic is 16x, and the line is at 8x.
-    let allowed = LINEAR_TOLERANCE * span;
     let mut last = None;
     for runs in TRIES {
         let (s, b) = (ms(check, small, runs), ms(check, big, runs));
-        if !(b > FLOOR_MS && b > allowed * s + MIN_MS) {
+        if !(b > FLOOR_MS && b > MAX_RATIO * s.max(FLOOR_MS / 2.0)) {
             return None;
         }
         last = Some((s, b));
@@ -120,14 +108,13 @@ fn every_deny_pattern_stays_linear_on_adversarial_repeats() {
                     slow.push(format!("{label} x {n}: over {ABORT_MS} ms"));
                     continue;
                 }
-                let (quarter_text, cap_text) = (whole(&prefix, &unit, cap / 4), whole(&prefix, &unit, cap));
+                let last = sizes.len() - 1;
+                let mut pairs = vec![(text(sizes[last - 1]), text(sizes[last]), "x 40 to x 80")];
+                let (half_text, cap_text) = (whole(&prefix, &unit, cap / 2), whole(&prefix, &unit, cap));
                 // Only runs with the same answer compare: a match ends early.
-                let pairs = if check(&quarter_text) == check(&cap_text) {
-                    vec![(quarter_text, cap_text.clone(), "quarter cap to cap")]
-                } else {
-                    let last = sizes.len() - 1;
-                    vec![(text(sizes[last - 1]), text(sizes[last]), "x 40 to x 80")]
-                };
+                if check(&half_text) == check(&cap_text) {
+                    pairs.push((half_text, cap_text.clone(), "half cap to cap"));
+                }
                 for (small, big, what) in pairs {
                     if let Some((s, b)) = grows(check, &small, &big) {
                         slow.push(format!("{label}: {what} {s:.2} -> {b:.2} ms"));

@@ -8,6 +8,7 @@ unchanged.
 
 import asyncio
 import sys
+import threading
 import time
 
 import pytest
@@ -86,18 +87,17 @@ def test_esc_twice_during_typing_still_stops_the_run_with_its_own_reason():
 
 def approved_type_line_with_a_key_after_the_prompt(keycode, delay_s, pace_s=0.03):
     """
-    Return). The monitor's callback for one more key is delivered on the first
-    typed chunk after the prompt returned, as on a real Mac where the tap
-    thread hands it to the loop while the loop is busy posting that chunk,
-    while the backend types 20 characters per chunk, pace_s apart (the event
-    loop is blocked while it posts one). Fake input only."""
+    Return). The monitor's callback for one more key runs delay_s after the
+    prompt returned, on the tap thread as on a real Mac, while the backend
+    types 20 characters per chunk, pace_s apart (the event loop is blocked
+    while it posts one). Fake input only."""
     script = 'type "' + "x" * 45 + '"\n'
     brain, provider, backend, _ = make(
         script, decider=FakeDecider({"risk": 4}), dry_run=False, max_turns=1, app_response_timeout_s=0.01
     )
     brain.executor.live = True
     brain.gate.live = True
-    pending = {}
+    timers = []
     holder = {}
 
     async def confirm(cmd, verdict):
@@ -105,11 +105,13 @@ def approved_type_line_with_a_key_after_the_prompt(keycode, delay_s, pace_s=0.03
         # "y" while the prompt is still open.
         holder["monitor"].handle("key_down", 16, tagged=False)
         await asyncio.sleep(0.005)
-        # The key is pressed delay_s from now, after the prompt closed. The
-        # event carries its press time, as the monitor stamps a real key when
-        # the OS delivers it: the loop may handle the callback much later, and
-        # the grace window is judged by the press time either way.
-        pending["at"] = time.monotonic() + delay_s
+        # The key is pressed delay_s from now. The timer thread may run late on
+        # a slow machine, so the event carries its intended press time, as the
+        # monitor stamps a real key when the OS delivers it.
+        pressed = time.monotonic() + delay_s
+        timer = threading.Timer(delay_s, holder["monitor"].handle, ("key_down", keycode, False, pressed))
+        timers.append(timer)
+        timer.start()
         return True
 
     brain.gate.confirm = confirm
@@ -118,17 +120,14 @@ def approved_type_line_with_a_key_after_the_prompt(keycode, delay_s, pace_s=0.03
     def paced(event):
         post(event)
         if event.kind == "unicode":
-            if "at" in pending:
-                # Deliver on the first typed chunk, before its pace, so the
-                # callback waits on the loop while that chunk is posted. The
-                # key's delivery then never depends on when a timer thread
-                # happens to run, which a loaded runner delayed past the last
-                # chunk (the line was typed whole before the takeover).
-                holder["monitor"].handle("key_down", keycode, tagged=False, now=pending.pop("at"))
             time.sleep(pace_s)
 
     backend.post = paced
-    result, _ = run_with_the_cli_monitor(brain, "fill the field", lambda m: holder.update(monitor=m))
+    try:
+        result, _ = run_with_the_cli_monitor(brain, "fill the field", lambda m: holder.update(monitor=m))
+    finally:
+        for timer in timers:
+            timer.join()
     return brain, backend, result
 
 

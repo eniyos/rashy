@@ -13,17 +13,7 @@ from ..act.quartz import DryRunBackend
 from ..act.executor import Executor, ExecResult
 from ..brain.loop import STOPPED_BEFORE_SEND, Brain
 from ..clock import ActionTiming
-from ..commands import (
-    COORD_VERBS,
-    ELEMENT_REF_VERBS,
-    GUIDE_VERBS,
-    MUTATING,
-    Command,
-    describe_command,
-    element_name,
-    parse_line,
-)
-from ..open_links import BROWSER_OPEN_CAPABILITY
+from ..commands import COORD_VERBS, ELEMENT_REF_VERBS, GUIDE_VERBS, MUTATING, Command, describe_command, parse_line
 from ..elements import _clean_text
 from ..platforms import resolve_platform
 from ..act.keys import normalize_key
@@ -116,59 +106,6 @@ def stale(cmd, frame, latest, now):
             return im.crop(box).tobytes()
 
     return pixels(frame) != pixels(latest)
-
-
-# How many stale_target refusals (nothing was posted for any of them) are
-# recovered before the task stops honestly: a second refusal on the same
-# target, or three in a row across targets with no action succeeding in
-# between. Without this a planner retries the same click with small jitter on
-# an animating screen until max_turns.
-STALE_TARGET_SAME_LIMIT = 2
-STALE_TARGET_STREAK_LIMIT = 3
-STALE_TARGET_RADIUS = 48  # frame pixels: points this close are the same target
-STALE_TARGET_HINT = (
-    "the screen changed around that target since your screenshot. Do not repeat the same line: "
-    "plan from the new screenshot and try a different approach — an element line (press #N, "
-    "click #N, type #N), the keyboard, or the fresh coordinates when the screen moved — or say "
-    "what is blocking you."
-)
-STALE_TARGET_NOTES = {
-    "click": "the screen kept changing where I needed to click",
-    "double": "the screen kept changing where I needed to click",
-    "el_press": "the screen kept changing where I needed to click",
-    "drag": "the screen kept changing where I needed to drag",
-    "scroll": "the screen kept changing where I needed to scroll",
-    "type": "the screen kept changing where I needed to type",
-    "el_type": "the screen kept changing where I needed to type",
-    "el_focus": "the screen kept changing where I needed to type",
-    "move": "the screen kept changing where I needed to point",
-}
-STALE_TARGET_NOTE = "the screen kept changing around the target"
-
-
-def stale_target_key(cmd, frame):
-    """What a stale_target refusal aimed at, for grouping repeated attempts:
-    ("el", #N, role, name) for an element line, ("pt", x, y) for a
-    coordinate line, None otherwise."""
-    if cmd.verb in ELEMENT_REF_VERBS:
-        el = cmd.args.get("element")
-        if isinstance(el, dict):
-            return ("el", cmd.args.get("el"), str(el.get("role") or ""), element_name(el))
-        return None
-    p = target(cmd, frame)
-    if p and isinstance(p.get("x"), (int, float)) and isinstance(p.get("y"), (int, float)):
-        return ("pt", p["x"], p["y"])
-    return None
-
-
-def same_stale_target(a, b, radius=STALE_TARGET_RADIUS):
-    """True when two stale_target keys name the same target (coordinate
-    jitter within `radius` frame pixels counts as the same point)."""
-    if a is None or b is None or a[0] != b[0]:
-        return False
-    if a[0] == "el":
-        return a == b
-    return math.hypot(a[1] - b[1], a[2] - b[2]) <= radius
 
 
 def _reported_name(name: str) -> str:
@@ -340,12 +277,6 @@ class WireSink(Executor):
         if s.mode == "guide" and cmd.verb not in GUIDE_VERBS:
             # The brain refuses these first; this holds even if a caller skips it.
             return ExecResult(cmd, error="guide_mode: Guide never acts")
-        if (
-            cmd.verb == "open"
-            and cmd.args.get("browser")
-            and (s.local or resolve_platform(s.platform) != "macos" or BROWSER_OPEN_CAPABILITY not in s.capabilities)
-        ):
-            return ExecResult(cmd, error="open_browser_unsupported")
         if cmd.verb == "say":
             await s.emit("say", text=cmd.args["text"])
         if cmd.verb == "task":
@@ -446,57 +377,14 @@ RECOVERY_HINTS = {
     "in an app that is already open.",
     "off_target_app": "this session is limited to one app, so another app or a folder cannot be opened. Do the "
     "task inside the shared app, or tell the user with say what you need them to share.",
-    "open_invalid_url": 'that address is not a valid link. Check it and write open "https://..." with any '
-    "spaces as %20.",
-    "open_browser_not_found": "that browser is not installed on this computer. Use a browser that is listed "
-    "in the prompt, or open the link without naming a browser.",
-    "open_browser_requires_web_link": "only web links (http or https) can open in a named browser. Write the "
-    "site link, or open the app by name without a browser.",
     "element_disabled": "that element is disabled right now. Look at the screenshot for what must happen first.",
     "off_target_element": "that element is not in the app you are working in. Use the elements listed this turn.",
     "background_focus": "focusing that element would bring its app to the front, which Background mode never "
     "does. Click it by its position, or type into it with type #N; if it really needs focus, say so with say "
     "and ask the user to switch to Drive mode.",
-    "background_pointer": "Background mode cannot click, scroll, drag or hold the pointer at a screen position "
-    "without moving the real pointer. Nothing was sent: use an element line (press #N, type #N), or ask the user "
-    "with say to switch to Drive mode.",
-    "background_app_hidden": "the app opened in Background is behind another window, so a click or scroll at that "
-    "point would hit the front app. Do not click through the front app: use element lines (press #N, type #N), "
-    "or ask the user with say to bring the app forward or switch to Drive mode.",
-    "type_unverified": "the focused field did not show the typed text. Click the field and try again, use type #N "
-    "when the field is listed in the element table, or ask the user with say to switch to Drive mode.",
 }
 MAX_RECOVERIES = 2  # refusals in a row before the task stops
-FOCUS_REPORT_LAG_S = 1.2  # how long a report without `after_cmd` waits after a focus move
-# Lines that cannot move keys to another app (typing text, and lines that send
-# no keys): a focus report older than one of these still names the same app.
-KEYS_STAY_PUT = frozenset({"type", "wait", "say", "note", "point", "inspect"})
-
-STOP_REASONS = {
-    "no_target_app": "no app was ready to receive input",
-    "off_target_app": "the action was outside the shared app",
-    "off_target_window": "the target was not on a visible part of the app's window",
-    "off_target_element": "the element was outside the target app",
-    "element_disabled": "the target control was disabled",
-    "background_focus": "the app needed to come to the front; bring it forward or use Drive mode",
-    "target_changed": "the target app changed while the action was running",
-    "no acknowledgement": "the app did not report whether the action ran",
-    "open_not_found": "no app or folder matched the requested name",
-    "open_failed": "macOS could not open the requested item",
-    "open_timeout": "the app took too long to open",
-    "open_invalid_url": "the link or address was not valid",
-    "open_scheme_refused": "only web links and mailto drafts can be opened",
-    "open_browser_requires_web_link": "only web links can open in a named browser",
-    "open_browser_not_found": "the requested browser is not installed",
-    "stale_target": "the screen changed before the action could run",
-    "bad_command": "the app refused that command as written",
-    "background_pointer": "Background mode cannot send raw mouse input; use element lines or Drive mode",
-    "background_app_hidden": "the app opened in Background stayed behind another window; bring it forward or use "
-    "Drive mode",
-    "type_unverified": "the typed text could not be confirmed in the field; click the field or use Drive mode",
-    "no_post_access": "macOS has not allowed Rashy to post events (Accessibility); allow it in System Settings > "
-    "Privacy & Security",
-}
+FOCUS_REPORT_LAG_S = 1.2  # a client.state this long after a focus move reflects it
 
 
 def _cmd_serial(cmd_id) -> int:
@@ -526,16 +414,10 @@ def client_to_session(at, frame):
 class SessionBrain(Brain):
     recording: Recording | None = None
     _recoveries = 0
-    _stale_streak = 0
-    _stale_same = 0
-    _stale_target = None
     stops_on_refused_line = False  # _dispatch below stops or recovers on each line
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self._stale_streak = 0  # stale_target refusals since the last action that succeeded
-        self._stale_same = 0  # of those, how many aimed at the same target as the last one
-        self._stale_target = None  # stale_target_key of the last refusal
         if isinstance(self.executor, WireSink):
             self.executor.stopping = self._stopping
             self.executor.releasing = lambda: self._releasing
@@ -546,10 +428,10 @@ class SessionBrain(Brain):
         name = self.executor.s.state.get("frontmost_app")
         return name if isinstance(name, str) else None
 
-    def notes_app(self, front=None):
+    def notes_app(self):
         """The target app when the session has one (input goes only there),
         else the app the client reports in front."""
-        return self.executor.s.target_app or (front if front is not None else self.frontmost_app())
+        return self.executor.s.target_app or self.frontmost_app()
 
     def clicks_keep_app(self):
         """Keys go to the target's process whatever a click hits: Background
@@ -563,34 +445,17 @@ class SessionBrain(Brain):
     async def front_bundle(self):
         """The bundle id the client reports for the app input goes to
         (client.state `frontmost_bundle`: in Private mode the target's, only
-        while it is in front). Trusted from a report read after the last
-        command that could send keys to another app (`after_cmd` at or past
-        its command): an older report may name Notes while a click or scroll
-        since went to Slack. A line that keeps the app (`type`, `wait`, ...)
-        does not make an earlier report stale, so typing into a browser search
-        box and submitting on the next turn still knows the browser. A report
-        without `after_cmd` counts while no line that may move keys to another
-        app has run (and only past the focus lag before any focus move). No
-        report that fresh: None, and Return asks."""
+        while it is in front). Trusted only from a report whose focus was read
+        after the last command this session sent finished (`after_cmd` is that
+        command): an older one may name Notes while a scroll since sent keys
+        to Slack (a move or scroll does not mark focus as moved). No report
+        that fresh: None, and Return asks."""
         s = self.executor.s
         bundle = s.state.get("frontmost_bundle")
-        if not isinstance(bundle, str) or len(bundle) > 255:
+        if not isinstance(bundle, str) or len(bundle) > 255 or self.client_focus() is None:
             return None
         focus = s.state.get("ax_focus")
-        if not isinstance(focus, dict) or not focus.get("role"):
-            return None
-        after = _cmd_serial(focus.get("after_cmd"))
-        if after > s.serial:
-            return None
-        if not after:
-            if getattr(s, "keys_moved_serial", 0):
-                return None  # an older client after a line that may change the front app
-            state_t = getattr(s, "state_t", 0.0)
-            moved_t = getattr(s, "focus_moved_t", 0.0)
-            if not getattr(s, "focus_moved_serial", 0) and state_t < moved_t + FOCUS_REPORT_LAG_S:
-                return None
-            return bundle
-        if after < getattr(s, "keys_moved_serial", 0):
+        if not isinstance(focus, dict) or _cmd_serial(focus.get("after_cmd")) != s.serial:
             return None
         return bundle
 
@@ -612,13 +477,12 @@ class SessionBrain(Brain):
         `after_cmd` names the last command the client had run when it started
         reading focus; a focus-moving line with a later id makes the report
         stale however recently it arrived (a slow read reports old focus).
-        A report whose read started after the last focus-moving command ran
-        (`after_cmd` at or past that command) counts at once, however soon it
-        arrives: the Mac app reads focus after each command and sends state on
-        change, so waiting a fixed lag rejected its only report and left the
-        gate thinking focus was unknown. A report without `after_cmd` counts
-        only before any line moved focus."""
+        A report without `after_cmd` counts only before any line moved focus.
+        Also, a report counts only once it arrived FOCUS_REPORT_LAG_S after
+        that line ran."""
         s = self.executor.s
+        if getattr(s, "state_t", 0.0) < getattr(s, "focus_moved_t", 0.0) + FOCUS_REPORT_LAG_S:
+            return None
         f = s.state.get("ax_focus")
         if not isinstance(f, dict):
             return None
@@ -626,8 +490,6 @@ class SessionBrain(Brain):
         if after < getattr(s, "focus_moved_serial", 0) or after > s.serial:
             # Older than the last focus move, or naming a command this
             # session never sent (c_999999999999): not a report to trust.
-            return None
-        if not after and getattr(s, "state_t", 0.0) < getattr(s, "focus_moved_t", 0.0) + FOCUS_REPORT_LAG_S:
             return None
         role, title, context = (_clean_text(f.get(k)) for k in ("role", "title", "context"))
         if not role:
@@ -638,18 +500,6 @@ class SessionBrain(Brain):
         if context:
             el["dialog"] = context
         return el
-
-    def _front_reported_after(self, t: float) -> bool:
-        """True when the client reported state after the target-open line:
-        either its state arrived after `t`, or its focus report names a
-        command at or past the open's command id."""
-        s = self.executor.s
-        if getattr(s, "state_t", 0.0) > t:
-            return True
-        focus = s.state.get("ax_focus")
-        if not isinstance(focus, dict):
-            return False
-        return _cmd_serial(focus.get("after_cmd")) >= getattr(self, "_target_opened_serial", 0) > 0
 
     async def _dispatch(self, cmd, timing, frame, assessment=None, plan=None):
         if cmd.verb == "point" or self.refuses(cmd):
@@ -669,14 +519,10 @@ class SessionBrain(Brain):
             return  # past this turn's mouse-drawing limit: no command id, the run goes on next turn
         if self.refuses_long_type(cmd, timing, assessment):
             return  # too long for Windows Drive: no command id, the model splits it next turn
-        if (why := self._off_target(cmd)) is not None:
-            self._refuse_off_target(cmd, timing, assessment, why)
-            return  # not the app the user named: no command id, feedback tells the planner
         if not s.local:
             self.executor.held.keys = list(s.state.get("held", []))
         s.serial += 1
         s.cmd_id = f"c_{s.serial:012d}"
-        timing.extra["cmd_id"] = s.cmd_id
         # Where the line will act, so the overlay can fly there while the gate
         # decides (feedback only: nothing is posted before the gate allows it,
         # and a denied or stopped line never reaches the client).
@@ -688,8 +534,6 @@ class SessionBrain(Brain):
             await s.emit("computer.safety.started", cmd_id=cmd_id)
         try:
             await super()._dispatch(cmd, timing, frame, assessment, plan)
-            if s.sent_cmd_id == cmd_id and cmd.verb not in KEYS_STAY_PUT:
-                s.keys_moved_serial = s.serial
         finally:
             if preview and s.sent_cmd_id != cmd_id:
                 # It showed where it would act but never went out (blocked,
@@ -697,6 +541,7 @@ class SessionBrain(Brain):
                 # takes the overlay back instead of leaving it on that target.
                 with suppress(Exception):
                     await s.emit("computer.safety.finished", cmd_id=cmd_id, withdrawn=True)
+        timing.extra["cmd_id"] = s.cmd_id
         await self.report(timing)
         if timing.extra.get("repeat_skipped") or timing.extra.get("skipped"):
             # The repeat guard skipped it, or a stop landed while it was gated
@@ -715,42 +560,20 @@ class SessionBrain(Brain):
             # A previous click may have succeeded. Its screen cannot verify the refused step.
             self._refused_turn = True
             self.interrupt("command rejected")
-            if timing.extra.get("verdict") == "deny":
-                why = (
-                    "confirmation was not granted"
-                    if timing.extra.get("not_confirmed")
-                    else "the safety check blocked the action"
-                )
-                self.killswitch.trigger(f"{cmd.verb} did not run: {why}")
-            elif error == "stale_target":
+            if error == "stale_target":
                 if not await s.ring.wait_for(lambda f: f.seq > frame.seq, 5):
                     self.killswitch.trigger("no fresh frame")
-                else:
-                    key = stale_target_key(cmd, frame)
-                    same = same_stale_target(self._stale_target, key)
-                    self._stale_same = self._stale_same + 1 if same else 1
-                    self._stale_target = key
-                    self._stale_streak += 1
-                    if self._stale_same >= STALE_TARGET_SAME_LIMIT or self._stale_streak >= STALE_TARGET_STREAK_LIMIT:
-                        self._log("stale_target_stop", line=cmd.raw, streak=self._stale_streak, same=self._stale_same)
-                        self.killswitch.trigger(STALE_TARGET_NOTES.get(cmd.verb, STALE_TARGET_NOTE))
-                    else:
-                        self.feedback.append(f"{cmd.raw} did not run (stale_target): {STALE_TARGET_HINT}")
             elif (hint := recoverable(error, s.mode)) and self._recoveries < MAX_RECOVERIES:
                 # The client refused the line and posted nothing: tell the
                 # planner why and let it try another way on the next turn.
                 self._recoveries += 1
                 self.feedback.append(f"{cmd.raw} did not run ({error.split(':')[0]}): {hint}")
             else:
-                why = STOP_REASONS.get(error.split(":", 1)[0]) if isinstance(error, str) else None
-                self.killswitch.trigger(f"{cmd.verb} failed: {why or 'the app could not complete the action'}")
+                self.killswitch.trigger("command failed or denied")
         elif cmd.verb == "note":
             await s.publish_tasks()
         elif cmd.verb in MUTATING:
             self._recoveries = 0
-            self._stale_streak = 0
-            self._stale_same = 0
-            self._stale_target = None
             if self.recording is not None and timing.extra.get("verdict") in ("allow", "confirm"):
                 hit = None
                 if cmd.verb in COORD_VERBS:
@@ -841,9 +664,6 @@ class SessionBrain(Brain):
         if any(not isinstance(c, Command) or "\n" in line or "\r" in line for c, line in zip(commands, lines)):
             raise ValueError("invalid command batch")
         self.task = "Direct commands"
-        self._named_target = None
-        self._target_opened = False
-        self._target_opened_serial = 0
         # Keys an earlier act holds down turn these lines into chords, as in a turn.
         self._planned_held = set(self.gate.held)
         with self.acting():

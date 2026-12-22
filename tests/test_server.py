@@ -49,7 +49,7 @@ async def until(ws, kind, **fields):
 
 
 @asynccontextmanager
-async def client(mode="dry-run", with_frame=True, **create):
+async def client(mode="dry-run", **create):
     """A session from the app that started the brain (it proves the owner
     token); owner_token=None: any client of a brain started by hand (no
     owner token), which serves every local client."""
@@ -69,14 +69,12 @@ async def client(mode="dry-run", with_frame=True, **create):
                 modes=["dry-run", "background", "drive"],
                 **create,
             )
-            await until(ws, "session.created", brain="rashy/0.3.1")
+            await until(ws, "session.created", brain="rashy/0.2")
             await until(ws, "computer.label.updated", label="Listening")
-            if with_frame:
-                await ws.send(frame())
-                await send(ws, "media.frame.meta", seq=17, display=7)
+            await ws.send(frame())
+            await send(ws, "media.frame.meta", seq=17, display=7)
             s = next(iter(hub.sessions))
-            if with_frame:
-                await s.ring.wait_first()
+            await s.ring.wait_first()
             yield ws, s
 
 

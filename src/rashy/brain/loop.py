@@ -10,15 +10,12 @@ newest frame, held modifiers and confirmed commands.
 from __future__ import annotations
 
 import asyncio
-import inspect
-import json
 import re
 import sys
 import time
 from contextlib import nullcontext
 from dataclasses import dataclass, field, replace
 from typing import Callable, TextIO, Protocol
-from urllib.parse import urlsplit, urlunsplit
 
 from ..console import pad, truncate
 from ..act.events import HeldState, OSEvent
@@ -59,24 +56,11 @@ from ..safety.gate import (
 )
 from ..safety.acting import acting
 from ..safety.killswitch import KillSwitch
-from ..safety.send_policy import SendContext, parse_send_intent, snapshot_elements
 from ..tasks import TaskStore
 from ..telemetry import Telemetry
 from ..types import Frame
 from ..platforms import resolve_platform
-from .failures import FailureStore, classify_cause, scrub
-from .playbooks import PlaybookStore
-from .prompt import (
-    build_context,
-    named_site_url,
-    named_target,
-    named_target_matches,
-    plain_note,
-    strip_wake,
-    system_prompt,
-    target_display,
-)
-from .report import STEP_VERBS, action_label, build_report, format_report, rung_of
+from .prompt import build_context, system_prompt
 from .stream_guard import StreamGuard
 
 DEICTIC = re.compile(r"\b(this|that|these|those|here|there|it)\b", re.I)
@@ -119,302 +103,12 @@ RETARGET_POLL_S = 0.05
 # cannot change and more turns only repeat the refusal.
 REFUSED_TURNS_LIMIT = 3
 REFUSED_STUCK = "every line was refused"
-# Client refusals that server/dispatch.py recovers from with its own
-# MAX_RECOVERIES budget and specific stop reason. They are not counted toward
-# the retry ladder's identical-action block: the dispatch layer already gives
-# the planner the refusal's recovery hint and stops on the third refusal.
-CLIENT_REFUSAL_CODES = frozenset(
-    {
-        "no_target_app",
-        "open_not_found",
-        "off_target_app",
-        "open_invalid_url",
-        "open_browser_not_found",
-        "open_browser_requires_web_link",
-        "element_disabled",
-        "off_target_element",
-        "background_focus",
-        "background_pointer",
-        "background_app_hidden",
-        "type_unverified",
-    }
-)
 # Told after an app opened in Background mode (the client said `open: app`).
 BACKGROUND_OPENED = (
     "{line} ran. In Background mode the app opens but stays behind the window in front, so the screenshot "
     "may still show another app in front: that is expected. Keys and typing now go to it. Do not open it "
-    "again to bring it forward. Coordinate clicks, double-clicks, scrolls, drags and mouse holds on another app "
-    "are refused (background_app_hidden) because the pointer would hit the front window: use element lines "
-    "(click #N on a control, type #N in a field) when they are listed, or ask the user with say to bring the app "
-    "forward or switch to Drive mode. Carry on with the task, or write done if opening it was the task."
+    "again to bring it forward; carry on with the task, or write done if opening it was the task."
 )
-# Told after a link opened in Background mode: the browser stays behind the
-# front window too, so the next screenshot may not show the page. Kept apart
-# from BACKGROUND_OPENED because no key target is promised for a folder, and a
-# URL in a target-app capture may already be visible.
-BACKGROUND_OPENED_LINK = (
-    "{line} ran. In Background mode a link opens without bringing the browser to the front, so the "
-    "screenshot may still show the app in front of it: that is expected. Do not open the link again; "
-    "if the page is not visible, wait and look. Coordinate clicks, scrolls and drags on another app are "
-    "refused (background_app_hidden): use element lines (click #N, type #N) when they are listed, or use say "
-    "to ask the user to bring the browser forward or switch to Drive mode when you need to see or click the page."
-)
-# A repeated `open` of the same link this soon after it ran is skipped: the
-# model reopened YouTube twice when the first page was still loading.
-DUPLICATE_OPEN_TURNS = 2
-# The offline LocalDecider answers every step_done with this neutral value.
-NEUTRAL_STEP_DONE = 0.5
-# Refused in Background mode: screenshots need the system chord, which is
-# only posted in Drive mode.
-BACKGROUND_SCREENSHOT = (
-    "{line} refused: in Background mode keys go only to the shared app, so screenshot shortcuts do not "
-    "work. Ask the user with say to switch to Drive mode or take the screenshot themselves; do not try the "
-    "shortcut again. The rest of that turn was skipped."
-)
-# What an instant screenshot request says when the chord is refused: the
-# instant lane surfaces the timing's error as "“<task>” did not run: <why>".
-SCREENSHOT_NEEDS_DRIVE = "{mode} mode cannot take screenshots; switch to Drive mode or take the screenshot yourself"
-# Told when a done claims success before any action has run and the verifier is
-# neutral (the offline local checker answers 0.5): nothing was done or shown to
-# verify, so the claim is refused and the planner is asked to act instead.
-NO_ACTION_DONE = (
-    "You wrote done, but you have not run any action yet and the verifier did not confirm the result "
-    "(p={p}). Do not claim a result you did not produce: run the commands the task needs (for a screenshot "
-    "on a Mac, press cmd+shift+3 or cmd+shift+4), then check the result; if the task was only a question, "
-    'show the answer with answer "..." and then done, or use say "..." to tell the user what remains.'
-)
-# Told when a say-only turn hands a basic step back to the user ("Please click
-# it and search for ...") instead of doing it. The planner gets one more turn
-# to act; a repeated handover still ends as asked (needs_input).
-NEEDS_YOU_SELF = (
-    'You used say to ask the user to do a step you can do yourself: "{said}". Do not stop for that: do the '
-    "step now. After clicking a search box, type the query on the next turn, then press return or click the "
-    "visible Search or Go button, and look at the next screenshot to confirm the results loaded. Only ask "
-    "the user when a step is truly blocked (a control is not on screen, a confirmation was declined, or you "
-    "need information only the user has): say what blocked you."
-)
-# Told with the next screenshot when no frame has arrived since the last
-# action: the planner must not plan as if the screen already shows its effect.
-STALE_FRAME_NOTE = (
-    "The screenshot was captured before your last action and may not show its effect yet. Look at what "
-    "changed; wait and look again before repeating the action."
-)
-# Why the app cannot send screen frames (client.state frames_unavailable), in
-# words the user can act on. Unknown codes still name the app's reason.
-CAPTURE_ISSUE_TEXT = {
-    "screen_locked": "Your Mac's screen is locked. Unlock your Mac and try again.",
-    "display_asleep": "Your Mac's display is asleep. Wake it and try again.",
-    "no_display": "No display is available to capture. Connect a display and try again.",
-    "screen_recording": (
-        "Rashy needs Screen Recording to act. Open System Settings > Privacy & Security > "
-        "Screen & System Audio Recording, turn on Rashy, then try again."
-    ),
-    "frames_missing": (
-        "Rashy isn't receiving screen frames from the app. If your Mac is locked or asleep, unlock it and wake the "
-        "display and try again; otherwise reconnect Rashy."
-    ),
-    "capture_start_failed": (
-        "Rashy couldn't start capturing the screen. Unlock or wake your Mac and try again; if it still fails, "
-        "reconnect Rashy."
-    ),
-}
-# Kept for clients that report no reason and for a CLI brain without a client:
-# never asserts a missing permission the brain cannot see.
-NO_FRAMES_ERROR = (
-    "no screen frame yet — is the screen locked or asleep? Unlock or wake your Mac and try again; if it still "
-    "fails, reconnect Rashy."
-)
-
-
-def capture_issue_text(reason):
-    """What the app's frames_unavailable reason means for the user, or None."""
-    if not reason:
-        return None
-    return (
-        CAPTURE_ISSUE_TEXT.get(reason) or f"The app cannot send screen frames ({reason}); check the Mac and try again."
-    )
-
-
-def no_frames_error(reason=None):
-    """The planner's no-frame error, naming the client's reason when it gave one."""
-    return capture_issue_text(reason) or NO_FRAMES_ERROR
-
-
-# Summary language that admits the requested outcome did not happen. A done
-# with such a summary is not success even when the verifier cannot see pixels
-# (the offline local checker answers every step_done with 0.5).
-#
-# Words inside quotes are a name, title or typed content ("Opened the 'Failed
-# login attempts' page", "Typed 'error' into the search box"), not the model's
-# own admission. Contraction apostrophes ("hasn't", "couldn't") are not quote
-# delimiters.
-_QUOTED_TEXT = re.compile(r'"[^"]*"|“[^”]*”|(?<![\w])\'[^\']*\'(?![\w])|(?<![\w])‘[^’]*’(?![\w])')
-_INCOMPLETE_EN = re.compile(
-    r"(?:"
-    # Explicit inability or non-completion of an action
-    r"\b(?:couldn't|could not|cannot|can't|wasn't able|was not able|unable to|not able to|failed to)\b"
-    r"|\b(?:didn't|did not|doesn't|does not|hasn't|has not|haven't|have not|hadn't|had not|wasn't|was not|"
-    r"weren't|were not|isn't|is not|aren't|are not|won't|will not)\s+(?:actually\s+|really\s+|even\s+)?"
-    r"(?:work|load|open|start|play|finish|complete|appear|respond|launch|run|succeed|find|show|submit|send|happen)"
-    r"(?:ed|ing)?\b"
-    r"|\b(?:not|never)\s+(?:actually\s+|really\s+)?(?:loaded|opened|started|played|finished|completed|done|visible|"
-    r"playing|found|working|appeared|happened)\b"
-    r"|\bstill\s+(?:loading|opening|starting|buffering|waiting)\b"
-    r"|\b(?:has|have|had)n't\s+(?:loaded|opened|started|played|finished|appeared)\b"
-    r"|\b(?:is|are|was|were)\s+(?:not\s+yet|still\s+loading|buffering)\b"
-    r"|\bpage\s+(?:hasn't|has not|didn't|did not|isn't|is not)\b"
-    r"|\b(?:unfinished|incomplete|incompletely|partially|partly|unsuccessful|impossible)\b"
-    r"|\bnot\s+(?:complete|finished|done|working)\b"
-    r"|\b(?:is|are|was|were|got)\s+blocked\b"
-    r"|\bno luck\b|\bnot found\b|\btry again\b|\bstill need\b|\bsorry\b|\bunfortunately\b|\bunable\b"
-    # Failure predicates, not the words as objects or labels ("closed the
-    # error dialog", "set the timeout to 30 seconds", "failed login attempts")
-    r"|\btimed out\b"
-    r"|\b(?:got|had|hit|there\s+(?:was|is))\s+(?:a\s+|an\s+)?timeout\b|\btimeout\s+(?:error|occurred|happened)\b"
-    r"|\bfailed\b(?=\s*(?:[.,;:!?]|$|to\b|because\b|since\b|when\b|while\b|and\b|but\b|after\b|again\b|"
-    r"loading\b|opening\b|starting\b|playing\b|fetching\b|sending\b|saving\b|downloading\b))"
-    r"|\b(?:has|have|had|is|was|were|it|that|this|which|page|load|action|command|attempt|search|open|playback)"
-    r"\s+failed\b"
-    r"|\bfailure\b(?=\s*(?:[.,;:!?]|$|to\b|when\b|while\b|because\b|since\b|occurred\b|happened\b))"
-    r"|\b(?:an?|the)\s+(?:unexpected\s+)?error\s+(?:occurred|happened|appeared|popped|showed|came up)\b"
-    r"|\b(?:got|get|getting|hit|saw|see|seeing|encountered|threw|throwing|returned|returns?|shows?|showing|"
-    r"displayed|gave|gives|produced|raised|reported)\s+(?:an?\s+|the\s+)?(?:unexpected\s+)?error\b"
-    r"|\bthere\s+(?:was|is)\s+(?:an?\s+)?error\b"
-    r"|\berror\s*(?::|occurred|happened|loading|opening|starting|playing|when|while)\b"
-    r"|^\s*error\b"
-    # The requested outcome never happened
-    r"|\bnothing\s+(?:is\s+|was\s+|got\s+|has\s+|had\s+)?(?:played|playing|happened|opened|loaded|started|appeared|"
-    r"showed|changed|rang)\b"
-    r"|\b(?:there\s+(?:was|were|are)\s+|were\s+|are\s+)?no\s+(?:songs?|music|videos?|audio|sound|results?|tabs?|"
-    r"windows?|files?|items?|matches?|output|response)\s+(?:played|playing|started|opened|loaded|appeared|showed|"
-    r"found|happened|were\s+found|came\s+up|yet)\b"
-    r"|\b(?:there\s+(?:was|were|are)\s+|were\s+|are\s+)no\s+(?:songs?|music|videos?|audio|sound|results?|tabs?|"
-    r"matches?)\b"
-    r"|\b(?:got|get|getting|found|find|received|returned|heard|hear)\s+no\s+(?:songs?|music|videos?|audio|sound|"
-    r"results?|response|output)\b"
-    r"|\bno\s+results?\s+(?:found|returned|appeared|were\s+found|came\s+back|yet)\b"
-    r"|^\s*no\s+results?\b"
-    r")",
-    re.I,
-)
-# Common failure wording outside English (the summary follows the user's
-# language). Bare nouns ("error", "erreur", "Fehler", "erro", "ошибка") are
-# left out on purpose: "closed the error dialog" is a success summary.
-_INCOMPLETE_OTHER = re.compile(
-    # Spanish
-    r"no se pudo|no pude|no carg[oó]|no ha cargado|no se reprodujo|no se escuch[oó]|no son[oó]|no suena|"
-    r"no est[aá] sonando|no pas[oó] nada|no ocurri[oó] nada|no consegu[ií]|no obtuve|"
-    r"no hubo (?:sonido|m[uú]sica|canciones)|nada (?:se reprodujo|son[oó]|carg[oó])|"
-    r"ning[uú]n (?:sonido|tema|canciones)|ninguna canci[oó]n (?:se reprodujo|son[oó])|"
-    r"falló\b|algo sali[oó] mal|error al |se produjo un error|hubo un error|dio un error|"
-    # French
-    r"n'ai pas pu|n'a pas pu|n'a pas charg[ée]|[ée]chou[ée]|"
-    r"rien n'a (?:jou[ée]|march[ée]|fonctionn[ée])|aucune (?:chanson|musique) n'a|rien ne s'est pass[ée]|"
-    r"pas eu de (?:chanson|musique)|erreur lors|une erreur s'est produite|il y a eu une erreur|"
-    # German
-    r"konnte nicht|nicht geladen|fehlgeschlagen|"
-    r"nichts\s+(?:(?:wurde|ist|hat)\s+)?(?:abgespielt|passiert|gestartet|geladen|ge[oö]ffnet)|"
-    r"keine (?:lieder|songs|musik)\s+(?:(?:wurden|sind)\s+)?(?:abgespielt|gefunden|gestartet)|"
-    r"keine (?:lieder|songs) bekommen|fehler beim|ein fehler\s+(?:ist\s+)?(?:aufgetreten|passiert)|"
-    r"es gab einen fehler|"
-    # Portuguese
-    r"n[aã]o consegui|n[aã]o carregou|falhou\b|"
-    r"nada (?:tocou|aconteceu|carregou)|nenhuma (?:m[uú]sica|can[cç][aã]o) (?:tocou|carregou)|"
-    r"n[aã]o aconteceu nada|n[aã]o recebi|erro ao |ocorreu um erro|houve um erro|deu um erro|"
-    # Russian
-    r"не удалось|не загрузил|не получилось|не сработал|"
-    r"ничего не (?:воспроизвелось|играло|произошло|открылось|загрузилось)|"
-    r"ни одна песня не|ошибка при |произошла ошибка|"
-    # Hindi
-    r"नहीं कर सका|लोड नहीं|विफल|कुछ नहीं (?:चला|हुआ)|कोई गाना नहीं|"
-    # Tamil
-    r"முடியவில்லை|ஏற்றப்படவில்லை|எதுவும் இயக்கப்படவில்லை|பாடல் இயக்கப்படவில்லை",
-    re.I,
-)
-
-
-def done_admits_incomplete(summary: str) -> str | None:
-    """The phrase in a done summary that says the task did not finish, or None."""
-    text = _QUOTED_TEXT.sub(" ", summary or "")
-    m = _INCOMPLETE_EN.search(text) or _INCOMPLETE_OTHER.search(text)
-    return m.group(0).strip() if m else None
-
-
-# A say-only turn that asks the user to perform a basic click/type/search step
-# the planner can do itself ("Please click it and search for ...") is a
-# handover instead of an attempt: nudge the planner once to do it. Real
-# questions ("Which result do you want?"), honest platform handovers ("switch
-# to Drive mode") and plain status lines do not match.
-_ASK_USER_STEP = re.compile(
-    r"\bplease\b[^.!?]{0,80}\b(?:click|type|press|tap|enter|search|select|choose|fill|submit|open)\b"
-    r"|\byou\s+(?:need\s+to|should|must|can|have\s+to|will\s+need\s+to|'ll\s+need\s+to)\s+"
-    r"(?:click|type|press|tap|enter|search|select|fill|submit|open)\b"
-    r"|\b(?:can't|cannot|couldn't|could\s+not)\s+confirm\b[^.!?]{0,80}\b(?:click|type|press|search|enter)\b",
-    re.I,
-)
-_PLATFORM_HANDOVER = re.compile(r"\b(?:drive|background|private)\s+mode\b", re.I)
-
-
-def asks_user_to_act(said: str) -> bool:
-    """True when a say-only reply asks the user to do a basic click/type step
-    the planner can do itself, instead of posing a question or naming a real
-    blocker (missing control, declined confirmation, platform mode)."""
-    text = (said or "").strip()
-    return bool(text) and not _PLATFORM_HANDOVER.search(text) and bool(_ASK_USER_STEP.search(text))
-
-
-# A done summary that claims an action was performed or a result exists (a
-# screenshot taken/saved/visible, a page opened, something playing). Used only
-# when no action has run and the verifier is neutral: a bare "ok"/"new" or a
-# pure answer ("The answer is 42") stays allowed; "The screenshot is already
-# visible above." with no chord pressed does not.
-_SCREENSHOT_CLAIM = re.compile(
-    r"\b(?:screenshots?|screen\s?shots?|captura\s+de\s+pantalla|capture\s+d'[ée]cran|bildschirmfoto|"
-    r"bildschirmaufnahme|скриншот|स्क्रीनशॉट)\b[^.!?]{0,40}\b(?:saved|copied|taken|captured|created|"
-    r"stored|visible|ready|above|clipboard|documents|desktop|folder|guardad[oa]|copiad[oa]|hech[oa]|"
-    r"enregistr[ée]e?|copi[ée]e?|gespeichert|aufgenommen)\b"
-    r"|\b(?:saved|copied|took|taken|captured|created|made)\b[^.!?]{0,40}\b(?:screenshots?|screen\s?shots?)\b"
-    r"|\b(?:saved|copied|captured|took|taken)\b[^.!?]{0,30}\b(?:screen|display|clipboard)\b",
-    re.I,
-)
-_ACTION_CLAIM = re.compile(
-    r"\b(?:opened|clicked|typed|pressed|pasted|searched|played|playing|launched|closed|switched|"
-    r"scrolled|dragged|selected|submitted|saved|downloaded|installed|wrote|created|deleted|removed|sent|"
-    r"posted|uploaded|shared|copied|maximized|minimized|refreshed|navigated|visited|signed|enabled|"
-    r"disabled|turned|started|paused|resumed|toggled|zoomed|renamed)\b"
-    r"|\b(?:is|are|was|were)\s+(?:now\s+|already\s+)?(?:open|visible|playing|saved|copied|showing|"
-    r"in\s+front)\b",
-    re.I,
-)
-
-
-def done_claims_screenshot(summary: str) -> bool:
-    """True when a done summary claims a screenshot or capture was taken,
-    saved, copied or is visible."""
-    text = _QUOTED_TEXT.sub(" ", summary or "")
-    return bool(_SCREENSHOT_CLAIM.search(text))
-
-
-def done_claims_action(summary: str) -> bool:
-    """True when a done summary says an action happened or its result is on
-    screen, as opposed to a bare acknowledgement or a pure answer."""
-    text = _QUOTED_TEXT.sub(" ", summary or "")
-    return bool(_SCREENSHOT_CLAIM.search(text) or _ACTION_CLAIM.search(text))
-
-
-def link_key(text: str) -> str | None:
-    """Canonical key for a link `open` argument, or None for an app/folder name."""
-    t = text.strip()
-    if not SCHEME.match(t):
-        return None
-    try:
-        p = urlsplit(t)
-        host = p.netloc.lower()
-        path = p.path.rstrip("/") or "/"
-        return urlunsplit((p.scheme.lower(), host, path, p.query, ""))
-    except ValueError:
-        return t.casefold()
-
 
 # Roles that keep keyboard focus once clicked or pressed (Return there
 # submits the field's form or does nothing; it presses no button).
@@ -435,58 +129,6 @@ def moves_focus(cmd: Command) -> bool:
     # Every press but plain modifiers: arrows move through a list or a
     # dialog's buttons, Escape closes a sheet, Cmd+N opens a window.
     return v == "press" and not set(a["keys"]) <= MODIFIER_KEYS
-
-
-# Client refusals that post no input. The line reached the client (so its
-# command id is known to it) but nothing was clicked, typed or pressed: focus
-# did not move, and an earlier focus report still names the field.
-FOCUS_STAYS_PUT = frozenset(
-    {
-        "stale_target",
-        "target_changed",
-        "no_frame_mapping",
-        "mode_unavailable",
-        "no_target_app",
-        "off_target_app",
-        "off_target_window",
-        "off_target_element",
-        "element_disabled",
-        "background_focus",
-        "background_pointer",
-        "background_app_hidden",
-        "no_post_access",
-        "ax_focus_failed",
-        "bad_command",
-        "denied",
-        "draw_paused",
-        "draw_secure_field",
-        "draw_limit",
-    }
-)
-
-
-# Actions that act on whatever app is in front: refused in Drive when the
-# user named another app or browser and that one is not in front yet.
-TARGET_GUARDED_VERBS = (MUTATING - {"open", "copy"}) | {"release"}
-
-
-def may_move_focus(cmd: Command, error: str | None, posted: bool) -> bool:
-    """True when a focus-moving line may have moved keyboard focus.
-
-    `posted` is False when the line never reached the client (refused here,
-    dropped as stale on the brain side, stopped before posting, or cancelled):
-    the client can only name command ids it received in a focus report, so
-    such a line must not invalidate its last report. A client refusal that
-    posts no input (`stale_target`, `background_pointer`, ...) did not move
-    focus either. An unknown failure or timeout still counts as moved: the
-    input may have reached the OS."""
-    if not moves_focus(cmd) or not posted:
-        return False
-    if error is None:
-        return True
-    if error == TARGET_NOT_IN_FRONT:
-        return False
-    return error.split(":", 1)[0].strip() not in FOCUS_STAYS_PUT
 
 
 def keeps_app(
@@ -568,7 +210,6 @@ class BrainConfig:
     draw_visible: bool = False
     # The Rashy app client runs the lines: it can `open "Name"` (prompt.py).
     app_client: bool = False
-    open_browser: bool = False
     # Background mode: input goes to one app's pid, so global shortcuts
     # (Spotlight, Start, the app switcher) never reach the system. They are
     # refused here with feedback, and the rest of that turn is skipped: its
@@ -583,15 +224,6 @@ class BrainConfig:
     # the system, reach another app or copy the whole screen. Refused here
     # like Background's, with the rest of that turn.
     private_drive: bool = False
-    # Playbook retry ladder: the same action+target may fail twice in a row
-    # (attempt 1, retry 1); a third identical attempt is blocked and ends the
-    # run as stuck with the latest screenshot as evidence (retry 3 is
-    # forbidden). A different method (another target, element #N, keyboard)
-    # is always allowed.
-    max_identical_failures: int = 2
-    # Hard cap on consecutive failed or no-visible-change actions: reaching it
-    # stops the run honestly instead of spinning to max_turns.
-    max_failed_actions: int = 8
 
 
 # macOS chords loginwindow handles even when posted to one app's process
@@ -662,17 +294,15 @@ def chord_keys(keys: list[str]) -> set[str]:
     return out - {"fn", "globe"}
 
 
-def screenshot_shortcut(cmd: Command, platform: str | None = None) -> bool:
-    """True for a `press` of a macOS screenshot chord (cmd+shift+3/4/5)."""
-    if cmd.verb != "press" or resolve_platform(platform) != "macos":
-        return False
-    return chord_keys(cmd.args["keys"]) in SCREENSHOT_COMBOS
-
-
 def private_drive_shortcut(cmd: Command, platform: str | None = None) -> bool:
     """True for a `press` Private Drive refuses: a system-wide shortcut, or
     on macOS a screenshot chord."""
-    return global_shortcut(cmd, platform) or screenshot_shortcut(cmd, platform)
+    if global_shortcut(cmd, platform):
+        return True
+    if cmd.verb != "press" or resolve_platform(platform) != "macos":
+        return False
+    keys = chord_keys(cmd.args["keys"])
+    return keys in SCREENSHOT_COMBOS
 
 
 def global_shortcut(cmd: Command, platform: str | None = None) -> bool:
@@ -705,12 +335,6 @@ class RunResult:
     # call itself failed (bad key, rate limit, network, a reply that could not
     # be read); "" for any other failure.
     failed_model: str = ""
-    # Structured end-of-task report: result, steps (action + rung), evidence,
-    # unverified/issues. See brain/report.py.
-    report: dict = field(default_factory=dict)
-
-    def report_text(self) -> str:
-        return format_report(self.report) if self.report else ""
 
 
 class Printer:
@@ -754,10 +378,6 @@ class Brain:
     # at the previous app. The server's brain stops or recovers on each line
     # in its own _dispatch.
     stops_on_refused_line = True
-    _named_target: tuple[str, str] | None = None
-    _target_opened = False
-    _target_opened_t = 0.0
-    _target_opened_serial = 0
 
     def __init__(
         self,
@@ -781,7 +401,6 @@ class Brain:
         app_notes=None,
         front_app: FrontApp | None = None,
         frames_held: Callable[[], tuple[str, float] | None] | None = None,
-        frames_unavailable: Callable[[], tuple[str, float] | None] | None = None,
         frame_ready: Callable[[Frame], bool] | None = None,
     ):
         self.provider = provider
@@ -789,10 +408,6 @@ class Brain:
         # screen frames, else None (server/session.py). No turn plans on, and
         # no done is judged from, a frame that arrived before the hold.
         self.frames_held = frames_held
-        # (reason code, brain time reported) while the client says it cannot
-        # send screen frames (screen locked, display asleep, no display, no
-        # permission, capture stalled). No turn plans on an older frame.
-        self.frames_unavailable = frames_unavailable
         self._verify_held: str | None = None  # why the last done check was not judged
         self.frame_ready = frame_ready
         # Reads and activates the frontmost app (act/focus.py); the CLI sets
@@ -860,7 +475,6 @@ class Brain:
         self.timings: list[ActionTiming] = []
         self.extra_images: list[Frame] = []
         self.interrupted = asyncio.Event()
-        self._interrupt_reason = ""  # why interrupted was set (user input, command rejected, needs_replan)
         # A terminal confirmation is open, and when the last one opened and
         # closed (time.monotonic): see ANSWER_KEY and _answers_prompt.
         self._answering = False
@@ -875,17 +489,8 @@ class Brain:
         self._last_dispatch_client_t: float | None = None  # the client's own clock (ack `at`)
         self._last_posted_client_t: float | None = None  # same, for _last_mutating_cmd only
         self._last_mutating_cmd: Command | None = None
-        self._actions_ok = 0  # mutating lines that ran and succeeded in this task
-        self._answer_shown = False  # an answer card ran: a pure-question task needs no action
-        self._say_nudged = False  # a say-only handover was already nudged once in this task
-        self._mutation_serial = 0  # counts mutating lines dispatched (for one _settle wait each)
-        self._last_settled_serial = 0
-        self._no_change_pending = False  # the last judged action showed no visible change and none came since
         self._changes_at_mutation: int | None = None  # the ring's change count before that command
         self._seq_at_mutation: int | None = None  # the ring's newest frame seq before that command
-        # ring (changes, seq) before the last refused or failed line
-        self._failed_mark: tuple[int | None, int | None] | None = None
-        self._opened_links: dict[str, int] = {}  # link key -> turn it was opened in this run
         self._watchers: list[asyncio.Task] = []  # app-response clocks, outlive their turn
         self._hold: asyncio.Event | None = None  # set = the next turn's commands may run
         self._turn_mutated = False
@@ -903,13 +508,6 @@ class Brain:
         self._stroke_points = 0
         self._stroke_capped = False
         self._opened: str | None = None  # name of the last `open "..."` that ran
-        # The browser or app the user named in this task, and whether a line
-        # in this task has opened it. Actions in another app in front are
-        # refused until it is opened (or already is the reported front app).
-        self._named_target: tuple[str, str] | None = None
-        self._target_opened = False
-        self._target_opened_t = 0.0
-        self._target_opened_serial = 0
         self.said: list[str] = []  # say lines, in order (guide answers, follow-up context)
         # Verbs this turn ran (refused and denied lines included): a turn of
         # only say (and note/task) lines is a question to the user.
@@ -926,222 +524,11 @@ class Brain:
         # right after an action: a video, a ticker, an animated ad.
         self._changing_areas: list[list[int]] = []
         self._repeat_blocked: list[str] = []  # display lines for the stuck result
-        # Retry ladder / loop guard / hard caps (user playbook 2026-12-21).
-        self._fail_key: str | None = None  # action+target of the last failed action
-        self._fail_key_count = 0  # consecutive failures of that same action+target
-        self._failed_streak = 0  # consecutive failed or no-change actions in this task
-        self._settle_failed = False  # a failure was recorded in the current settle window
-        self._last_failure: dict | None = None  # safe record for failure capture
-        self._last_step_info: dict | None = None  # last action line attempted (for capture)
-        self._executed_steps: list[dict] = []  # successful actions, for playbooks
-        self._screen_changed = False  # a successful action was followed by a changed frame
-        self._send_context: SendContext | None = None  # explicit-send verification for this turn
-        self._send_assess_key: tuple[object, object] | None = None  # assess callable already introspected
-        self._send_assess_ok = False  # that assess() accepts send_context
 
     # ------------------------------------------------------------------ utils
     def _log(self, type_: str, **fields) -> None:
         if self.telemetry:
             self.telemetry.event(type_, **fields)
-
-    # ------------------------------------------- retry ladder / loop guard
-    def _action_key(self, cmd: Command) -> str:
-        """Identity of an action+target for the retry ladder and loop guard.
-        Kept in memory only: for typing it includes the text, never printed."""
-        v, a = cmd.verb, cmd.args
-        if v == "open":
-            text = str(a.get("text") or "")
-            return "open:" + (link_key(text) or text.strip().lower())
-        if v in ("el_press", "el_focus", "el_type"):
-            el = a.get("element") or {}
-            ident = f"{el.get('role') or ''}:{element_name(el) or '#' + str(a.get('el'))}"
-            return f"{v}:{ident}:{a.get('text', '')}" if v == "el_type" else f"{v}:{ident}"
-        if v in ("click", "double", "move"):
-            return f"{v}:{a.get('x')},{a.get('y')}:{a.get('button', 'left')}"
-        if v == "drag":
-            return f"drag:{a.get('x1')},{a.get('y1')},{a.get('x2')},{a.get('y2')}:{a.get('button', 'left')}"
-        if v == "scroll":
-            return f"scroll:{a.get('x')},{a.get('y')}:{a.get('dx')},{a.get('dy')}"
-        if v in ("press", "hold", "release"):
-            keys = a.get("keys") or [a.get("key")]
-            return f"{v}:" + "+".join(str(k) for k in keys)
-        return f"{v}:{cmd.as_written.strip()}"
-
-    def _step_blocked(self, cmd: Command) -> bool:
-        """True when this action+target already failed max_identical_failures
-        times in a row: the next identical attempt (retry 3) is forbidden."""
-        return (
-            self._fail_key is not None
-            and self._fail_key_count >= self.cfg.max_identical_failures
-            and self._action_key(cmd) == self._fail_key
-        )
-
-    def _reset_action_failures(self) -> None:
-        self._fail_key = None
-        self._fail_key_count = 0
-        self._failed_streak = 0
-
-    def _record_action_failure(self, cmd: Command, signal: str, *, retry_block: bool = True) -> None:
-        """Count one failed or no-change action; warn at the retry limit."""
-        label = action_label(cmd)
-        rung = rung_of(cmd)
-        self._failed_streak += 1
-        self._settle_failed = True
-        self._last_failure = {
-            "verb": cmd.verb,
-            "action": label,
-            "rung": rung,
-            "signal": scrub(signal, 160),
-        }
-        if not retry_block:
-            self._fail_key, self._fail_key_count = None, 0
-            self._log(
-                "action_failure",
-                verb=cmd.verb,
-                rung=rung,
-                same_target_failures=0,
-                consecutive_failures=self._failed_streak,
-                client_refusal=True,
-            )
-            return
-        key = self._action_key(cmd)
-        if key == self._fail_key:
-            self._fail_key_count += 1
-        else:
-            self._fail_key, self._fail_key_count = key, 1
-        if self._fail_key_count == self.cfg.max_identical_failures:
-            self.feedback.append(
-                f"That was failed attempt {self._fail_key_count} at {label} (no progress). Do not repeat it: "
-                "change method and move down the ladder (use a clickable element like press #N or type #N, the "
-                "keyboard, or another control); a third identical attempt will be stopped with the current "
-                "screenshot as evidence. If a dialog or menu opened, press escape to dismiss it and re-observe first."
-            )
-        self._log(
-            "action_failure",
-            verb=cmd.verb,
-            rung=rung,
-            same_target_failures=self._fail_key_count,
-            consecutive_failures=self._failed_streak,
-        )
-
-    def _build_send_context(self) -> SendContext | None:
-        """Explicit-send verification data for this turn's safety gate: the
-        user's parsed send instruction (if any) plus the accessibility table
-        snapshot the model planned on."""
-        utterance = self.transcript[-1] if self.transcript else self.task
-        if not isinstance(utterance, str) or not utterance.strip():
-            utterance = self.task
-        intent = parse_send_intent(utterance)
-        if intent is None:
-            return None
-        return SendContext(intent=intent, elements=snapshot_elements(self.table))
-
-    # --------------------------------------------- failure capture / playbooks
-    def _playbook_verified(self, result: RunResult) -> bool:
-        return (
-            not self.cfg.dry_run
-            and not self.cfg.guide
-            and result.status == "done"
-            and result.verified_p is not None
-            and result.verified_p >= self.cfg.done_threshold
-        )
-
-    async def _current_app_name(self) -> str:
-        try:
-            name = self.frontmost_app()
-        except Exception:
-            name = None
-        if name:
-            return str(name)[:80]
-        try:
-            bundle = await self.front_bundle()
-        except Exception:
-            bundle = None
-        return str(bundle or "")[:80]
-
-    def _add_playbook_hints(self, task: str) -> None:
-        """Offer known-good methods for this app and task type first."""
-        if self.cfg.guide or self.cfg.dry_run:
-            return
-        try:
-            app = self.frontmost_app() or ""
-            for hint in PlaybookStore(self.tasks).hint_for(app, task):
-                if hint not in self.hints:
-                    self.hints.append(hint)
-                    self.private_hints.append(hint)
-        except Exception as exc:
-            self._log("playbook_hint_error", error=type(exc).__name__)
-
-    def _capture_failure(self, result: RunResult, task_id: int | None, app: str) -> None:
-        step = self._last_step_info or {}
-        info = self._last_failure or {}
-        same = bool(info and step and info.get("action") == step.get("action") and info.get("verb") == step.get("verb"))
-        action = str(step.get("action") or info.get("action") or "")
-        rung = str(step.get("rung") or info.get("rung") or "")
-        verb = str(step.get("verb") or info.get("verb") or "")
-        error = result.error or ""
-        actual = error or result.summary or result.status
-        signal = str(info.get("signal") or "") if same or not step else ""
-        signals = " ".join(filter(None, [error, result.summary if result.status != "done" else "", signal]))
-        cause = classify_cause(
-            status=result.status,
-            error=error,
-            signals=signals,
-            last_verb=verb,
-            action_ran=bool(self._executed_steps or step),
-        )
-        expected = self._done_summary or "task completed as asked"
-        FailureStore(self.tasks).record(
-            {
-                "task_id": task_id,
-                "task": self.task,
-                "app": app,
-                "action": action,
-                "rung": rung,
-                "expected": expected,
-                "actual": actual,
-                "cause": cause,
-            }
-        )
-        self._log("failure_captured", cause=cause, rung=rung, status=result.status)
-
-    def _store_outcome(self, result: RunResult, app: str = "") -> None:
-        """Persist the structured report, capture failures, remember verified
-        methods. Local only; a store error must never fail the task."""
-        task_id = self.note_task_id
-        try:
-            active = self.tasks.active()
-            if active is not None:
-                task_id = active.id
-        except Exception:
-            active = None
-        try:
-            if result.report:
-                self.tasks.save_report(task_id, result.status, json.dumps(result.report, ensure_ascii=False))
-                self.tasks.log("task_report", format_report(result.report), task_id)
-        except Exception as exc:
-            self._log("report_store_error", error=type(exc).__name__)
-        try:
-            if result.status not in ("done", "asked"):
-                self._capture_failure(result, task_id, app)
-            elif self._playbook_verified(result) and self._executed_steps:
-                PlaybookStore(self.tasks).record(app=app, task=self.task, steps=self._executed_steps, verified=True)
-        except Exception as exc:
-            self._log("outcome_store_error", error=type(exc).__name__)
-
-    def _finish_early(self, result: RunResult) -> RunResult:
-        """Attach the report and store the outcome for an early error return."""
-        result.report = build_report(
-            status=result.status,
-            summary=result.summary,
-            error=result.error,
-            verified_p=result.verified_p,
-            timings=self.timings,
-            turns=result.turns,
-            dry_run=self.cfg.dry_run,
-        )
-        self._store_outcome(result)
-        return result
 
     def _answers_prompt(self, keycode: int | None, at: float) -> bool:
         """Was a key pressed at `at` (time.monotonic, on the monitor's
@@ -1180,7 +567,6 @@ class Brain:
                 self._target_pending = False
                 self._refocus_target = None
                 self._log("refocus", line="", result="pending_cleared", reason=reason)
-        self._interrupt_reason = reason
         self.interrupted.set()
         self._log("interrupt", reason=reason)
 
@@ -1271,11 +657,7 @@ class Brain:
         if (
             self.cfg.background
             and not self._releasing
-            and (
-                self._refused_turn
-                or global_shortcut(cmd, self.cfg.platform)
-                or screenshot_shortcut(cmd, self.cfg.platform)
-            )
+            and (self._refused_turn or global_shortcut(cmd, self.cfg.platform))
         ):
             return True
         if (
@@ -1303,16 +685,6 @@ class Brain:
             return None
         return type_refusal(len(cmd.args.get("text", "")), limit)
 
-    def _posted_to_client(self, timing: ActionTiming) -> bool:
-        """True when the line was posted to the app client (it has a command
-        id and `computer.commands` went out). A brain-side refusal, stale
-        rejection or stop never reaches it; local backends have no client."""
-        s = getattr(self.executor, "s", None)
-        cmd_id = timing.extra.get("cmd_id")
-        if s is None or cmd_id is None:
-            return True
-        return getattr(s, "sent_cmd_id", None) == cmd_id
-
     def _not_run(self, cmd: Command) -> None:
         """A line that did not run (refused, skipped, denied or failed) was
         planned at stream time as if it would: drop the focus it planned."""
@@ -1325,12 +697,6 @@ class Brain:
             assessment.cancel()
         timing.dispatched_t = self.clock.now()
         timing.extra["verdict"] = "deny"
-        if not self.cfg.guide and cmd.verb in MUTATING:
-            # A refused action did not run: a later standalone `done` claiming
-            # it happened (e.g. a Background screenshot) must not pass unless
-            # the screen changed since the refusal.
-            self._no_change_pending = True
-            self._failed_mark = (getattr(self.ring, "changes", None), getattr(self.ring, "seq", None))
         if not self.cfg.guide:
             # Background: never a `done` from a turn whose plan could not run.
             if self._refused_turn:
@@ -1347,8 +713,6 @@ class Brain:
                     return
                 if self.cfg.private_drive:
                     self.confirmed.append(f"{cmd.as_written} (refused: private mode)")
-                    if screenshot_shortcut(cmd, self.cfg.platform):
-                        timing.extra["error"] = SCREENSHOT_NEEDS_DRIVE.format(mode="Private")
                     if resolve_platform(self.cfg.platform) == "macos":
                         why = (
                             "in Private mode keys go only to the shared app, so system shortcuts (app search, "
@@ -1371,13 +735,6 @@ class Brain:
                     if can_open
                     else "Work inside the app you are given, or click inside one of its windows."
                 )
-                if screenshot_shortcut(cmd, self.cfg.platform):
-                    self.feedback.append(BACKGROUND_SCREENSHOT.format(line=cmd.as_written))
-                    timing.extra["error"] = SCREENSHOT_NEEDS_DRIVE.format(mode="Background")
-                    self.print(f"  REFUSED {cmd.raw}: background mode (screenshots need Drive)")
-                    self._log("background_refused", line=cmd.raw, reason="screenshot")
-                    self._finish_timing(timing)
-                    return
                 self.feedback.append(
                     f"{cmd.as_written} refused: in Background mode keys reach only the app in front, so system "
                     f"shortcuts (app search, the app switcher) do nothing. {how} The rest of that turn was skipped."
@@ -1519,17 +876,6 @@ class Brain:
         (client.state `ax_focus`), as an element dict; None here."""
         return None
 
-    def _front_reported_after(self, t: float) -> bool:
-        """True when the client sent a client.state after time `t` (monotonic)."""
-        return False
-
-    def _frame_predates_last_action(self, frame: Frame) -> bool:
-        """True when no frame has arrived since before the last successful
-        mutating line: the screenshot cannot show that line's effect yet."""
-        if self.cfg.dry_run or self._seq_at_mutation is None:
-            return False
-        return frame.seq <= self._seq_at_mutation
-
     def _note_focus_moved(self) -> None:
         """A line that may have moved keyboard focus just ran: older focus
         reports from the client no longer count."""
@@ -1546,19 +892,6 @@ class Brain:
         if not self._client_stale and (f := self.client_focus()):
             out.append(f)
         return out
-
-    def _risk_context(self) -> str:
-        """The Task/Recent context for the safety decider. Client error
-        details are kept to their code: refusal prose such as "nothing was
-        sent" describes what did not run, and the offline checker would read
-        its risky word (`sent`) as risk on the next line."""
-        recent = []
-        for line in self.confirmed[-4:]:
-            head, sep, err = line.rpartition(" (error: ")
-            if sep:
-                line = f"{head}{sep}{err.split(':', 1)[0].rstrip(')')})"
-            recent.append(line)
-        return f"Task: {self.task}\nRecent: {'; '.join(recent)}"
 
     def _plan(self, cmd: Command) -> dict:
         """What the safety gate needs about where a line lands, as
@@ -1595,7 +928,7 @@ class Brain:
             and self._pointer_at is not None
         ):
             out.append(self._hit(*self._pointer_at))
-        elif focus_key or v == "type":
+        elif focus_key or (v == "type" and any(c in a["text"] for c in " \n\r")):
             out += self._focused()
         targets = [e for e in out if e]
         # Planned state after this line.
@@ -1622,13 +955,7 @@ class Brain:
             elif v in ("el_focus", "el_type"):
                 self._focus = a.get("element")
             elif v == "type":
-                # Typing stays in the focused element: remember a known text
-                # focus (from the plan or the client report) so Space, Return
-                # or more typing later in this turn still knows it. A control
-                # character in the text already cleared it above.
-                known = next((e for e in reversed(targets) if e.get("role") in TEXT_ROLES), None)
-                if known is not None:
-                    self._focus = known
+                pass  # typing stays in the focused element
             elif v in ("el_press", "click", "double") or focus_key:
                 # A text field keeps focus once clicked; a button may open a
                 # dialog whose default button takes it.
@@ -1644,27 +971,7 @@ class Brain:
             hit = None
         if not keeps_app(cmd, hit, focus_before, held, self.clicks_keep_app()):
             self._plan_app = None
-        plan = {"targets": targets, "held": held, "app": app}
-        if self._send_context is not None and self._assess_takes_send_context():
-            plan["send_context"] = self._send_context
-        return plan
-
-    def _assess_takes_send_context(self) -> bool:
-        """Keep older monkeypatched assess() signatures working: only pass the
-        explicit-send context when the gate's assess() accepts it. The
-        signature is read once per assess callable, not once per line."""
-        assess = self.gate.assess
-        key = (getattr(assess, "__self__", None), getattr(assess, "__func__", None) or assess)
-        cached = self._send_assess_key
-        if cached is not None and cached[0] is key[0] and cached[1] is key[1]:
-            return self._send_assess_ok
-        try:
-            params = inspect.signature(assess).parameters.values()
-            ok = any(p.name == "send_context" or p.kind == inspect.Parameter.VAR_KEYWORD for p in params)
-        except (TypeError, ValueError):
-            ok = False
-        self._send_assess_key, self._send_assess_ok = key, ok
-        return ok
+        return {"targets": targets, "held": held, "app": app}
 
     async def _let_go_before_exit(self, why: str) -> None:
         """A run is ending (done, early done, max turns, timeout, an
@@ -2021,9 +1328,6 @@ class Brain:
                 assessment.cancel()
             return
         self._turn_verbs.add(cmd.verb)
-        if cmd.verb in STEP_VERBS:
-            timing.extra["step"] = {"verb": cmd.verb, "action": action_label(cmd), "rung": rung_of(cmd)}
-            self._last_step_info = {**timing.extra["step"], "ok": False}
         if self.refuses(cmd):
             self._refuse(cmd, timing, assessment)
             return
@@ -2031,13 +1335,7 @@ class Brain:
             return
         if "stroke_checked" not in timing.extra and self.skips_past_stroke_limit(cmd, timing, assessment):
             return
-        step_blocked = False
-        if cmd.verb in MUTATING:
-            step_blocked = self._step_blocked(cmd)
-            repeated = self._repeats(cmd)
-        else:
-            repeated = False
-        if repeated or step_blocked:
+        if cmd.verb in MUTATING and self._repeats(cmd):
             self._not_run(cmd)
             if assessment is not None:
                 assessment.cancel()
@@ -2046,42 +1344,12 @@ class Brain:
             timing.dispatched_t = self.clock.now()
             timing.extra["verdict"] = "deny"
             timing.extra["repeat_skipped"] = True
-            if step_blocked:
-                timing.extra["step_blocked"] = True
             self._repeat_blocked.append("type [redacted]" if cmd.verb in ("type", "el_type") else cmd.as_written)
             self.confirmed.append(f"{cmd.as_written} (skipped: the same action already ran in the last two turns)")
             self.print(f"  SKIPPED {cmd.raw}: repeated")
-            self._log("repeat_skipped", line=cmd.raw, step_blocked=step_blocked)
-            if step_blocked:
-                self._record_action_failure(cmd, "repeated action: third identical attempt blocked")
-                self.feedback.append(
-                    f"{action_label(cmd)} was skipped: it already failed twice at the same target, so a third "
-                    "identical attempt is not allowed. Change method (use an element like press #N or type #N, "
-                    "the keyboard, or another control), or use say to escalate."
-                )
+            self._log("repeat_skipped", line=cmd.raw)
             self._finish_timing(timing)
             return
-        open_key = link_key(cmd.args["text"]) if cmd.verb == "open" else None
-        if open_key and open_key in self._opened_links:
-            if timing.turn - self._opened_links[open_key] <= DUPLICATE_OPEN_TURNS:
-                self._not_run(cmd)
-                if assessment is not None:
-                    assessment.cancel()
-                await self.gate.finalize(cmd, Verdict("deny", "already opened"))
-                timing.dispatched_t = self.clock.now()
-                timing.extra["verdict"] = "deny"
-                timing.extra["repeat_skipped"] = True
-                timing.extra["duplicate_open"] = True
-                self.confirmed.append(f"{cmd.as_written} (skipped: this link was already opened)")
-                self.feedback.append(
-                    f"{cmd.as_written} was skipped: you already opened that link in this task. Do not open it "
-                    "again; look at the current screenshot, wait for the page to load, or use the page's own controls."
-                )
-                self._record_action_failure(cmd, "already opened that link")
-                self.print(f"  SKIPPED {cmd.raw}: link already opened")
-                self._log("duplicate_open_skipped", line=cmd.raw)
-                self._finish_timing(timing)
-                return
         self._showed = True
         if cmd.verb == "inspect":
             self._inspected = True
@@ -2115,7 +1383,7 @@ class Brain:
             self._done_summary = cmd.args["text"] or "done"
 
         if assessment is None:
-            context = self._risk_context()
+            context = f"Task: {self.task}\nRecent: {'; '.join(self.confirmed[-4:])}"
             plan = self._plan(cmd)
             assessment = asyncio.ensure_future(self.gate.assess(cmd, frame, context, **plan))
         mouse = cmd.verb in ("hold", "release") and cmd.args.get("key") == "mouse"
@@ -2132,8 +1400,6 @@ class Brain:
         else:
             verdict = await self._finalize(cmd, await assessment)
         timing.extra["verdict"] = verdict.action
-        if verdict.action == "deny":
-            timing.extra["not_confirmed"] = verdict.reason.endswith(" (not confirmed)")
         if verdict.fast:
             timing.extra["risk_backend"] = verdict.backend
         if verdict.risk is not None:
@@ -2183,7 +1449,7 @@ class Brain:
             # and the user if it asks), then send it without the flag.
             self.print(f"  {cmd.raw}: AX focus failed, checking it the normal way")
             self._log("fast_path_fallback", line=cmd.raw)
-            context = self._risk_context()
+            context = f"Task: {self.task}\nRecent: {'; '.join(self.confirmed[-4:])}"
             again = await self.gate.assess(cmd, frame, context, allow_fast=False, **(plan or {}))
             verdict = await self._finalize(cmd, again)
             timing.extra["verdict"] = verdict.action
@@ -2191,7 +1457,6 @@ class Brain:
             if verdict.risk is not None:
                 timing.extra["risk"] = round(verdict.risk, 3)
             if verdict.action == "deny":
-                timing.extra["not_confirmed"] = verdict.reason.endswith(" (not confirmed)")
                 res = ExecResult(cmd, error=f"denied: {verdict.reason}")
             elif self._stopping():
                 self._skip_stopped(cmd, timing, held)  # stopped during the re-check: no re-send
@@ -2209,7 +1474,7 @@ class Brain:
                     self._skip_stopped(cmd, timing, held)
                     return
         timing.dispatched_t = res.posted_t if res.posted_t is not None else self.clock.now()
-        if may_move_focus(cmd, res.error, self._posted_to_client(timing)):
+        if moves_focus(cmd):
             self._note_focus_moved()
         if res.error is None:
             await self._retarget(cmd)
@@ -2221,39 +1486,12 @@ class Brain:
             # The settle wait is for the last line sent, failed or not; the
             # no-change check is for the last line that succeeded (#263): its
             # post time, seq and change count always describe that one line.
-            self._mutation_serial += 1
             self._last_dispatch_t = timing.dispatched_t
             self._last_dispatch_client_t = res.posted_client_t
             if res.error is None:
-                self._actions_ok += 1
                 self._last_mutating_cmd, self._changes_at_mutation = cmd, changes0
                 self._seq_at_mutation = seq0
                 self._last_posted_client_t = res.posted_client_t
-                step = timing.extra.get("step")
-                if not isinstance(step, dict):
-                    step = {"verb": cmd.verb, "action": action_label(cmd), "rung": rung_of(cmd)}
-                    timing.extra["step"] = step
-                self._executed_steps.append(step)
-                if self._last_step_info is not None:
-                    self._last_step_info = {**step, "ok": True}
-            else:
-                # A mutating line that did not run (client refusal or failure)
-                # is not progress: a later standalone `done` with nothing
-                # visible since must not pass as verified success. A screen
-                # change after it (e.g. a stale_target replan) clears it. The
-                # last successful action's tracking is left untouched (#263).
-                self._no_change_pending = True
-                self._failed_mark = (changes0, seq0)
-                code = res.error.split(":", 1)[0].strip() if isinstance(res.error, str) else ""
-                self._record_action_failure(
-                    cmd,
-                    f"{cmd.verb} failed: {res.error}",
-                    retry_block=code not in CLIENT_REFUSAL_CODES,
-                )
-        elif res.error is None and cmd.verb in ("answer", "el_answer"):
-            self._answer_shown = True
-        elif res.error is None and self._last_step_info is not None:
-            self._last_step_info = {**self._last_step_info, "ok": True}
         status = "ok" if res.error is None else f"error: {res.error}"
         if self.cfg.dry_run and res.events:
             status = "ok, simulated"
@@ -2265,44 +1503,22 @@ class Brain:
             self.tasks.note_for(note_task_id, cmd.args["text"])
         if cmd.verb == "open" and res.error is None:
             # A URL names a resource, not the browser or mail app that handles it.
-            browser = cmd.args.get("browser")
-            if open_key is not None:
+            if SCHEME.match(cmd.args["text"].strip()):
                 self._opened = None
-                self._opened_links[open_key] = timing.turn
-                if browser:
-                    # Drive opens the link in the named browser and brings it
-                    # front: done must wait until that browser is in front.
-                    self._opened = res.opened_app or browser
             else:
                 self._opened = res.opened_app or cmd.args["text"]
-            if self._named_target is not None and self._open_reaches_target(cmd):
-                self._target_opened = True
-                self._target_opened_t = time.monotonic()
-                cmd_id = timing.extra.get("cmd_id")
-                if isinstance(cmd_id, str) and cmd_id.startswith("c_") and cmd_id[2:].isdigit():
-                    self._target_opened_serial = int(cmd_id[2:])
             if self.cfg.background and res.opened_kind == "app":
                 # Background never brings an app forward, so the next
                 # screenshot still shows the old app in front. Without this a
                 # model opened the app again and again ("switch to safari"
                 # repeated for 23 s, public benchmark).
                 self.feedback.append(BACKGROUND_OPENED.format(line=cmd.as_written))
-            elif self.cfg.background and res.opened_kind in ("url", "draft"):
-                # The same for a link: Brave (or the default browser) opens
-                # behind the front window, and the model reopened the link
-                # instead of waiting or asking the user to bring it forward.
-                self.feedback.append(BACKGROUND_OPENED_LINK.format(line=cmd.as_written))
         if res.error:
             timing.extra["error"] = res.error
             self._not_run(cmd)
             if cmd.verb in draw.ALL_DRAW_VERBS:
                 self.draw_budget.release(cmd)  # not on screen: its kept slot is free
             self.feedback.append(f"{cmd.as_written} failed: {res.error}")
-            if cmd.verb in MUTATING:
-                self.feedback.append(
-                    "Do not repeat that action: re-observe the screen first (press escape to dismiss any dialog "
-                    "or menu), then change method or use say to escalate."
-                )
             self._stop_on_refused(cmd, f"{cmd.verb} failed: {res.error}")
         self._finish_timing(timing)
 
@@ -2507,8 +1723,6 @@ class Brain:
 
     async def _turn(self, turn: int) -> tuple[int, bool]:
         """Run one planner turn. Returns (#commands, stopped_early)."""
-        if self._stopping():
-            return 0, True
         frames = self.ring.latest(self.cfg.frames_per_turn)
         frame = frames[-1]
         self.draw_budget.new_turn()
@@ -2516,7 +1730,6 @@ class Brain:
         # after the frame); none when the client sends no tables or its newest
         # one is for another frame size.
         self.table = await self.elements.wait_for(frame.seq, frame.width, frame.height) if self.elements else None
-        self._send_context = self._build_send_context()
         # A new turn: lines that move focus have run, and client_focus() reads
         # their time against the client's reports instead.
         self._client_stale = False
@@ -2544,21 +1757,14 @@ class Brain:
             )
         cursor_px = self._cursor_px(frame)
         a = self.tasks.get(self.note_task_id) if self.note_task_id is not None else self.tasks.active()
-        if (note := self._target_open_note()) is not None and note not in self.feedback:
-            self.feedback.append(note)
-        feedback = list(self.feedback)
-        if self._frame_predates_last_action(frame):
-            feedback.append(STALE_FRAME_NOTE)
-        front = self.frontmost_app()
         parts = dict(
             task=self.task,
             frame=frame,
-            front_app=front,
             turn=turn,
             max_turns=self.cfg.max_turns,
             held=self.executor.held.describe(),
             confirmed=self.confirmed,
-            feedback=feedback,
+            feedback=self.feedback,
             tasks_summary=self.tasks.summary(),
             notes=self.tasks.notes(a.id) if a and a.status != "done" else [],  # notes(None) includes every task
             transcript=self.transcript,
@@ -2569,7 +1775,7 @@ class Brain:
             elements=table.lines(self.space) if table else None,
             elements_truncated=bool(table and table.truncated),
             guide=self.cfg.guide,
-            app_notes=self.app_notes.for_app(self.notes_app(front)) if self.app_notes else None,
+            app_notes=self.app_notes.for_app(self.notes_app()) if self.app_notes else None,
         )
         context = build_context(**parts)
         # Private hints (the user's memory) and per-app notes reach the model but never the run log.
@@ -2587,7 +1793,6 @@ class Brain:
             platform=self.cfg.platform,
             language=self.cfg.language,
             app_client=self.cfg.app_client,
-            open_browser=self.cfg.open_browser,
             draw=self.cfg.draw,
             draw_visible=self.cfg.draw_visible,
         )
@@ -2683,7 +1888,7 @@ class Brain:
                     line_done_t=now,
                 )
                 self.print(f"cmd {turn}.{n_cmds}  {p.raw}")
-                context = self._risk_context()
+                context = f"Task: {self.task}\nRecent: {'; '.join(self.confirmed[-4:])}"
                 plan = self._plan(p)
                 assessment = asyncio.create_task(self.gate.assess(p, frame, context, **plan))
                 assessments.append(assessment)
@@ -2843,25 +2048,9 @@ class Brain:
         else:
             self._repeat_streak = 0
         self._prev_actions = list(acts)
-        if self._failed_streak >= self.cfg.max_failed_actions:
-            last = self._last_failure or {}
-            where = f": {last.get('action')} [{last.get('rung')}]" if last.get("action") else ""
-            result.status = "stuck"
-            result.error = (
-                f"stopped after {self._failed_streak} actions in a row failed or showed no visible change{where}; "
-                "the screen is not reacting to these actions, so the task stopped instead of spinning "
-                "(the latest screenshot is the evidence)"
-            )[:300]
-            self.print(f"stopped: {result.error}")
-            self._log("failed_actions_cap", count=self._failed_streak)
-            return True
         if len(self._repeat_blocked) == len(acts):
             result.status = "stuck"
-            result.error = (
-                "skipped a third attempt at the same actions: "
-                + "; ".join(self._repeat_blocked)
-                + " (retry 3 forbidden; see the latest screenshot)"
-            )[:300]
+            result.error = ("skipped a third attempt at the same actions: " + "; ".join(self._repeat_blocked))[:300]
             return True
         if self._repeat_streak == 1:
             self.feedback.append(
@@ -2964,71 +2153,33 @@ class Brain:
         """Wait (bounded) until the screen shows a reaction to our last action.
         True when a click or a Return since the last settle changed nothing on
         screen (public #624): the model is told, and a done written after it
-        is not taken as done. Each mutating line is waited for once.
+        is not taken as done.
 
         A client's frame can reach the brain before the action's
         acknowledgement; when the client says when it posted the input and
         when each frame was captured, that frame counts (ring.shows_after)."""
         no_change = False
-        if (
-            not self.cfg.dry_run
-            and self._last_dispatch_t is not None
-            and self._mutation_serial != self._last_settled_serial
-        ):
-            self._last_settled_serial = self._mutation_serial
+        if not self.cfg.dry_run and self._last_dispatch_t is not None:
             changed = await self.ring.wait_change_after(
                 self._last_dispatch_t, self.cfg.app_response_timeout_s, client_t=self._last_dispatch_client_t
             )
             moved = self._moved_since_mutation(self._last_posted_client_t)
-            if changed is not None or moved or self._moved_since_failure():
-                self._no_change_pending = False
-                self._failed_mark = None
-                if not self._settle_failed:
-                    self._reset_action_failures()
-                if self._last_mutating_cmd is not None:
-                    self._screen_changed = True
-            elif self._last_mutating_cmd is not None:
+            if changed is None and not moved and self._last_mutating_cmd is not None:
                 cmd = self._last_mutating_cmd
                 if cmd.verb == "press" and "return" in cmd.args.get("keys", []):
                     no_change = True
                     self.feedback.append(
                         f"No visible screen change after {cmd.as_written}. "
                         "In web browsers or background mode, Return may not submit the form: "
-                        "try clicking the Search or Submit button or focusing the field first. "
-                        "If the page is still loading, wait briefly and look again instead of repeating. "
-                        "If a dialog or menu opened, press escape to dismiss it and re-observe before acting."
+                        "try clicking the Search or Submit button or focusing the field first."
                     )
                 elif cmd.verb in ("click", "double", "el_press"):
                     no_change = True
                     self.feedback.append(
                         f"No visible screen change after {cmd.as_written}. "
-                        "Verify the target position or try a different control. "
-                        "Do not click the same spot again: re-observe, press escape if a dialog or menu opened, "
-                        "and change method (click #N on the element, or use the keyboard)."
+                        "Verify the target position or try a different control."
                     )
-                elif cmd.verb == "open":
-                    # An acknowledged open is progress even when the frame does
-                    # not change (Background never brings the app forward).
-                    self._no_change_pending = False
-                    self._failed_mark = None
-                    if not self._settle_failed:
-                        self._reset_action_failures()
-                    if not self.cfg.background:
-                        # Opening is an acknowledgement from the app, not a screen
-                        # effect to judge done by: a page may still be loading or
-                        # an app starting when the frame arrives. Tell the model
-                        # what to do instead of refusing done on its own.
-                        self.feedback.append(
-                            f"No visible screen change yet after {cmd.as_written}. The app or page may still be "
-                            "loading: wait briefly and look at the next screenshot before trying another way, and "
-                            "do not open the same link again. If a popup or dialog is blocking the page, press "
-                            "escape to dismiss it and look again."
-                        )
-                if no_change:
-                    self._no_change_pending = True
-                    self._record_action_failure(cmd, f"No visible screen change after {action_label(cmd)}")
             self._last_mutating_cmd = None
-            self._settle_failed = False
         return no_change
 
     async def screen_moved(self) -> bool | None:
@@ -3073,31 +2224,6 @@ class Brain:
                 return True
         return False
 
-    def _moved_since_failure(self) -> bool:
-        """A changed frame arrived after the last refused or failed mutating
-        line (the ring mark was taken before it was dispatched). A frame the
-        client stamped as captured before the last successful action posted
-        cannot show progress after either one (#263)."""
-        mark = self._failed_mark
-        if mark is None:
-            return False
-        c0, s0 = mark
-        changes = getattr(self.ring, "changes", 0)
-        if c0 is None or changes <= c0:
-            return False
-        if s0 is None:
-            return True
-        newer = [f for f in self.ring.latest(1 << 16) if f.changed and f.seq > s0]
-        if len(newer) < changes - c0:
-            return True  # some fell out of the ring: their capture time is unknown
-        limit = self._last_posted_client_t
-        for f in newer:
-            cap = f.meta.get("captured")
-            if limit is not None and isinstance(cap, (int, float)) and not isinstance(cap, bool) and cap < limit:
-                continue
-            return True
-        return False
-
     async def _app_state(self, frame: Frame) -> str:
         """Element names and values for a step_done question, so a decider
         can read the result label instead of only squinting at pixels."""
@@ -3112,98 +2238,6 @@ class Brain:
     def frontmost_app(self) -> str | None:
         """The frontmost app's name, when the client reports it (None: unknown)."""
         return None
-
-    def _open_reaches_target(self, cmd: Command) -> bool:
-        """True when a successful `open` line opens or switches to the app or
-        browser the user named for this task."""
-        target = self._named_target
-        if target is None:
-            return False
-        kind, name = target
-        if kind == "browser":
-            return cmd.args.get("browser") == name
-        text = cmd.args.get("text") or ""
-        if cmd.args.get("browser"):
-            return False
-        return named_target_matches(target, text)
-
-    def _target_open_example(self, target: tuple[str, str]) -> str:
-        kind, name = target
-        if kind == "browser":
-            url = named_site_url(self.task)
-            return f'open "{url}" in {name}' if url else f'open "<the site URL>" in {name}'
-        return f'open "{name}"'
-
-    def _off_target(self, cmd: Command) -> str | None:
-        """Why this action must not run: the user named an app or browser and
-        a different app is in front (Drive and Private Drive act on the front
-        app). None when no target was named, the target is in front, the
-        client does not report the front app, or no line has opened the target
-        yet in a way the client could have reported back."""
-        target = self._named_target
-        if target is None or cmd.verb not in TARGET_GUARDED_VERBS:
-            return None
-        if self.cfg.dry_run or self.cfg.background or self.cfg.guide or self.cfg.private_drive:
-            return None
-        front = self.frontmost_app()
-        if not front or named_target_matches(target, front):
-            return None
-        if self._target_opened and not self._front_reported_after(self._target_opened_t):
-            # The open just succeeded; the client may not have reported its
-            # new front app yet (and test clients may never report one).
-            return None
-        display = target_display(target)
-        state = (
-            f'the frontmost app is still "{plain_note(front)}" after opening it'
-            if self._target_opened
-            else f'the frontmost app is "{plain_note(front)}"'
-        )
-        how = self._target_open_example(target)
-        return (
-            f"{cmd.as_written} did not run: the user asked for {display}, but {state}. "
-            f"First write {how}, end the turn, and check the next screenshot that {display} is in front "
-            "before clicking or typing in it. Never click or type in another app's window just because it is in front."
-        )
-
-    def _refuse_off_target(self, cmd: Command, timing: ActionTiming, assessment: asyncio.Task | None, why: str) -> None:
-        self._not_run(cmd)
-        if assessment is not None:
-            assessment.cancel()
-        if cmd.verb == "hold":
-            self._hold_points.pop(id(cmd), None)
-            self._planned_held.discard(cmd.args.get("key"))
-        timing.dispatched_t = self.clock.now()
-        timing.extra["verdict"] = "deny"
-        timing.extra["skipped"] = "off_target"
-        if cmd.verb in MUTATING:
-            self._no_change_pending = True
-            self._failed_mark = (getattr(self.ring, "changes", None), getattr(self.ring, "seq", None))
-        self._refused_turn = True
-        self.confirmed.append(f"{cmd.as_written} (refused: not the app the user named)")
-        self.feedback.append(why)
-        self.print(f"  REFUSED {cmd.raw}: not the app the user named")
-        self._log("target_refused", line=cmd.raw)
-        self._finish_timing(timing)
-
-    def _target_open_note(self) -> str | None:
-        """After the named target was opened, a fresh report naming another
-        app in front: tell the planner not to act in that app."""
-        target = self._named_target
-        if target is None or not self._target_opened:
-            return None
-        if self.cfg.dry_run or self.cfg.background or self.cfg.guide or self.cfg.private_drive:
-            return None
-        if not self._front_reported_after(self._target_opened_t):
-            return None
-        front = self.frontmost_app()
-        if not front or named_target_matches(target, front):
-            return None
-        display = target_display(target)
-        return (
-            f'You opened {display}, but the frontmost app is "{plain_note(front)}", not {display}. '
-            f"Do not click or type in that window; bring {display} to the front (write "
-            f"{self._target_open_example(target)}) and check the next screenshot, or say what failed."
-        )
 
     def clicks_keep_app(self) -> bool:
         """A click cannot move where keys go (`keeps_app`). Never here: the
@@ -3228,9 +2262,9 @@ class Brain:
             return None
         return bundles.pop() if len(bundles) == 1 and None not in bundles else None
 
-    def notes_app(self, front: str | None = None) -> str | None:
+    def notes_app(self) -> str | None:
         """The app whose notes this turn may see (None: no notes)."""
-        return front if front is not None else self.frontmost_app()
+        return self.frontmost_app()
 
     def _app_check(self) -> str | None:
         """After `open "X"`: why the screen does not show X in front, or None.
@@ -3313,20 +2347,8 @@ class Brain:
         Guide); AgentActing when another run holds it."""
         return acting() if not self.cfg.dry_run and not self.cfg.guide else nullcontext()
 
-    def _capture_issue(self):
-        """The client-reported reason it cannot send screen frames, if any."""
-        if not self.frames_unavailable:
-            return None
-        hit = self.frames_unavailable()
-        return hit[0] if hit else None
-
     async def _run(self, task: str) -> RunResult:
-        task = strip_wake(task)
         self.task = task
-        self._named_target = named_target(task)
-        self._target_opened = False
-        self._target_opened_t = 0.0
-        self._target_opened_serial = 0
         start = self.clock.now()
         if self.tasks.active() is None:
             if self.note_task_id is None:
@@ -3334,22 +2356,12 @@ class Brain:
             else:
                 # Another CLI job may have taken and released the active slot.
                 self.tasks.activate(self.note_task_id)
-        self._reset_action_failures()
-        self._settle_failed = False
-        self._last_failure = None
-        self._last_step_info = None
-        self._executed_steps = []
-        self._screen_changed = False
-        self._send_context = None
-        self._add_playbook_hints(task)
-        # The client already said why it cannot send frames (locked screen,
-        # sleeping display, no display, Screen Recording off): do not wait or
-        # plan on an older frame; name the reason.
-        if (why := self._capture_issue()) is not None:
-            return self._finish_early(RunResult("error", error=no_frames_error(why)))
         first = await self.ring.wait_first(timeout=5.0)
         if first is None:
-            return self._finish_early(RunResult("error", error=no_frames_error(self._capture_issue())))
+            return RunResult(
+                "error",
+                error="no frames captured (Screen Recording permission? The Mac app also holds frames while Accessibility is off or a focused password field cannot be hidden)",
+            )
         utterance = self.transcript[-1] if self.transcript else task
         await self.ground_target(utterance, self.ring.newest() or first)
         result = RunResult("max_turns")
@@ -3365,20 +2377,15 @@ class Brain:
                 result.status = "timeout"
                 break
             if self.interrupted.is_set():
-                reason = self._interrupt_reason or "interrupt"
-                user_took_over = reason.startswith("user")
-                await self._let_go_before_exit(reason)
+                await self._let_go_before_exit("interrupted")
                 released = self.executor.release_all()
                 if released:
                     self.print(f"released held input: {' '.join(e.describe() for e in released)}")
-                if user_took_over:
-                    self.print("interrupted: waiting for the user to be idle for 1.5 s")
-                    while self.user_idle and self.user_idle() < 1.5 and not self.killswitch.stopped:
-                        await asyncio.sleep(0.1)
+                self.print("interrupted: waiting for the user to be idle for 1.5 s")
+                while self.user_idle and self.user_idle() < 1.5 and not self.killswitch.stopped:
+                    await asyncio.sleep(0.1)
                 self.interrupted.clear()
-                self._interrupt_reason = ""
-                if user_took_over:
-                    self.feedback.append("The user interrupted; re-check the screen before acting.")
+                self.feedback.append("The user interrupted; re-check the screen before acting.")
             if (why := await self._wait_frames()) is not None:
                 result.status, result.error = "error", f"the app stopped sending the screen: {why}"
                 self.print(f"stopped: {result.error}")
@@ -3402,7 +2409,6 @@ class Brain:
             self._turn_strokes = self._stroke_points = 0
             self._stroke_capped = False
             self._turn_verbs = set()
-            self._settle_failed = False
             self._turn_actions, self._repeat_blocked = [], []
             changes0 = getattr(self.ring, "changes", None)
             self._model_failed = False
@@ -3496,19 +2502,9 @@ class Brain:
             if self._done_summary is None and self._asked():
                 # The model needs the user (the prompt says: use say). Another
                 # turn would only ask again on the same screen; the user
-                # answers with a new request. A say-only turn that asks the
-                # user to do a basic click/type/search step the planner can do
-                # itself ("Please click the search box and type ...") gets one
-                # nudge to act instead; a repeated handover still ends asked.
-                said = self.said[-1] if self.said else ""
-                if not self.cfg.guide and not self._say_nudged and turn < self.cfg.max_turns and asks_user_to_act(said):
-                    self._say_nudged = True
-                    self.print(f"say hands a step back to the user; asking the planner to do it: {said[:120]!r}")
-                    self._log("asked_nudged", turn=turn, said=said[:300])
-                    self.feedback.append(NEEDS_YOU_SELF.format(said=said[:200]))
-                    continue
-                result.status, result.summary = "asked", said
-                self._log("asked", turn=turn, said=said)
+                # answers with a new request.
+                result.status, result.summary = "asked", self.said[-1]
+                self._log("asked", turn=turn, said=self.said[-1])
                 break
             if self._done_summary is not None:
                 summary = self._done_summary
@@ -3530,27 +2526,6 @@ class Brain:
                         continue
                     result.status, result.summary = "unverified", summary
                     result.error = "model said done but its last action changed nothing on screen (no turns left)"
-                    break
-                if (phrase := done_admits_incomplete(summary)) is not None:
-                    # The model's own summary admits the requested outcome did
-                    # not happen (the 04:30 run ended done with "page hasn't
-                    # loaded yet, so I couldn't start Tamil songs"). Never
-                    # report that as success, whatever the verifier says.
-                    self.print(f"done refused: summary says the task is not complete ({phrase!r})")
-                    self._log("done_check", ok=False, reason="summary says incomplete")
-                    self.feedback.append(
-                        f'You wrote done "{summary}", but that summary says the task is not complete '
-                        f"({phrase!r}). Do not write done for a partial or failed result: look at the screenshot "
-                        'and continue the task, or use say "..." to tell the user what worked and what '
-                        "remains, then stop."
-                    )
-                    if not self.cfg.dry_run and self._after_repeat(changes0, result):
-                        break
-                    if turn < self.cfg.max_turns:
-                        self._done_summary = None
-                        continue
-                    result.status, result.summary = "unverified", summary
-                    result.error = "model said done but its own summary says the task is not complete (no turns left)"
                     break
                 p = await self._verify_done(summary) if self.cfg.verify_done else None
                 result.verified_p = p
@@ -3584,71 +2559,6 @@ class Brain:
                         f"(the latest screenshot does not show the claimed effect; {why})"
                     )
                     break
-                if self.cfg.verify_done and not self.cfg.dry_run and self._no_change_pending:
-                    if self._moved_since_mutation(self._last_posted_client_t) or self._moved_since_failure():
-                        self._no_change_pending = False
-                        self._failed_mark = None
-                    elif p is None or p <= NEUTRAL_STEP_DONE:
-                        # A click/Return that changed nothing, then a standalone
-                        # done while the offline checker answers neutral 0.5
-                        # (the Background YouTube run): not verified success.
-                        self.print(
-                            f"done refused: last action showed no visible change and step_done is neutral (p={p})"
-                        )
-                        self._log("done_check", ok=False, reason="no visible change and neutral verifier")
-                        score = f" (p={p:.2f})" if p is not None else ""
-                        self.feedback.append(
-                            "You wrote done, but your last action showed no visible screen change and the "
-                            f"verifier did not confirm the result{score}. Do not claim success without seeing "
-                            'the result: look at the screenshot and continue the task, or use say "..." to '
-                            "tell the user what remains, then stop."
-                        )
-                        if self._after_repeat(changes0, result):
-                            break
-                        if turn < self.cfg.max_turns:
-                            self._done_summary = None
-                            continue
-                        result.status, result.summary = "unverified", summary
-                        result.error = (
-                            "model said done but its last actions showed no visible screen change and "
-                            f"step_done did not confirm the result (p={p:.2f}; no turns left)"
-                            if p is not None
-                            else "model said done but its last actions showed no visible screen change "
-                            "and no verifier confirmed it (no turns left)"
-                        )
-                        break
-                if (
-                    self.cfg.verify_done
-                    and not self.cfg.dry_run
-                    and not self._actions_ok
-                    and not self._answer_shown
-                    and (done_claims_screenshot(summary) or (not self.cfg.background and done_claims_action(summary)))
-                    and p is not None
-                    and p <= NEUTRAL_STEP_DONE
-                ):
-                    # A fresh task whose done claims a result while no action
-                    # ran and the verifier is neutral (the offline checker's
-                    # 0.5): "The screenshot is already visible above." with no
-                    # chord pressed is not success. A pure question is allowed
-                    # when its answer card was shown, bare acknowledgements stay
-                    # allowed, and a confident verifier still decides on screen.
-                    # Background keeps its existing acknowledged-open behavior
-                    # for non-screenshot summaries; a screenshot claim is
-                    # refused there too (screenshot chords are refused there).
-                    self.print(f"done refused: no action has run yet and step_done is neutral (p={p})")
-                    self._log("done_check", ok=False, reason="no action yet and neutral verifier")
-                    self.feedback.append(NO_ACTION_DONE.format(p=f"{p:.2f}"))
-                    if self._after_repeat(changes0, result):
-                        break
-                    if turn < self.cfg.max_turns:
-                        self._done_summary = None
-                        continue
-                    result.status, result.summary = "unverified", summary
-                    result.error = (
-                        "model said done but no action was run in the task and step_done did not confirm "
-                        f"the result (p={p:.2f}; no turns left)"
-                    )
-                    break
                 result.status, result.summary = "done", summary
                 break
             # Let the screen react before the next observation.
@@ -3666,20 +2576,6 @@ class Brain:
         if released:
             self.print(f"released held input: {' '.join(e.describe() for e in released)}")
         result.timings = self.timings
-        app = await self._current_app_name()
-        result.report = build_report(
-            status=result.status,
-            summary=result.summary,
-            error=result.error,
-            verified_p=result.verified_p,
-            timings=self.timings,
-            turns=turn,
-            dry_run=self.cfg.dry_run,
-            app=app,
-            screen_changed=self._screen_changed,
-        )
-        self._store_outcome(result, app)
-        self._send_context = None
         for t in self.timings:
             self._log("timing", **t.to_dict())
         self._log(

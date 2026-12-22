@@ -131,7 +131,7 @@ def test_return_in_a_search_field_runs_in_a_neutral_task_when_the_decider_fails(
         monkeypatch,
         [SEARCH],
         'type #3 "Jev"\npress return\ndone "searched"\n',
-        task="find Jev on the page",
+        task="search for Jev",
         decider_fails=True,
     )
     assert asked == [] and "press return" in ran

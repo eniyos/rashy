@@ -1,8 +1,6 @@
 import asyncio
 from unittest.mock import patch
 
-import pytest
-
 from rashy.act.ax import AXElement
 from rashy.act.executor import Executor
 from rashy.act.quartz import DryRunBackend
@@ -547,74 +545,3 @@ def test_a_change_stamped_with_the_dispatch_time_still_counts_as_a_change():
     _screen_moves_after_each_action(brain)
     result = asyncio.run(brain.run("submit the form"))
     assert result.status == "done" and result.turns == 1 and len(provider.calls) == 1
-
-
-# ------------------------------------------- done-summary honesty (D3)
-
-
-@pytest.mark.parametrize(
-    "summary",
-    [
-        "Closed the error dialog",
-        "Opened the 'Failed login attempts' help page",
-        "Typed 'error' into the search box and clicked Search",
-        "Set the timeout to 30 seconds",
-        "Cleared the search box showing no results",
-    ],
-)
-def test_confident_verifier_with_a_legitimate_summary_is_done(summary):
-    """A completed action whose summary names an error/timeout/no-results as
-    its object is success, judged by the verifier, not refused by a word match."""
-    brain, provider, _, _ = _live(
-        [f'done "{summary}"\n'],
-        decider=FakeDecider({"risk": 0, "step_done": 0.95}),
-        max_turns=1,
-        early_done_threshold=None,
-    )
-    result = asyncio.run(brain.run("close the error dialog"))
-    assert result.status == "done"
-    assert result.summary == summary
-    assert result.verified_p == 0.95
-    assert len(provider.calls) == 1
-
-
-@pytest.mark.parametrize(
-    "summary",
-    [
-        "Opened YouTube but nothing played",
-        "No songs played",
-        "Playback didn't happen",
-        "Searched YouTube but got no songs",
-    ],
-)
-def test_neutral_verifier_with_a_failure_summary_is_unverified(summary):
-    """The offline verifier answers neutral 0.5; a summary that admits the
-    requested outcome did not happen is never reported as done."""
-    brain, provider, _, _ = _live(
-        [f'done "{summary}"\n'],
-        decider=FakeDecider({"risk": 0, "step_done": 0.5}),
-        max_turns=1,
-        early_done_threshold=None,
-    )
-    result = asyncio.run(brain.run("Open YouTube and play Tamil songs"))
-    assert result.status == "unverified"
-    assert result.summary == summary
-    assert "own summary says the task is not complete" in result.error
-    assert len(provider.calls) == 1
-
-
-def test_neutral_verifier_and_no_change_still_refuse_done():
-    """Existing no-change guard: neutral verifier + last action changed nothing."""
-    brain, provider, _, _ = _live(
-        ['click 10 10\ndone "Playing Tamil songs on YouTube"\n', 'done "Playing Tamil songs on YouTube"\n'],
-        decider=FakeDecider({"risk": 0, "step_done": 0.5}),
-        max_turns=2,
-        early_done_threshold=None,
-    )
-    result = asyncio.run(brain.run("Open YouTube and play Tamil songs"))
-    assert result.status == "unverified"
-    assert result.verified_p == 0.5
-    assert "showed no visible screen change" in result.error and "p=0.50" in result.error
-    told = provider.calls[1]["messages"][1].content
-    assert "No visible screen change after click 10 10" in told
-    assert "changed nothing on screen" in told
