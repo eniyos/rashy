@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock
 
 from rashy.brain import RunResult
 from rashy.config import Config
-from rashy.server.session import Session
+from rashy.server.session import DRY_RUN_NOTE, Session
 
 
 def test_asked_is_noted_not_an_error():
@@ -22,7 +22,7 @@ def test_asked_is_noted_not_an_error():
         try:
             await session.plan(SimpleNamespace(run=asks, cfg=SimpleNamespace(guide=False), said=[]), task)
             assert not [c for c in session.emit.await_args_list if c.args == ("error",)]
-            assert session.tasks.notes(task.id) == ["What would you like me to continue?"]
+            assert session.tasks.notes(task.id) == ["What would you like me to continue?", DRY_RUN_NOTE]
             assert session.describe(session.tasks.get(task.id))["state"] != "stopped"
         finally:
             await session.close()

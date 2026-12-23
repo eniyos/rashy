@@ -8,7 +8,7 @@ public struct ExecOutcome: Sendable {
     public var ok: Bool
     public var error: String?
     /// How it was done: "ax-press", "ax-focus", "ax-insert", "ax-value", "ax-confirm", "pid-events",
-    /// "hid-events", "dry-run", "virtual", "noop".
+    /// "hid-events", "clipboard-paste", "dry-run", "virtual", "noop".
     public var via: String
     /// Session-clock time when the OS event (or AX call) was issued.
     public var postedAt: Double?
@@ -199,6 +199,8 @@ public final class Executor {
     static func isKey(_ e: OSEvent) -> Bool { e.kind == .keyDown || e.kind == .keyUp || e.kind == .unicode }
     static let keysOffTarget = "target_not_front: the shared app is not in front; keys would reach another app"
     static let targetChanged = "target_changed: the shared app left the front while typing; stopped and released held keys"
+    static let focusLost = "target_changed: keyboard focus left the text field while typing; stopped and released held keys"
+    static let noTextFocus = "no_text_focus: no text field is focused in the app; click the field and try again"
     /// How long drive mode waits for the target to come forward after a click.
     public var frontmostWait: Double = 0.5
     /// How long `axType` polls `AXValue` after an AX write returns success, so
@@ -206,6 +208,27 @@ public final class Executor {
     /// falling back to key events (which would otherwise insert a duplicate copy).
     public var axTypeSettleTimeout: Double = 0.2
     var axTypeSleep: (useconds_t) -> Void = { usleep($0) }
+    /// The focused element of `pid` as the typing path reads it. Replaceable in
+    /// tests; the default reads public Accessibility (`AXFocus`).
+    var readFocus: (pid_t) -> FocusReading? = { pid in
+        AXFocus.element(pid: pid).map(FocusReading.init(node:))
+    }
+    /// How long typing waits, bounded, for the intended app's text field to
+    /// take focus (Electron/web apps can take a moment after a click).
+    public var typingFocusWait: Double = 0.5
+    public var typingFocusPoll: Double = 0.015
+    /// Fast default delay between typing units (seconds); doubled when AX
+    /// read-back shows a drop, capped at `typePaceMax`.
+    public var typePace: Double = 0.004
+    public var typePaceMax: Double = 0.04
+    /// How long the key path polls AX read-back after a unit before treating
+    /// it as dropped (long enough for Chromium/Electron renderer IPC to settle).
+    public var typeVerifyTimeout: Double = 0.25
+    public var typeVerifyPoll: Double = 0.005
+    /// Sleep used by the typing path (pacing, focus and verification polls).
+    public var typeSleep: (useconds_t) -> Void = { usleep($0) }
+    /// Clipboard used only by the paste fallback; replaceable in tests.
+    public lazy var clipboard: Clipboard = SystemClipboard()
 
     public init(mode: InputMode, targetApp: String? = nil, poster: EventPoster? = nil, clock: SessionClock = SessionClock()) {
         self.mode = mode
@@ -279,6 +302,8 @@ public final class Executor {
         if case .open(let name) = cmd { return open(name) }
         // The picture travels with the wire command; the session calls copyPicture.
         if case .copyRegion = cmd { return copyPicture(nil) }
+        // Window control (macOS key window): move, resize, maximize, close.
+        if let out = WindowControl.execute(cmd, mapping: mapping, targetApp: targetApp, mode: mode) { return out }
         var planHeld = held
         let planned: [OSEvent]
         do {
@@ -328,6 +353,7 @@ public final class Executor {
             // (screenshots) never get them. Clicks stay HID events.
             var keyGuard: (() -> Bool)?
             var keysTo: PostTarget?
+            var typingPID: pid_t?
             if targetApp != nil, restrictClicksToTarget {
                 if planned.contains(where: { $0.kind == .keyDown || $0.kind == .unicode }) {
                     guard let target = keyTarget() else {
@@ -342,9 +368,18 @@ public final class Executor {
                     }
                     keyGuard = { [unowned self] in self.frontmostPID() == target.pid && self.targetAlive(target) }
                     keyPID = target.pid
+                    typingPID = target.pid
                 }
                 // A release goes where its key went down.
                 keysTo = keyPID.map { .process($0) }
+            }
+            if case .type(let text) = cmd {
+                guard let pid = typingPID ?? frontmostPID() else {
+                    return ExecOutcome(ok: false, error: "no_target_app", via: "none", planned: planned, cursor: cursor)
+                }
+                let guardFront = keyGuard ?? { [unowned self] in self.frontmostPID() == pid }
+                return typeByKeys(text, pid: pid, target: .system, keysTo: keysTo, beforeKey: guardFront,
+                                  planned: planned, cursor: cursor)
             }
             let t = clock.now()
             do {
@@ -445,7 +480,7 @@ public final class Executor {
                 if let out = axClick(hit, planned: planned, cursor: p) { return out }
             }
         case .type(let text):
-            if let out = axType(text, app: app, planned: planned) { return out }
+            if let out = axType(text, pid: pid, planned: planned) { return out }
         case .press(let keys) where Self.isSelectAll(keys, held: planHeld):
             if let node = app.focused, node.pid == pid, node.isText, !node.isSecure {
                 guard let process = ProcessIdentity.of(pid) else { return fail("stale_target") }
@@ -462,6 +497,11 @@ public final class Executor {
             break
         }
 
+        // Type fallback: keys to the process, verified against the focused
+        // field, with retry and clipboard paste when keys do not land.
+        if case .type(let text) = cmd {
+            return typeByKeys(text, pid: pid, target: .process(pid), planned: planned, cursor: cursor)
+        }
         // Fallback: events to the process; the real pointer stays put.
         let t = clock.now()
         do {
@@ -508,6 +548,8 @@ public final class Executor {
         var summary: () -> [String: String]
         var readRange: () -> NSRange? = { nil }
         var setRange: (NSRange) -> Bool = { _ in false }
+        /// `AXSelectedText`: a second source of text when AXValue is not exposed.
+        var readSelectedText: () -> String? = { nil }
 
         init(_ node: AXNode) {
             isSecure = node.isSecure
@@ -526,6 +568,7 @@ public final class Executor {
                 guard let value = AXValueCreate(.cfRange, &r) else { return false }
                 return node.set(kAXSelectedTextRangeAttribute, value)
             }
+            readSelectedText = { node.string(kAXSelectedTextAttribute) }
         }
 
         init(isSecure: Bool = false, readValue: @escaping () -> String?, isSettable: @escaping (String) -> Bool,
@@ -537,6 +580,119 @@ public final class Executor {
             self.set = set
             self.summary = summary
         }
+    }
+
+    /// The focused element of an app as the typing path reads it. Replaceable
+    /// through `readFocus`.
+    struct FocusReading {
+        var pid: pid_t
+        var role: String
+        var isSecure: Bool
+        var enabled: Bool
+        var field: AXTextField
+        var summary: [String: String]
+        var element: AXUIElement?
+        var id: String?
+        var sameElement: (FocusReading) -> Bool
+
+        init(pid: pid_t, role: String = "AXTextArea", isSecure: Bool = false, enabled: Bool = true, field: AXTextField,
+             summary: [String: String] = [:], element: AXUIElement? = nil, id: String? = nil,
+             sameElement: ((FocusReading) -> Bool)? = nil)
+        {
+            self.pid = pid
+            self.role = role
+            self.isSecure = isSecure
+            self.enabled = enabled
+            self.field = field
+            self.summary = summary
+            self.element = element
+            self.id = id
+            let capturedElement = element
+            let capturedID = id
+            self.sameElement = sameElement ?? { other in
+                if let a = capturedElement, let b = other.element { return CFEqual(a, b) }
+                if let a = capturedID, let b = other.id { return a == b }
+                return other.pid == pid && other.role == role && other.isSecure == isSecure
+            }
+        }
+
+        init(node: AXNode) {
+            self.init(pid: node.pid, role: node.role, isSecure: node.isSecure, enabled: node.enabled,
+                      field: AXTextField(node), summary: node.summary, element: node.element)
+        }
+
+        var isText: Bool { AXNode.typingTextRoles.contains(role) || isSecure }
+    }
+
+    /// How the field's text after typing relates to the text expected.
+    enum TypeCheck: Equatable {
+        case complete
+        case missingSuffix(String)
+        case mismatch
+    }
+
+    /// Text evidence available from the field: `AXValue` first, else
+    /// `AXSelectedText` when it carries text (an empty selection says nothing
+    /// about the field's value). Never called on a secure field.
+    static func fieldText(_ field: AXTextField) -> String? {
+        if let v = field.readValue() { return v }
+        if let s = field.readSelectedText(), !s.isEmpty { return s }
+        return nil
+    }
+
+    /// How the field's text `after` relates to inserting `expected` into
+    /// `before` (`before` nil when only the after text is known). The text is
+    /// character-exact after editor normalization (CRLF/CR to LF and NBSP to
+    /// space, which preserve Character counts); the empty-block sentinel of a
+    /// Chromium/Electron `contenteditable` is ignored at either end.
+    static func checkTyped(_ expected: String, before: String?, after: String?) -> TypeCheck {
+        let text = normalizeAXText(expected)
+        guard !text.isEmpty else { return .complete }
+        guard let after else { return .missingSuffix(expected) }
+        let afterNorm = normalizeAXText(after)
+        guard let before else { return checkInserted(afterNorm, expected: text, original: expected) }
+        let beforeNorm = normalizeAXText(before)
+        if beforeNorm == "\n" { return checkInSentinelEmpty(afterNorm, expected: text, original: expected) }
+        if afterNorm == beforeNorm { return .missingSuffix(expected) }
+        let b = Array(beforeNorm), a = Array(afterNorm)
+        var prefix = 0
+        while prefix < b.count, prefix < a.count, b[prefix] == a[prefix] { prefix += 1 }
+        var suffix = 0
+        while suffix < b.count - prefix, suffix < a.count - prefix,
+              b[b.count - 1 - suffix] == a[a.count - 1 - suffix] { suffix += 1 }
+        if prefix == b.count, suffix == 0 {
+            return checkInserted(String(a[prefix...]), expected: text, original: expected)
+        }
+        let inserted = String(a[prefix..<(a.count - suffix)])
+        if inserted.isEmpty { return .mismatch }
+        return checkInserted(inserted, expected: text, original: expected)
+    }
+
+    private static func checkInserted(_ inserted: String, expected: String, original: String) -> TypeCheck {
+        if inserted == expected || inserted == expected + "\n" { return .complete }
+        if inserted.isEmpty { return .missingSuffix(original) }
+        if inserted.count < expected.count, expected.hasPrefix(inserted) {
+            return .missingSuffix(String(original.dropFirst(inserted.count)))
+        }
+        return .mismatch
+    }
+
+    private static func checkInSentinelEmpty(_ afterNorm: String, expected: String, original: String) -> TypeCheck {
+        var candidates = [afterNorm]
+        if afterNorm.hasPrefix("\n") { candidates.append(String(afterNorm.dropFirst())) }
+        if afterNorm.hasSuffix("\n") { candidates.append(String(afterNorm.dropLast())) }
+        if afterNorm.hasPrefix("\n"), afterNorm.hasSuffix("\n"), afterNorm.count >= 2 {
+            candidates.append(String(afterNorm.dropFirst().dropLast()))
+        }
+        if candidates.contains(expected) { return .complete }
+        var best = 0
+        var sawEmpty = false
+        for c in candidates {
+            if c.isEmpty { sawEmpty = true }
+            if c.count < expected.count, expected.hasPrefix(c) { best = max(best, c.count) }
+        }
+        if best > 0 || sawEmpty { return .missingSuffix(String(original.dropFirst(best))) }
+        return .mismatch
     }
 
     struct SelectedAll {
@@ -593,36 +749,6 @@ public final class Executor {
             .replacingOccurrences(of: "\u{00A0}", with: " ")
     }
 
-    static func occurrenceCount(of needle: String, in haystack: String) -> Int {
-        guard !needle.isEmpty else { return 0 }
-        var count = 0
-        var start = haystack.startIndex
-        while let range = haystack.range(of: needle, range: start..<haystack.endIndex) {
-            count += 1
-            start = range.upperBound
-        }
-        return count
-    }
-
-    /// True when `after` reflects inserting `text` into `before`, allowing
-    /// editor normalization (e.g. Electron/Chromium `contenteditable` reporting
-    /// `"\n"` when empty and `text + "\n"` after insert, or NBSP spaces).
-    static func didAXInsert(_ text: String, before: String, after: String, requireCountIncrease: Bool) -> Bool {
-        let normText = normalizeAXText(text)
-        guard !normText.isEmpty else { return false }
-        let normBefore = normalizeAXText(before)
-        let normAfter = normalizeAXText(after)
-        guard normAfter != normBefore, normAfter.contains(normText) else { return false }
-        if requireCountIncrease && normBefore.contains(normText) {
-            return occurrenceCount(of: normText, in: normAfter) > occurrenceCount(of: normText, in: normBefore)
-        }
-        return true
-    }
-
-    func waitForAXInsert(_ text: String, before: String, field: AXTextField, requireCountIncrease: Bool) -> String? {
-        waitForAXValue(field) { Self.didAXInsert(text, before: before, after: $0, requireCountIncrease: requireCountIncrease) }
-    }
-
     func waitForAXValue(_ field: AXTextField, matching accept: (String) -> Bool) -> String? {
         let stepUs: useconds_t = 10_000  // 10 ms
         let maxPolls = max(0, Int((axTypeSettleTimeout * 1000 / 10).rounded()))
@@ -633,7 +759,25 @@ public final class Executor {
         return nil
     }
 
-    /// Insert text into the focused text element of the app.
+    /// Poll `AXValue` until the field shows `text` inserted into `before`
+    /// (character-exact after editor normalization; see `checkTyped`).
+    func waitForAXTyped(_ text: String, before: String, field: AXTextField) -> String? {
+        waitForAXValue(field) { Self.checkTyped(text, before: before, after: $0) == .complete }
+    }
+
+    /// Insert text into the focused text element of `pid` over AX, verified.
+    /// Falls back to the field last focused by an AX click (`lastFocused`).
+    func axType(_ text: String, pid: pid_t, planned: [OSEvent]) -> ExecOutcome? {
+        if let reading = readFocus(pid), reading.pid == pid, reading.enabled, reading.isText {
+            return axType(text, field: reading.field, planned: planned)
+        }
+        if let node = lastFocused, node.pid == pid, node.isText, node.enabled {
+            return axType(text, field: AXTextField(node), planned: planned)
+        }
+        return nil
+    }
+
+    /// Insert text into the focused text element of the app (element path).
     func axType(_ text: String, app: AXNode, planned: [OSEvent]) -> ExecOutcome? {
         let candidates = [app.focused, lastFocused].compactMap { $0 }.filter { $0.isText && $0.pid == app.pid }
         guard let node = candidates.first else { return nil }
@@ -644,15 +788,29 @@ public final class Executor {
         guard !text.isEmpty else { return nil }
         let before = field.isSecure ? "" : (field.readValue() ?? "")
         let t = clock.now()
+        func success(_ via: String, _ after: String?) -> ExecOutcome {
+            var obs = field.summary()
+            if let after { obs["value"] = after }
+            return ExecOutcome(ok: true, via: via, postedAt: clock.now(), observed: obs, planned: planned)
+        }
+        // After a write that returned success but read-back shows only part of
+        // the text arrived, retry only the missing suffix once (never a whole
+        // missing chunk, which would just duplicate it).
+        func missingSuffix() -> String? {
+            guard !field.isSecure, let current = field.readValue() else { return nil }
+            guard case .missingSuffix(let suffix) = Self.checkTyped(text, before: before, after: current),
+                  suffix.count < text.count, !suffix.isEmpty else { return nil }
+            return suffix
+        }
         // 1) Replace the selection (inserts at the caret, like typing).
         if field.isSettable(kAXSelectedTextAttribute), field.set(kAXSelectedTextAttribute, text) {
-            if field.isSecure {
-                return ExecOutcome(ok: true, via: "ax-insert", postedAt: t, observed: field.summary(), planned: planned)
+            if field.isSecure { return success("ax-insert", nil) }
+            if let after = waitForAXTyped(text, before: before, field: field) {
+                return success("ax-insert", after)
             }
-            if let after = waitForAXInsert(text, before: before, field: field, requireCountIncrease: false) {
-                var obs = field.summary()
-                obs["value"] = after
-                return ExecOutcome(ok: true, via: "ax-insert", postedAt: t, observed: obs, planned: planned)
+            if let suffix = missingSuffix(), field.set(kAXSelectedTextAttribute, suffix),
+               let after = waitForAXTyped(text, before: before, field: field) {
+                return success("ax-insert", after)
             }
         }
         // 2) Set the whole value. Empty Chromium/Electron `contenteditable`
@@ -660,16 +818,274 @@ public final class Executor {
         // not prepend a stray leading newline/space before the dictated text.
         let nextValue = (before == "\n" || before == "\r\n") && !text.hasPrefix("\n") ? text : before + text
         if field.isSettable(kAXValueAttribute), field.set(kAXValueAttribute, nextValue) {
-            if field.isSecure {
-                return ExecOutcome(ok: true, via: "ax-value", postedAt: clock.now(), observed: field.summary(), planned: planned)
+            if field.isSecure { return success("ax-value", nil) }
+            if let after = waitForAXTyped(text, before: before, field: field) {
+                return success("ax-value", after)
             }
-            if let after = waitForAXInsert(text, before: before, field: field, requireCountIncrease: true) {
-                var obs = field.summary()
-                obs["value"] = after
-                return ExecOutcome(ok: true, via: "ax-value", postedAt: clock.now(), observed: obs, planned: planned)
+            // AXValue replaces the whole value: a second write of the same
+            // target value is safe, unlike appending a suffix over it.
+            if missingSuffix() != nil, field.set(kAXValueAttribute, nextValue),
+               let after = waitForAXTyped(text, before: before, field: field) {
+                return success("ax-value", after)
             }
         }
         return nil
+    }
+
+    // MARK: - Key typing (focus check, verification, retry, paste fallback)
+
+    func focusedReading(_ pid: pid_t) -> FocusReading? {
+        guard let r = readFocus(pid), r.pid == pid, r.isText, r.enabled else { return nil }
+        return r
+    }
+
+    /// Wait, bounded, for `pid` to have a text field focused (Electron/web
+    /// apps take a moment after a click). Nil when none within `typingFocusWait`.
+    func waitForTextFocus(_ pid: pid_t) -> FocusReading? {
+        let polls = max(0, Int((typingFocusWait / max(typingFocusPoll, 0.001)).rounded()))
+        for attempt in 0...polls {
+            if let r = focusedReading(pid) { return r }
+            if attempt < polls { typeSleep(Self.useconds(typingFocusPoll)) }
+        }
+        return nil
+    }
+
+    static func useconds(_ seconds: Double) -> useconds_t {
+        useconds_t(max(0, (seconds * 1_000_000).rounded()))
+    }
+
+    /// The same text field is still focused in `pid`; for whole-screen HID
+    /// typing `pid` must also still be the frontmost app.
+    func focusStillHolds(_ pid: pid_t, _ initial: FocusReading, routedToSystem: Bool) -> Bool {
+        if routedToSystem, frontmostPID() != pid { return false }
+        guard let now = focusedReading(pid), initial.sameElement(now) else { return false }
+        return true
+    }
+
+    /// Type `text` by key events to the focused text field of `pid`: bounded
+    /// focus check, per-unit AX read-back verification, suffix-only retry with
+    /// adaptive pacing, and a clipboard-paste fallback when keys do not land.
+    func typeByKeys(_ text: String, pid: pid_t, target: PostTarget, keysTo: PostTarget? = nil,
+                    beforeKey: (() -> Bool)? = nil, planned: [OSEvent], cursor: CGPoint? = nil,
+                    targetLeftError: String = Executor.targetChanged) -> ExecOutcome
+    {
+        func fail(_ why: String, _ via: String = "none", _ at: Double? = nil) -> ExecOutcome {
+            ExecOutcome(ok: false, error: why, via: via, postedAt: at, planned: planned, cursor: cursor)
+        }
+        if text.isEmpty {
+            return ExecOutcome(ok: true, via: "noop", postedAt: clock.now(), planned: planned, cursor: cursor)
+        }
+        if shortcutModifierHeld || held.flags & Self.shortcutFlags != 0 {
+            return fail(Self.modifiedTypeRefused)
+        }
+        let routed = keysTo ?? target
+        var isSystemRoute = false
+        if case .system = routed { isSystemRoute = true }
+        let midVia = isSystemRoute ? "hid-events" : "pid-events"
+        guard let focus = waitForTextFocus(pid) else { return fail(Self.noTextFocus) }
+        let started = clock.now()
+        // Secure fields and fields that expose no readable text: post with
+        // pacing and focus checks only. Never read a secure field or paste.
+        if focus.isSecure {
+            return postTypedUnits(text, pid: pid, focus: focus, target: target, keysTo: keysTo, beforeKey: beforeKey,
+                                  midVia: midVia, planned: planned, cursor: cursor, targetLeftError: targetLeftError)
+        }
+        guard let before = Self.fieldText(focus.field) else {
+            return postTypedUnits(text, pid: pid, focus: focus, target: target, keysTo: keysTo, beforeKey: beforeKey,
+                                  midVia: midVia, planned: planned, cursor: cursor, targetLeftError: targetLeftError)
+        }
+        let chars = Array(text)
+        let initialUnits = max(1, EventPlanner.typeUnits(text, flags: held.flags).count)
+        let maxPosts = initialUnits * 4 + 8
+        var confirmed = 0
+        var pace = max(0.0005, typePace)
+        var cleanStreak = 0
+        var noProgress = 0
+        var posts = 0
+        var lastPostedAt = started
+        var verificationOn = true
+        var mismatch = false
+        typing: while confirmed < chars.count, posts < maxPosts {
+            let remaining = String(chars[confirmed...])
+            guard let unit = EventPlanner.typeUnits(remaining, flags: held.flags).first else { break }
+            if posts > 0 { typeSleep(Self.useconds(pace)) }
+            guard focusStillHolds(pid, focus, routedToSystem: isSystemRoute) else {
+                return fail(Self.focusLost, midVia, clock.now())
+            }
+            do {
+                try postAll(unit.events, to: target, keysTo: keysTo, beforeKey: beforeKey)
+            } catch let refused as RefusedKeys {
+                return fail(refused.message)
+            } catch is TargetLeftFront {
+                return fail(targetLeftError, midVia, started)
+            } catch {
+                return fail("\(error)", midVia)
+            }
+            lastPostedAt = clock.now()
+            posts += 1
+            let intended = confirmed + unit.text.count
+            if !verificationOn {
+                confirmed = intended
+                continue
+            }
+            let expectedSoFar = String(chars[0..<intended])
+            let polls = max(0, Int((typeVerifyTimeout / max(typeVerifyPoll, 0.0005)).rounded()))
+            var check = TypeCheck.mismatch
+            var unreadable = false
+            for attempt in 0...polls {
+                guard let after = Self.fieldText(focus.field) else {
+                    unreadable = true
+                    break
+                }
+                check = Self.checkTyped(expectedSoFar, before: before, after: after)
+                if check == .complete || check == .mismatch { break }
+                if attempt < polls { typeSleep(Self.useconds(typeVerifyPoll)) }
+            }
+            if unreadable {
+                guard focusStillHolds(pid, focus, routedToSystem: isSystemRoute) else {
+                    return fail(Self.focusLost, midVia, clock.now())
+                }
+                verificationOn = false
+                confirmed = intended
+                continue
+            }
+            switch check {
+            case .complete:
+                confirmed = intended
+                noProgress = 0
+                cleanStreak += 1
+                if cleanStreak >= 4, pace > typePace {
+                    pace = max(typePace, pace / 2)
+                    cleanStreak = 0
+                }
+            case .missingSuffix(let suffix):
+                let arrived = max(0, intended - min(suffix.count, intended))
+                if arrived != confirmed {
+                    confirmed = arrived
+                    noProgress = 0
+                } else {
+                    noProgress += 1
+                }
+                cleanStreak = 0
+                pace = min(max(typePace, typePaceMax), max(pace * 2, 0.01))
+                if noProgress >= 3 { break typing }
+            case .mismatch:
+                mismatch = true
+                break typing
+            }
+        }
+        if confirmed >= chars.count {
+            var observed = ["pid": String(pid)]
+            observed.merge(focus.summary, uniquingKeysWith: { a, _ in a })
+            return ExecOutcome(ok: true, via: midVia, postedAt: lastPostedAt, observed: observed, planned: planned, cursor: cursor)
+        }
+        let missing = String(chars[min(confirmed, chars.count)...])
+        if !mismatch, !missing.isEmpty,
+           let pasted = pasteFallback(missing, full: text, before: before, focus: focus, pid: pid, target: target,
+                                      keysTo: keysTo, beforeKey: beforeKey, planned: planned, cursor: cursor,
+                                      targetLeftError: targetLeftError) {
+            return pasted
+        }
+        let why = mismatch ? "the focused field did not receive the text exactly"
+            : "the focused field is missing typed text after retries"
+        return fail("type_unverified: \(why); nothing more was typed", midVia, lastPostedAt)
+    }
+
+    /// Type units with pacing and focus checks, without AX read-back (secure
+    /// fields, or fields exposing neither AXValue nor AXSelectedText).
+    func postTypedUnits(_ text: String, pid: pid_t, focus: FocusReading, target: PostTarget, keysTo: PostTarget?,
+                        beforeKey: (() -> Bool)?, midVia: String, planned: [OSEvent], cursor: CGPoint?,
+                        targetLeftError: String) -> ExecOutcome
+    {
+        let routed = keysTo ?? target
+        var isSystemRoute = false
+        if case .system = routed { isSystemRoute = true }
+        let started = clock.now()
+        var postedAny = false
+        do {
+            for unit in EventPlanner.typeUnits(text, flags: held.flags) {
+                if postedAny { typeSleep(Self.useconds(typePace)) }
+                guard focusStillHolds(pid, focus, routedToSystem: isSystemRoute) else {
+                    return ExecOutcome(ok: false, error: Self.focusLost, via: midVia, postedAt: clock.now(),
+                                       planned: planned, cursor: cursor)
+                }
+                try postAll(unit.events, to: target, keysTo: keysTo, beforeKey: beforeKey)
+                postedAny = true
+            }
+        } catch let refused as RefusedKeys {
+            return ExecOutcome(ok: false, error: refused.message, via: "none", planned: planned, cursor: cursor)
+        } catch is TargetLeftFront {
+            return ExecOutcome(ok: false, error: targetLeftError, via: midVia, postedAt: started,
+                               planned: planned, cursor: cursor)
+        } catch {
+            return ExecOutcome(ok: false, error: "\(error)", via: "none", planned: planned, cursor: cursor)
+        }
+        var observed = ["pid": String(pid)]
+        observed.merge(focus.summary, uniquingKeysWith: { a, _ in a })
+        return ExecOutcome(ok: true, via: midVia, postedAt: clock.now(), observed: observed, planned: planned, cursor: cursor)
+    }
+
+    /// Clipboard fallback after the key path failed verification: put the
+    /// missing suffix on the clipboard, post Cmd+V by the same route, verify
+    /// the field got it, then restore the previous clipboard. Never into a
+    /// secure field, never while cmd or control or any other key is held.
+    func pasteFallback(_ suffix: String, full: String, before: String, focus: FocusReading, pid: pid_t,
+                       target: PostTarget, keysTo: PostTarget?, beforeKey: (() -> Bool)?,
+                       planned: [OSEvent], cursor: CGPoint?, targetLeftError: String) -> ExecOutcome?
+    {
+        guard !suffix.isEmpty, !focus.isSecure, !shortcutModifierHeld, held.keys.isEmpty else { return nil }
+        let routed = keysTo ?? target
+        var isSystemRoute = false
+        if case .system = routed { isSystemRoute = true }
+        guard focusStillHolds(pid, focus, routedToSystem: isSystemRoute) else { return nil }
+        let snapshot = clipboard.snapshot()
+        clipboard.setString(suffix)
+        var restored = false
+        func restore() {
+            guard !restored else { return }
+            restored = true
+            clipboard.restore(snapshot)
+        }
+        defer { restore() }
+        var planHeld = held
+        let events: [OSEvent]
+        do {
+            events = try EventPlanner.plan(.press(keys: ["cmd", "v"]), mapping: nil, held: &planHeld)
+        } catch {
+            return nil
+        }
+        let t = clock.now()
+        do {
+            try postAll(events, to: target, keysTo: keysTo, beforeKey: beforeKey)
+        } catch let refused as RefusedKeys {
+            return ExecOutcome(ok: false, error: refused.message, via: "none", planned: planned, cursor: cursor)
+        } catch is TargetLeftFront {
+            return ExecOutcome(ok: false, error: targetLeftError, via: isSystemRoute ? "hid-events" : "pid-events",
+                               postedAt: t, planned: planned, cursor: cursor)
+        } catch {
+            return ExecOutcome(ok: false, error: "\(error)", via: "none", planned: planned, cursor: cursor)
+        }
+        let polls = max(0, Int((typeVerifyTimeout * 2 / max(typeVerifyPoll, 0.0005)).rounded()))
+        var landed = false
+        for attempt in 0...polls {
+            if let after = Self.fieldText(focus.field) {
+                let check = Self.checkTyped(full, before: before, after: after)
+                if check == .complete { landed = true; break }
+                if check == .mismatch { break }
+            }
+            if attempt < polls { typeSleep(Self.useconds(typeVerifyPoll)) }
+        }
+        if !landed {
+            typeSleep(Self.useconds(0.05))
+            restore()
+            return ExecOutcome(ok: false, error: "type_unverified: the clipboard paste did not land in the focused field",
+                               via: "none", postedAt: t, planned: planned, cursor: cursor)
+        }
+        restore()
+        var observed = ["pid": String(pid), "paste": "clipboard"]
+        observed.merge(focus.summary, uniquingKeysWith: { a, _ in a })
+        return ExecOutcome(ok: true, via: "clipboard-paste", postedAt: clock.now(), observed: observed,
+                           planned: planned, cursor: cursor)
     }
 
     /// Return confirms and Escape cancels the focused element when it supports it.
@@ -920,6 +1336,9 @@ public final class Executor {
             return out
         }
         if case .focusElement = cmd {} else if !now.enabled { return fail("element_disabled") }
+        // Text is never typed or inserted while cmd or control is held: it
+        // would run shortcuts (same refusal as a plain `type` line).
+        if case .typeElement = cmd, shortcutModifierHeld { return fail(Self.modifiedTypeRefused) }
         if mode == .dryRun {
             return ExecOutcome(ok: true, via: "dry-run", postedAt: clock.now(), observed: node.summary, cursor: center)
         }

@@ -21,6 +21,27 @@ public final class SessionClock: @unchecked Sendable {
     }
 }
 
+/// Bounds for the confirmation countdown (Settings > Safety and the
+/// on-screen confirmation pill). A short countdown was too easy to miss; the
+/// minimum keeps a confirmation on screen long enough to read and cancel.
+public enum Confirmation: Sendable {
+    public static let defaultCountdown = 5
+    public static let minCountdown = 3
+    public static let maxCountdown = 10
+    public static let countdownRange = minCountdown...maxCountdown
+
+    public static func clamped(_ seconds: Int) -> Int {
+        min(maxCountdown, max(minCountdown, seconds))
+    }
+
+    /// A saved countdown: absent or below the minimum (an old build saved 1)
+    /// uses the new default instead of a countdown too short to cancel.
+    public static func stored(_ seconds: Int?) -> Int {
+        guard let seconds, seconds >= minCountdown else { return defaultCountdown }
+        return clamped(seconds)
+    }
+}
+
 /// Esc twice within `window` seconds stops everything. Pure logic.
 public struct KillSwitch: Sendable {
     public var window: Double
@@ -187,9 +208,9 @@ public enum PointerTolerance: String, CaseIterable, Codable, Sendable {
 
     public var note: String {
         switch self {
-        case .sensitive: return "The smallest pointer move stops a task."
-        case .standard: return "A short pointer move stops a task."
-        case .assistive: return "For gamepad, head and other assistive pointers: drift is ignored, a deliberate move still stops a task."
+        case .sensitive: return "The smallest pointer move stops Rashy while it acts."
+        case .standard: return "A short pointer move stops Rashy while it acts."
+        case .assistive: return "For gamepad, head and other assistive pointers: drift is ignored; a deliberate move still stops Rashy while it acts."
         }
     }
 
@@ -200,6 +221,59 @@ public enum PointerTolerance: String, CaseIterable, Codable, Sendable {
     }
 }
 
+/// The cells of the change-detection grid that changed since the previous
+/// frame, with the pixel size of the frame they came from. `FrameGate` builds
+/// it; `FrameHistory` tests it so two far-apart changes (animated indicators
+/// in a background app) do not make everything between them look changed.
+public struct ChangedMask: Equatable, Sendable {
+    public var cols: Int
+    public var rows: Int
+    public var width: Int
+    public var height: Int
+    /// One bit per cell, row-major: cell `(col, row)` is bit `row * cols + col`.
+    public var bits: [UInt64]
+
+    public init(cols: Int, rows: Int, width: Int, height: Int, bits: [UInt64]) {
+        self.cols = cols
+        self.rows = rows
+        self.width = width
+        self.height = height
+        self.bits = bits
+    }
+
+    public func changed(col: Int, row: Int) -> Bool {
+        guard col >= 0, col < cols, row >= 0, row < rows else { return false }
+        let i = row * cols + col
+        guard i >> 6 < bits.count else { return false }
+        return bits[i >> 6] & (1 << UInt64(i & 63)) != 0
+    }
+
+    public var isEmpty: Bool { bits.allSatisfy { $0 == 0 } }
+
+    /// True when any changed cell's pixel rectangle touches the +/- `radius`
+    /// box around `(x, y)` in frame pixels. Each cell's rectangle is the one
+    /// the coarse bounding-box rule would give that cell alone.
+    public func hits(x: Int, y: Int, radius: Int) -> Bool {
+        guard width > 0, height > 0, cols > 0, rows > 0 else { return false }
+        let cw = Double(width) / Double(cols), rh = Double(height) / Double(rows)
+        let left = x - radius, right = x + radius, top = y - radius, bottom = y + radius
+        for (wi, word) in bits.enumerated() where word != 0 {
+            var rest = word
+            while rest != 0 {
+                let bit = rest.trailingZeroBitCount
+                rest &= rest - 1
+                let i = (wi << 6) + bit
+                let r = i / cols, c = i % cols
+                guard r < rows, c < cols else { continue }
+                let x0 = Int(Double(c) * cw), y0 = Int(Double(r) * rh)
+                let x1 = Int(Double(c + 1) * cw), y1 = Int(Double(r + 1) * rh)
+                if right >= x0, left <= x1, bottom >= y0, top <= y1 { return true }
+            }
+        }
+        return false
+    }
+}
+
 /// Stale-target check (PROTOCOL.md "Ordering and freshness"): drop a command
 /// whose frame is older than `staleMs` when the screen changed since.
 public struct FrameHistory: Sendable {
@@ -207,6 +281,10 @@ public struct FrameHistory: Sendable {
         public var seq: UInt32
         public var ts: Double
         public var changedRect: [Int]?
+        /// The changed grid cells behind `changedRect`; nil when unknown
+        /// (an older client or a frame reported without a mask), which keeps
+        /// the coarse rect rule.
+        public var changedMask: ChangedMask?
     }
 
     public var staleMs: Double
@@ -218,8 +296,8 @@ public struct FrameHistory: Sendable {
         self.capacity = capacity
     }
 
-    public mutating func record(seq: UInt32, ts: Double, changedRect: [Int]?) {
-        entries.append(Entry(seq: seq, ts: ts, changedRect: changedRect))
+    public mutating func record(seq: UInt32, ts: Double, changedRect: [Int]?, changedMask: ChangedMask? = nil) {
+        entries.append(Entry(seq: seq, ts: ts, changedRect: changedRect, changedMask: changedMask))
         if entries.count > capacity { entries.removeFirst(entries.count - capacity) }
     }
 
@@ -237,6 +315,10 @@ public struct FrameHistory: Sendable {
         for e in later {
             guard let r = e.changedRect else { return true }  // unknown region: assume it changed
             if r.isEmpty { continue }  // heartbeat: nothing changed since the previous frame
+            if let mask = e.changedMask {
+                if mask.hits(x: p.x, y: p.y, radius: radius) { return true }
+                continue
+            }
             guard r.count == 4 else { return true }
             let hit = p.x + radius >= r[0] && p.x - radius <= r[0] + r[2] && p.y + radius >= r[1] && p.y - radius <= r[1] + r[3]
             if hit { return true }

@@ -13,16 +13,13 @@ app is opened by its bundle id (`/usr/bin/open -b`) and read back again.
 
 macOS only. The frontmost app is read from LaunchServices (`lsappinfo`),
 which is always current: NSWorkspace's frontmostApplication is refreshed on
-the main run loop, which the CLI does not run, so it can be stale. Other
-platforms have no reader (`make_front_app` returns None): no target is
-recorded and keyboard lines go to whichever app has focus, as before.
+the main run loop, which the CLI does not run, so it can be stale.
 """
 
 from __future__ import annotations
 
 import re
 import subprocess
-import sys
 import time
 from typing import Callable, Protocol
 
@@ -141,5 +138,5 @@ def bring_to_front(
     return None
 
 
-def make_front_app() -> FrontApp | None:
-    return MacFrontApp() if sys.platform == "darwin" else None
+def make_front_app() -> FrontApp:
+    return MacFrontApp()

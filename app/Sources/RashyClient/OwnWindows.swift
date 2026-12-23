@@ -39,6 +39,8 @@ public enum OwnWindows {
     /// capture filter.
     private static var drawWindows: [UInt32] = []
     private static var drawVisible = true
+    /// Everything the visible drawings paint, in Quartz global points.
+    private static var footprints: [CGRect] = []
 
     public static func setDrawWindows(_ ids: [UInt32], visible: Bool) {
         lock.lock()
@@ -51,5 +53,20 @@ public enum OwnWindows {
         lock.lock()
         defer { lock.unlock() }
         return (drawWindows, drawVisible)
+    }
+
+    /// Footprint rectangles (Quartz global points) of the drawings currently
+    /// on screen, so capture can ignore pixel changes caused by Rashy's own
+    /// drawings (their fade, hover, move or disappearance) in the stale check.
+    public static func setDrawFootprints(_ rects: [CGRect]) {
+        lock.lock()
+        defer { lock.unlock() }
+        footprints = rects
+    }
+
+    public static func drawFootprints() -> [CGRect] {
+        lock.lock()
+        defer { lock.unlock() }
+        return footprints
     }
 }

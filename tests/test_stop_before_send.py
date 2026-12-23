@@ -28,7 +28,7 @@ from rashy.clock import SessionClock
 from rashy.commands import parse_line
 from rashy.decide.fake import FakeDecider
 from rashy.elements import parse_table
-from coarse_clock import as_windows_clock
+from coarse_clock import as_coarse_clock
 from rashy.providers.fake import FakeProvider
 from rashy.safety.gate import AX_FOCUS_FAILED, SafetyGate
 from rashy.safety.killswitch import KillSwitch
@@ -248,7 +248,7 @@ def test_the_kill_switch_or_a_mouse_takeover_during_the_prompt_still_skips(reaso
 @pytest.mark.parametrize("keycode", sorted(RETURN_KEYCODES))
 def test_the_return_that_lands_just_after_the_prompt_closes_is_absorbed(keycode, clock, monkeypatch):
     if clock == "windows":
-        as_windows_clock(monkeypatch)
+        as_coarse_clock(monkeypatch)
     # The monitor's callback for the Return that answered can run after the
     # prompt returned: a moment later it is still the answer. Past the grace
     # (and with no prompt at all) it is a takeover again.
@@ -284,7 +284,7 @@ def test_a_key_is_judged_by_when_it_was_pressed_not_when_the_loop_handles_it(clo
     # The monitor stamps each key on its own thread (cli.watch_user_input);
     # the loop can handle it long after the prompt closed.
     if clock == "windows":
-        as_windows_clock(monkeypatch)
+        as_coarse_clock(monkeypatch)
 
     async def confirm(cmd, verdict):
         await asyncio.sleep(0.05)  # the user reads the prompt and types y, Return
@@ -309,7 +309,7 @@ def test_a_key_pressed_before_the_prompt_opened_is_a_takeover_even_while_it_is_o
     # The loop is busy and handles a key pressed before the confirmation
     # opened only once the prompt is up: it was not the answer.
     if clock == "windows":
-        as_windows_clock(monkeypatch)
+        as_coarse_clock(monkeypatch)
     holder = {}
     before = time.monotonic() - 1.0
 
@@ -426,7 +426,7 @@ def test_a_skipped_click_is_not_the_turns_click_for_the_no_change_done_check():
 @pytest.mark.parametrize("clock", ["fine", "windows"])
 def test_a_skipped_click_does_not_move_the_click_time(clock, monkeypatch):
     if clock == "windows":
-        as_windows_clock(monkeypatch)
+        as_coarse_clock(monkeypatch)
     brain, gate, sink, _ = build()
     first = dispatch(brain, "click 10 10")
     changes = brain._changes_at_mutation

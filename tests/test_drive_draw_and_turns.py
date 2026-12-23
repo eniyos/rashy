@@ -22,11 +22,10 @@ from test_brain import _clicks, _live, _screen_moves_after_each_action
 # ---------------------------------------------------------------- the prompt
 
 
-@pytest.mark.parametrize("platform", ["macos", "windows", "linux"])
 @pytest.mark.parametrize("draw", [True, False])
 @pytest.mark.parametrize("space", ["pixels", "norm1000"])
-def test_the_acting_prompt_says_the_model_can_draw_with_the_mouse(platform, draw, space):
-    prompt = system_prompt(space, platform=platform, app_client=True, draw=draw)
+def test_the_acting_prompt_says_the_model_can_draw_with_the_mouse(draw, space):
+    prompt = system_prompt(space, platform="macos", app_client=True, draw=draw)
     assert DRAW_IN_APP in prompt
     assert "You can draw." in prompt and "Never reply that you cannot draw." in prompt
     # The commands it names are the ones the command list offers.
@@ -43,6 +42,17 @@ def test_the_overlay_section_is_not_mistaken_for_the_way_to_draw():
     assert "Marking up the user's screen (an overlay" in prompt
     assert "to draw in the app itself, use the mouse" in prompt
     assert "Drawing on the user's screen" not in prompt
+
+
+def test_the_prompt_ties_a_reply_to_one_screenshot_and_warns_about_same_reply_staleness():
+    prompt = system_prompt(platform="macos", app_client=True, draw=True)
+    assert "Every line in a reply runs against the screenshot you were given" in prompt
+    assert "picking a conversation, recipient or list item" in prompt
+    assert "later clicks on the new screen are refused as stale" in prompt
+    assert "type the message then press return to send" in prompt
+    assert "never box then click Send in the same reply as the typing" in prompt
+    # Drawing a target still works for clicks whose target does not change.
+    assert "box or arrow its target with a 1-3 word label, then act" in prompt
 
 
 @pytest.mark.parametrize("draw", [True, False])

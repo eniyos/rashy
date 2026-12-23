@@ -3,6 +3,21 @@ import Testing
 @testable import RashyCore
 
 @Suite struct SafetyTests {
+    @Test func confirmationCountdownBoundsAndStoredValues() {
+        #expect(Confirmation.defaultCountdown == 5)
+        #expect(Confirmation.minCountdown == 3 && Confirmation.maxCountdown == 10)
+        #expect(Confirmation.countdownRange == 3...10)
+        #expect(Confirmation.clamped(1) == 3)
+        #expect(Confirmation.clamped(3) == 3)
+        #expect(Confirmation.clamped(7) == 7)
+        #expect(Confirmation.clamped(12) == 10)
+        #expect(Confirmation.stored(nil) == 5)
+        #expect(Confirmation.stored(1) == 5)
+        #expect(Confirmation.stored(3) == 3)
+        #expect(Confirmation.stored(8) == 8)
+        #expect(Confirmation.stored(12) == 10)
+    }
+
     @Test func sessionClockPlacesHostTimesOnItsOwnClock() throws {
         // ScreenCaptureKit's displayTime is in host ticks; the brain compares
         // it with a command's `at`, which is this clock.
@@ -157,5 +172,61 @@ import Testing
         #expect(!h.isStale(seq: 1, now: 3.0, point: (100, 100)))
         h.record(seq: 4, ts: 2.5, changedRect: nil)  // unknown region still counts
         #expect(h.isStale(seq: 1, now: 3.0, point: (100, 100)))
+    }
+
+    /// Two small changes far apart: the merged bounding box covers a target
+    /// between them, the changed-cell mask does not.
+    @Test func changedCellsOnlyMakeTargetsNearThemStale() {
+        var h = FrameHistory(staleMs: 1500)
+        var bits = [UInt64](repeating: 0, count: (256 * 160 + 63) / 64)
+        func add(_ col: Int, _ row: Int) {
+            let i = row * 256 + col
+            bits[i >> 6] |= 1 << UInt64(i & 63)
+        }
+        add(10, 10)  // cell rect x 50..55, y 52..57
+        add(220, 60)  // cell rect x 1100..1105, y 312..317
+        let mask = ChangedMask(cols: 256, rows: 160, width: 1280, height: 832, bits: bits)
+        let bbox = [50, 52, 1055, 265]
+        h.record(seq: 1, ts: 0.0, changedRect: nil)
+        h.record(seq: 2, ts: 1.0, changedRect: bbox, changedMask: mask)
+        // The old bbox test would call (348, 143) stale; no changed cell is near it.
+        #expect(!h.isStale(seq: 1, now: 2.0, point: (348, 143)))
+        #expect(!h.isStale(seq: 1, now: 2.0, point: (600, 200)))
+        // A changed cell at the point, or inside its radius, is stale.
+        #expect(h.isStale(seq: 1, now: 2.0, point: (52, 54)))
+        #expect(h.isStale(seq: 1, now: 2.0, point: (100, 54)))
+        #expect(!h.isStale(seq: 1, now: 2.0, point: (120, 54)))
+        #expect(h.isStale(seq: 1, now: 2.0, point: (1102, 314)))
+        // A heartbeat is still skipped and an unknown rect still counts.
+        h.record(seq: 3, ts: 2.0, changedRect: [])
+        #expect(!h.isStale(seq: 1, now: 3.0, point: (348, 143)))
+        h.record(seq: 4, ts: 2.5, changedRect: nil)
+        #expect(h.isStale(seq: 1, now: 3.0, point: (348, 143)))
+    }
+
+    /// Without a mask (an entry from an older client), the coarse bbox rule stays.
+    @Test func entriesWithoutAMaskKeepTheBoundingBoxRule() {
+        var h = FrameHistory(staleMs: 1500)
+        h.record(seq: 1, ts: 0.0, changedRect: nil)
+        h.record(seq: 2, ts: 1.0, changedRect: [50, 52, 1055, 265])
+        #expect(h.isStale(seq: 1, now: 2.0, point: (348, 143)))
+        #expect(!h.isStale(seq: 1, now: 2.0, point: (1200, 700)))
+    }
+
+    @Test func changedMaskHitTestMatchesASingleCellBoundingBox() {
+        var bits = [UInt64](repeating: 0, count: (256 * 160 + 63) / 64)
+        let i = 10 * 256 + 10
+        bits[i >> 6] |= 1 << UInt64(i & 63)
+        let mask = ChangedMask(cols: 256, rows: 160, width: 1280, height: 832, bits: bits)
+        #expect(mask.changed(col: 10, row: 10) && !mask.changed(col: 11, row: 10))
+        #expect(mask.isEmpty == false)
+        #expect(ChangedMask(cols: 256, rows: 160, width: 1280, height: 832,
+                            bits: [UInt64](repeating: 0, count: bits.count)).isEmpty)
+        // Cell rect is [50, 52, 5, 5]: same inclusive edges the bbox test uses.
+        #expect(mask.hits(x: 2, y: 4, radius: 48))
+        #expect(mask.hits(x: 103, y: 57, radius: 48))
+        #expect(!mask.hits(x: 104, y: 57, radius: 48))
+        #expect(!mask.hits(x: 52, y: 106, radius: 48))
+        #expect(mask.hits(x: 52, y: 105, radius: 48))
     }
 }

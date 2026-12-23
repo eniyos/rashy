@@ -62,6 +62,7 @@ def test_capture_loss(monkeypatch, tmp_path, capsys, when):
     monkeypatch.setattr(providers, "get_provider", lambda *_: provider)
     monkeypatch.setattr(backend, "make_input_backend", lambda live: recorder)
     monkeypatch.setattr(displays, "pick_display", lambda _: display)
+    monkeypatch.setattr(displays, "list_displays", lambda: [display])
     monkeypatch.setattr(displays, "cursor_position", lambda: (0, 0))
     monkeypatch.setattr(backends, "make_backend", lambda *_: SimpleNamespace(name="fake", grab=grab))
     cfg = Config(provider="fake:demo", decider="local", fps=100, runs_dir=str(tmp_path), data_dir=str(tmp_path))

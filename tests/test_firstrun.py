@@ -155,23 +155,8 @@ def test_serve_without_key_says_who_should_supply_it(monkeypatch):
     monkeypatch.setenv("RASHY_APP_KEYS", "")  # started by the app, nothing saved
     assert "not saved in Rashy.app" in serve_notes(Config(provider="openrouter:x/y", decider="local"))[-1]
     monkeypatch.delenv("RASHY_APP_KEYS")  # started by hand
-    monkeypatch.setattr("sys.platform", "darwin")
     note = serve_notes(Config(provider="openrouter:x/y", decider="local"))[-1]
     assert "export OPENROUTER_API_KEY=" in note and "reach only the brain the app starts" in note
-
-
-@pytest.mark.parametrize("platform", ["linux", "win32"])
-def test_missing_key_advice_matches_preview_platform(monkeypatch, platform):
-    _clear_keys(monkeypatch)
-    monkeypatch.delenv("RASHY_APP_KEYS", raising=False)
-    monkeypatch.setattr("sys.platform", platform)
-    note = serve_notes(Config(provider="openrouter:x/y", decider="local"))[-1]
-    assert "needs OPENROUTER_API_KEY" in note and "Rashy.app" not in note
-    if platform == "win32":
-        assert "user environment variables" in note and "export " not in note
-        assert "restart" in note
-    else:
-        assert "export OPENROUTER_API_KEY=" in note
 
 
 class _Run:

@@ -9,7 +9,7 @@ from rashy.act.keys import KEY_CODES, MODIFIER_FLAGS, parse_combo
 from rashy.act.mapping import Mapping
 from rashy.act.quartz import DryRunBackend
 from rashy.clock import SessionClock
-from rashy.commands import parse_line
+from rashy.commands import Command, parse_line
 from rashy.safety.killswitch import KillSwitch
 from rashy.types import DisplayGeometry, Frame
 from brain_host import as_brain_host
@@ -325,3 +325,12 @@ def test_input_monitor_logic():
     assert not ks.stopped
     mon.handle("key_down", ESC_KEYCODE, tagged=False, now=3.2)
     assert ks.stopped and killed == [1]
+
+
+def test_window_commands_are_refused_by_the_local_executor_not_a_noop():
+    cmd = Command("window", {"op": "maximize"}, "window maximize")
+    for live in (False, True):
+        backend = DryRunBackend()
+        result = asyncio.run(Executor(backend, SessionClock(), live=live).execute(cmd, None))
+        assert result.error == "window needs the Rashy app client"
+        assert not result.injected and result.events == [] and backend.posted == []

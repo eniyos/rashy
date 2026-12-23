@@ -13,6 +13,7 @@ from contextlib import AsyncExitStack, contextmanager, suppress
 from dataclasses import asdict, replace
 from io import BytesIO
 
+import httpx
 from PIL import Image
 
 from .. import draw, instant
@@ -20,14 +21,14 @@ from ..app_notes import AppNotes
 from ..audio import local_speech
 from ..audio.local_speech import LocalSpeechError, is_local
 from ..audio.early import EarlyTranscriber, early_enabled
-from ..audio.stt import AudioTooLong, MissingSTTKey, SpeechOff, make_stt, voice_stays_local
+from ..audio.stt import LOCAL_VENDOR, AudioTooLong, MissingSTTKey, SpeechOff, make_stt, voice_stays_local
 from ..audio.utterance import clean_transcript, heard_speech, is_stop
 from ..brain import BrainConfig
 from ..brain.loop import REFUSED_STUCK
 from ..brain.prompt import BACKGROUND_HINT
 from ..commands import PIXELS
 from ..config import key_vendor, split_spec
-from ..platforms import PLATFORMS, resolve_platform  # `platform` in session.create (platforms.py)
+from ..platforms import PLATFORMS  # `platform` in session.create (platforms.py)
 from ..capture.ring import FrameRing
 from ..clock import SessionClock
 from ..commands import MAX_TYPE_CHARS, quote
@@ -41,7 +42,7 @@ from ..safety.gate import TypedLine
 from ..tasks import TaskStore
 from ..tasks.routines import Recording
 from ..elements import ElementStore
-from ..types import Frame
+from ..types import DisplayGeometry, Frame
 from .dispatch import DryRunOnly, MissingKey, SessionBrain, WireGate, WireSink, scripted
 from . import routines
 
@@ -173,7 +174,7 @@ def log(line: str) -> None:
     print(line, file=sys.stderr, flush=True)
 
 
-def slow_local_hint(cfg, platform) -> str:
+def slow_local_hint(cfg) -> str:
     """What helps when a model on this computer timed out (public #1225): it is
     usually slow on a large screenshot. "" for a hosted model."""
     from ..safety.egress import is_local
@@ -184,11 +185,6 @@ def slow_local_hint(cfg, platform) -> str:
         local = False
     if not local:
         return ""
-    if platform == "linux":
-        return (
-            " The model on this computer is too slow for this screenshot size: start the Linux client "
-            "with --max-width 1280 to send smaller screenshots, or pick a smaller model."
-        )
     return " The model on this computer is too slow: pick a smaller model."
 
 
@@ -253,6 +249,7 @@ def failure_note(result, message: str) -> str:
 
 # How long stop waits for cancelled Live tools to send their "stopped" reply.
 LIVE_TOOL_STOP_WAIT_S = 2.0
+DRY_RUN_NOTE = "Dry-run: nothing was clicked or typed."
 
 # Longest push to talk transcribed (24 kHz PCM16 in the buffer); also DeepSeek's cap.
 MAX_TALK_S = 120
@@ -293,6 +290,10 @@ class Session:
         self.current = None
         self.stopping = False
         self.stopped = set()
+        # Task ids whose current run already has its stop/dry-run finish note,
+        # so a stop running twice or a late cancellation never repeats it.
+        self._stop_noted: set[int] = set()
+        self._dry_run_noted: set[int] = set()
         # Tasks whose last run ended on a question to the user (public #1164):
         # MCP reports them as needing input, not completed.
         self.asked = set()
@@ -316,6 +317,15 @@ class Session:
         # (audio/early.py); one per recording, handed to listen() at the end.
         # It only transcribes: nothing is planned or run before the release.
         self.early = None
+        # Sticky local-Whisper fallback: the first time the configured Whisper
+        # server does not answer, this session stops dialling it for every
+        # next utterance. A downloaded on-device model answers instead when
+        # there is one; otherwise the cached error goes to the app, which can
+        # transcribe on device, without another network call or log line.
+        self._stt_down_spec: str | None = None
+        self._stt_down_error: LocalSpeechError | None = None
+        self._stt_fallback_spec: str | None = None
+        self._stt_down_logged = False
         self.warming = None  # the chosen provider getting ready (warm_provider)
         self.display = 0
         self.live = None
@@ -346,8 +356,8 @@ class Session:
         # The brain's half of the owner proof (Hub.owner_proof), sent back in
         # session.created so the app knows this is the brain it started.
         self.owner_proof = None
-        # The client's OS from session.create (macos, windows, linux); None
-        # until a client names one: the brain's own OS (platforms.py).
+        # The client's OS from session.create (macOS only); None until a
+        # client names one (platforms.py).
         self.platform = None
         self.app_notes = getattr(cfg, "app_notes", True)  # per-app notes in the prompt
         self.last_error = None
@@ -524,6 +534,54 @@ class Session:
         except Exception as exc:
             log(f"provider warm-up skipped: {type(exc).__name__}")
 
+    def _frame_display(self, d: dict) -> DisplayGeometry | None:
+        """Where a wire frame's pixels sit in global screen points: its
+        `region` (a crop, or the source rect newer clients always send), else
+        the display from session.create. None when the client gave neither."""
+        display = d.get("display")
+        display_id = display if type(display) is int else self.display
+        if type(display_id) is not int:
+            return None
+        info = self.displays.get(display_id)
+        scale = d.get("scale")
+        if isinstance(scale, bool) or not isinstance(scale, (int, float)) or not math.isfinite(scale) or scale <= 0:
+            info_scale = info.get("scale") if isinstance(info, dict) else None
+            valid = (
+                not isinstance(info_scale, bool)
+                and isinstance(info_scale, (int, float))
+                and math.isfinite(info_scale)
+                and info_scale > 0
+            )
+            scale = info_scale if valid else 1.0
+
+        def number(v) -> bool:
+            return not isinstance(v, bool) and isinstance(v, (int, float)) and math.isfinite(v)
+
+        region = d.get("region")
+        if (
+            isinstance(region, (list, tuple))
+            and len(region) == 4
+            and all(number(v) for v in region)
+            and region[2] > 0
+            and region[3] > 0
+        ):
+            x, y, w, h = (float(v) for v in region)
+            return DisplayGeometry(display_id, x, y, w, h, float(scale))
+        if not isinstance(info, dict):
+            return None
+        origin, w, h = info.get("origin"), info.get("width_pt"), info.get("height_pt")
+        if not (
+            isinstance(origin, (list, tuple))
+            and len(origin) == 2
+            and all(number(v) for v in origin)
+            and number(w)
+            and w > 0
+            and number(h)
+            and h > 0
+        ):
+            return None
+        return DisplayGeometry(display_id, float(origin[0]), float(origin[1]), float(w), float(h), float(scale))
+
     def media(self, msg):
         kind, ts, seq = HEADER.unpack_from(msg)
         if not math.isfinite(ts) or ts < 0:
@@ -613,6 +671,8 @@ class Session:
             self.early = None
 
     def feed_early(self, payload):
+        if self._stt_down_spec == self.cfg.stt:
+            return  # already known unreachable this session: no extra dial per recording
         if self.early is None:
             try:
                 vendor = key_vendor(self.cfg.stt)
@@ -649,19 +709,47 @@ class Session:
         self._key_notices.add(message)
         await self.emit("error", code="key_rejected", message=message)
 
+    @staticmethod
+    def _stt_unreachable(exc: BaseException) -> bool:
+        """A local Whisper server that did not answer (no loopback listener,
+        timeout or transport failure), as opposed to an HTTP error it returned."""
+        if isinstance(exc, httpx.TransportError):
+            return True
+        if isinstance(exc, LocalSpeechError):
+            detail = str(getattr(exc, "detail", "") or exc)
+            return "No local Whisper server answers" in detail
+        return False
+
     async def transcribe(self, pcm: bytes) -> str:
         """The configured speech-to-text. When it cannot transcribe (no key,
         voice kept local, model not ready, or it failed), a speech model
         downloaded on this computer is tried next. If that fails too, the
         error tells the app (`speech_fallback`), which can use Apple's
-        on-device speech. Nothing is sent anywhere on the fallback path."""
+        on-device speech. Nothing is sent anywhere on the fallback path.
+
+        A local Whisper server that did not answer is remembered for this
+        session: later utterances do not dial it again (the fallback model or
+        the cached error answers immediately)."""
         if self.cfg.stt_key_rejected:
             vendor = self.cfg.stt_key_rejected
             raise STTKeyRejected(vendor, self.cfg.rejected_keys.get(vendor, 401))
         spec = self.cfg.stt
+        if self._stt_down_spec is not None and self._stt_down_spec != spec:
+            self._stt_down_spec = None
+            self._stt_down_error = None
+            self._stt_fallback_spec = None
+            self._stt_down_logged = False
         vendor = key_vendor(spec)
         if vendor and (status := self.cfg.rejected_keys.get(vendor)):
             raise STTKeyRejected(vendor, status)
+        down_error = self._stt_down_error
+        if self._stt_down_spec == spec and down_error is not None:
+            if self._stt_fallback_spec:
+                try:
+                    return await make_stt(self._stt_fallback_spec, self.cfg).transcribe(pcm, 24000)
+                except Exception:
+                    raise down_error from None
+            raise down_error
         try:
             return await make_stt(spec, self.cfg).transcribe(pcm, 24000)
         except AudioTooLong:
@@ -671,7 +759,23 @@ class Session:
             if status is not None and vendor not in self.cfg.rejected_keys:
                 self.note_stt_rejected(vendor, status)
                 await self.notify_key_problems()
-            local = local_speech.downloaded(exclude=spec)
+            local = self._stt_fallback_spec or local_speech.downloaded(exclude=spec)
+            if split_spec(spec)[0] == LOCAL_VENDOR and self._stt_unreachable(exc):
+                cached = (
+                    exc
+                    if isinstance(exc, LocalSpeechError)
+                    else LocalSpeechError(
+                        "No local Whisper server. See Settings.",
+                        f"No local Whisper server answers ({type(exc).__name__}). Start it as in the README "
+                        "section Voice that stays on your Mac, pick a speech model on this Mac, or turn off "
+                        "Voice stays on this Mac in Settings > Voice.",
+                    )
+                )
+                self._stt_down_spec = spec
+                self._stt_down_error = cached
+                self._stt_fallback_spec = local
+                if local is None:
+                    raise cached from (exc.__cause__ or exc)
             if local is None:
                 if status is not None:
                     raise STTKeyRejected(vendor, status) from None
@@ -682,6 +786,9 @@ class Session:
             except Exception:
                 if status is not None:
                     raise STTKeyRejected(vendor, status) from None
+                down_error = self._stt_down_error
+                if self._stt_down_spec == spec and down_error is not None:
+                    raise down_error from None
                 raise exc from None
 
     async def heard(self, text: str) -> None:
@@ -714,9 +821,11 @@ class Session:
                 # "stop", "arrête", "توقف" ...: stop like Esc twice, even while
                 # a task runs (a new task would only be refused as busy).
                 failure = "Heard stop. Could not stop the task."
-                await self.stop()
+                await self.stop(note="Stopped: you said stop.")
                 return
             if not self.guard_tripped():
+                if self.turn_busy():
+                    await self.stop(note="Stopped: replaced by a new request.")
                 await self.start(text, user=True)  # spoken by the user
         except MissingSTTKey as exc:
             await self.audio_error(
@@ -748,7 +857,15 @@ class Session:
                 f"{exc.limit_s:.0f} s at a time. Nothing was sent. Say it in shorter parts, or type it.",
             )
         except LocalSpeechError as exc:
-            await self.audio_error(_fit(str(exc), "Speech model not ready. See Settings."), exc.detail, fallback=True)
+            repeated = self._stt_down_spec == self.cfg.stt and self._stt_down_logged
+            await self.audio_error(
+                _fit(str(exc), "Speech model not ready. See Settings."),
+                exc.detail,
+                fallback=True,
+                log_line=not repeated,
+            )
+            if self._stt_down_spec == self.cfg.stt:
+                self._stt_down_logged = True
         except MissingKey as exc:
             # Speech was recognized; the model has no key. Same code and words
             # as a typed request, so the app can send the user to Settings.
@@ -805,6 +922,10 @@ class Session:
                         f.meta.update(
                             {k: d[k] for k in ("display", "scale", "changed_rect", "region", "windows") if k in d}
                         )
+                        if any(k in d for k in ("display", "scale", "region")):
+                            geometry = self._frame_display(d)
+                            if geometry is not None:
+                                f.display = geometry
                         # When the pixels were captured (client clock). Only a
                         # real time at or before the frame's own `ts` counts:
                         # _settle trusts it to place the frame after an input.
@@ -871,6 +992,9 @@ class Session:
                     self.request_pointer = _point(d.get("pointer"))
                     # Typed by the user, unless it is a History replay: a replayed
                     # title may be model text, so it never becomes a user task.
+                    if self.turn_busy() and d["text"].strip():
+                        # A new ask replaces the running task; its record says why.
+                        await self.stop(note="Stopped: replaced by a new request.")
                     await self.start(d["text"], user=not replay)
             case "client.state":
                 held = d.get("held", [])
@@ -890,7 +1014,7 @@ class Session:
                 if "drive_consent" in d:
                     self.consent = self.drive_consent(d["drive_consent"])
                     if not self.consent and self.mode == "drive":
-                        await self.stop()
+                        await self.stop(note="Stopped: Drive permission was turned off.")
                         self.mode = "dry-run"
             case "computer.command.results":
                 for r in d["results"]:
@@ -903,8 +1027,17 @@ class Session:
                 if d["confirm_id"] != getattr(self, "cmd_id", None):
                     self.resolve(d["confirm_id"], d["approved"] is True)
             case "computer.input.nack":
-                await self.stop()
-                if d.get("scope") == "escape":
+                scope = d.get("scope")
+                if scope in ("user-input", "userInput"):
+                    note = "Stopped: you used the mouse or keyboard."
+                elif scope == "escape":
+                    note = "Stopped: Esc pressed twice."
+                elif scope == "permission":
+                    note = "Stopped: the app lost a required permission."
+                else:
+                    note = "Stopped: input was interrupted."
+                await self.stop(note=note)
+                if scope == "escape":
                     await self.live_stop()  # Esc twice ends the live session too
             case "routines.set":
                 if "routines" not in self.capabilities:
@@ -941,7 +1074,13 @@ class Session:
                 if not self.tasks.get(key):
                     raise ValueError("unknown task")
                 if self.current == key or (event["type"] == "task.activate" and self.job and not self.job.done()):
-                    await self.stop()
+                    if event["type"] == "task.activate":
+                        note = "Stopped: replaced by a new request."
+                    elif event["type"] == "task.dismiss":
+                        note = "Stopped: you closed the task."
+                    else:
+                        note = "Stopped: you marked the task finished."
+                    await self.stop(note=note)
                 if event["type"] == "task.activate":
                     # Re-activation keeps the task's origin: a model-added task stays "model".
                     await self.start(self.tasks.get(key).title, key=key, user=key in self.user_tasks)
@@ -1105,7 +1244,7 @@ class Session:
                 draw_visible="draw.visible" in self.capabilities and not self.local,
             ),
         )
-        if planning and not self.local and self.mode == "background" and resolve_platform(self.platform) == "macos":
+        if planning and not self.local and self.mode == "background":
             b.hints.append(BACKGROUND_HINT)
         if planning and self.draw_notes:
             b.hints.extend(self.draw_notes)
@@ -1159,12 +1298,18 @@ class Session:
         if self.turn_busy():
             raise ValueError("busy, stop the active task first")
 
+    def note_dry_run(self, task_id):
+        """A dry-run task posted nothing: say so in its record, once per run."""
+        if self.mode == "dry-run" and task_id not in self._dry_run_noted:
+            self.tasks.note(DRY_RUN_NOTE, task_id)
+            self._dry_run_noted.add(task_id)
+
     def require_key(self, spec):
         """Raise MissingKey when `spec` needs an API key that is not set."""
         vendor = key_vendor(spec)
         if vendor is not None and self.cfg.api_key(vendor) is None:
             envs = self.cfg.key_envs.get(vendor) or [vendor.upper() + "_API_KEY"]
-            raise MissingKey(vendor, envs[0], self.platform)
+            raise MissingKey(vendor, envs[0])
 
     async def start(self, text, mode=None, provider=None, decider=None, key=None, user=False):
         """user=True only for tasks the user started in the app (typed, spoken,
@@ -1213,6 +1358,8 @@ class Session:
             self.user_tasks.add(t.id)
         self.stopped.discard(t.id)
         self.asked.discard(t.id)
+        self._stop_noted.discard(t.id)
+        self._dry_run_noted.discard(t.id)
         self.current = t.id
         if not routine and user and self.private_capture and "routines" in self.capabilities and not b.cfg.guide:
             b.recording = Recording(t.title, self.target_app)
@@ -1291,6 +1438,8 @@ class Session:
         if self.stopping or self.job is not asyncio.current_task() or self.current != t.id:
             return
         self.stopped.add(t.id)
+        self.tasks.note("Stopped: the task was cancelled.", t.id)
+        self.note_dry_run(t.id)
         self.tasks.done(t.id)
         self.current = None
         with suppress(Exception):  # a disconnected client must not mask cancellation
@@ -1345,13 +1494,13 @@ class Session:
             else:
                 message = failure_message(result)
                 if result.status == "timeout" or timed_out(result.error or ""):
-                    message = with_hint(message, slow_local_hint(self.cfg, self.platform))
+                    message = with_hint(message, slow_local_hint(self.cfg))
                 self.tasks.note(failure_note(result, message), t.id)
                 self.stopped.add(t.id)
                 log(f"task {t.id} {result.status}: {message}")
                 await self.emit("error", code=result.status, message=message)
         except TimeoutError:
-            message = with_hint("Task exceeded its time limit", slow_local_hint(self.cfg, self.platform))
+            message = with_hint("Task exceeded its time limit", slow_local_hint(self.cfg))
             self.stopped.add(t.id)
             self.tasks.note(message, t.id)
             log(f"task {t.id} timeout: {message}")
@@ -1367,6 +1516,7 @@ class Session:
             await self.emit("error", code=acting_code(exc), message=str(exc))
         except Exception as exc:
             await self.task_crashed(t, exc)
+        self.note_dry_run(t.id)
         self.tasks.done(t.id)
         self.current = None
         await self.publish_tasks(t.id, candidate)
@@ -1376,7 +1526,7 @@ class Session:
         """An unexpected exception ended the task: name it instead of a bare "Task failed"."""
         message = f"Task failed: {error_text(exc)}"[:300]
         if timed_out(type(exc).__name__):  # httpx ReadTimeout, ConnectTimeout... (public #1225)
-            message = with_hint(message, slow_local_hint(self.cfg, getattr(self, "platform", None)))
+            message = with_hint(message, slow_local_hint(self.cfg))
         self.stopped.add(t.id)
         self.tasks.note(message, t.id)
         log(f"task {t.id} failed: {message}")
@@ -1408,6 +1558,8 @@ class Session:
             self.telemetry.event("task_start", task_id=t.id, mode=self.mode, instant=intent.kind)
         self.stopped.discard(t.id)
         self.asked.discard(t.id)
+        self._stop_noted.discard(t.id)
+        self._dry_run_noted.discard(t.id)
         self.current = t.id
         self.job = asyncio.create_task(self.run_instant(t, intent, decider))
         return self.describe(t)
@@ -1492,6 +1644,7 @@ class Session:
         finally:
             if self.telemetry:
                 self._log_instant(intent.kind, status, b.timings if b else ())
+        self.note_dry_run(t.id)
         self.tasks.done(t.id)
         self.current = None
         await self.publish_tasks()
@@ -1642,8 +1795,8 @@ class Session:
         """The frame guard tripped: end Live and any running task now, so no
         further model call happens in this session."""
         self.last_error = f"frame guard tripped: {self.frame_guard.tripped}"
+        await self.stop(False, note="Stopped: the screen could not be checked safely.")
         await self.live_stop()
-        await self.stop(False)
 
     @contextmanager
     def live_turn(self):
@@ -1732,9 +1885,12 @@ class Session:
         self.job = asyncio.create_task(run())
         return self.job
 
-    async def stop(self, notify=True):
+    async def stop(self, notify=True, note=None):
         self.stopping = True
         try:
+            if note and self.current is not None and self.current not in self._stop_noted:
+                self.tasks.note(note, self.current)
+                self._stop_noted.add(self.current)
             cancelled = []
             tools = []
             self.drop_audio()
@@ -1759,6 +1915,7 @@ class Session:
                 waits.append(asyncio.wait(tools, timeout=LIVE_TOOL_STOP_WAIT_S))
             await asyncio.gather(*waits)
             if self.current:
+                self.note_dry_run(self.current)
                 self.stopped.add(self.current)
                 self.tasks.done(self.current)
                 self.current = None
@@ -1782,7 +1939,7 @@ class Session:
                 self.warming.cancel()  # a half-started app-server is closed by shared_client
                 with suppress(asyncio.CancelledError):
                     await self.warming
-            await self.stop(False)
+            await self.stop(False, note="Stopped: the app closed.")
 
     async def call(self, op, **args):
         if self.local and op == "run_task":
@@ -1837,7 +1994,7 @@ class Session:
                 self.mode = args["mode"]
                 return dict(mode=self.mode)
             case "stop":
-                await self.stop()
+                await self.stop(note="Stopped: you pressed Stop.")
                 return dict(stopped=True)
             case "run_task":
                 args.pop("user", None)

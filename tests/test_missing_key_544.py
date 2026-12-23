@@ -64,28 +64,14 @@ def test_spoken_request_without_key_says_no_key_not_speech_failure(monkeypatch):
     asyncio.run(run())
 
 
-@pytest.mark.parametrize(
-    ("platform", "message"),
-    [
-        (
-            "windows",
-            "No key for OpenRouter. Run setx OPENROUTER_API_KEY <your key> in a terminal, then start Rashy again.",
-        ),
-        (
-            "linux",
-            "No key for OpenRouter. Run export OPENROUTER_API_KEY=<your key>, then start Rashy from that terminal.",
-        ),
-        ("macos", "No key for OpenRouter. Add it in Settings > Models, or export OPENROUTER_API_KEY=<your key>."),
-    ],
-)
-def test_the_missing_key_fix_fits_the_clients_platform(monkeypatch, platform, message):
-    """Windows and Linux clients have no Settings > Models: name the command that sets the key there."""
+def test_the_missing_key_fix_says_where_to_set_it(monkeypatch):
+    """Rashy is macOS-only: the message names Settings > Models and the shell export."""
     _clear_keys(monkeypatch)
+    message = "No key for OpenRouter. Add it in Settings > Models, or export OPENROUTER_API_KEY=<your key>."
 
     async def run():
         cfg = Config(provider="openrouter:google/gemini-3.1-flash-lite", decider="local")
         async with _session(cfg, "dry-run") as (ws, s):
-            s.platform = platform  # as session.create sets it for that client
             await _send(ws, "input.text.append", text="write a short reply to this email")
             err = await _next_error(ws)
             assert err == {"code": "missing_key", "message": message}

@@ -122,82 +122,6 @@ def _vendor_has_key(cfg: Config, spec: str) -> bool:
 
 
 # ---------------------------------------------------------------------- doctor
-def _perm_checks_windows() -> list[tuple[str, str, str]]:
-    """Windows has no TCC-style permission prompts; report what applies."""
-    rows = []
-    try:
-        import ctypes
-
-        elevated = bool(ctypes.windll.shell32.IsUserAnAdmin())
-    except Exception:
-        elevated = False
-    rows.append(("Screen capture", "ok", "capture (no permission prompt on Windows)"))
-    rows.append(
-        (
-            "Input injection",
-            "ok" if elevated else "limited",
-            "--live" + ("" if elevated else " (elevated targets need running as administrator)"),
-        )
-    )
-    try:
-        import sounddevice
-    except ImportError:
-        rows.append(("Microphone", "not checked", "--voice needs pip install 'rashy[voice]'"))
-    except Exception:  # PortAudio missing or broken; doctor must still finish.
-        rows.append(("Microphone", "unavailable", "--voice could not load PortAudio"))
-    else:
-        try:
-            # Query the same format as mic_chunks without starting a recording.
-            _call_with_timeout(
-                lambda: sounddevice.check_input_settings(samplerate=16000, channels=1, dtype="int16"),
-                _MIC_QUERY_TIMEOUT_S,
-            )
-        except TimeoutError:
-            rows.append(
-                (
-                    "Microphone",
-                    "unverified",
-                    f"--voice: the default input did not answer the 16 kHz mono PCM16 query"
-                    f" within {_MIC_QUERY_TIMEOUT_S:g} s (audio driver stuck?)",
-                )
-            )
-        except Exception:
-            rows.append(("Microphone", "unavailable", "--voice needs a default input supporting 16 kHz mono PCM16"))
-        else:
-            rows.append(("Microphone", "ok", "--voice (default input supports 16 kHz mono PCM16)"))
-    return rows
-
-
-# A stuck audio driver can block PortAudio's format query forever; doctor gives up after this.
-_MIC_QUERY_TIMEOUT_S = 5.0
-
-
-def _call_with_timeout(fn, timeout_s: float) -> None:
-    """Run fn on a daemon thread; raise TimeoutError if it has not returned in time.
-
-    A hung C call cannot be cancelled, so the thread is left behind; being a daemon,
-    it does not keep the process alive. An exception raised by fn is re-raised here.
-    """
-    import threading
-
-    done = threading.Event()
-    failure: list[BaseException] = []
-
-    def run() -> None:
-        try:
-            fn()
-        except BaseException as exc:  # noqa: BLE001 - handed back to the caller
-            failure.append(exc)
-        finally:
-            done.set()
-
-    threading.Thread(target=run, name="doctor-mic-query", daemon=True).start()
-    if not done.wait(timeout_s):
-        raise TimeoutError(f"no answer within {timeout_s:g} s")
-    if failure:
-        raise failure[0]
-
-
 def _perm_checks_macos() -> list[tuple[str, str, str]]:
     rows = []
     try:
@@ -229,8 +153,6 @@ def _perm_checks_macos() -> list[tuple[str, str, str]]:
 
 
 def _perm_checks() -> list[tuple[str, str, str]]:
-    if sys.platform == "win32":
-        return _perm_checks_windows()
     return _perm_checks_macos()
 
 
@@ -529,12 +451,7 @@ def _model_fixes(
 ) -> None:
     vendor, _ = split_spec(cfg.provider)
     usable = bool(key_vendors) or bool(local_up)
-    if not usable and sys.platform == "win32":
-        fixes.append(
-            "No model is reachable. Set $env:OPENROUTER_API_KEY in PowerShell or start Ollama. "
-            "For an offline demo run rashy run --provider fake:demo --text hi"
-        )
-    elif not usable:
+    if not usable:
         fixes.append(
             "No model is reachable: no API key in the environment and no local server running. Pick one: "
             "export OPENROUTER_API_KEY=... (one key, many models), start Ollama (ollama serve), or "
@@ -728,7 +645,7 @@ def cmd_doctor(args) -> int:
     perms = _perm_checks()
     for name, status, why in perms:
         print_report(why, first=f"  {name:<17} {status:<14} ", rest=" " * 32)
-    app_lines, app_fixes, has_app = ([], [], False) if sys.platform != "darwin" else app_status.check()
+    app_lines, app_fixes, has_app = app_status.check()
     if app_lines:
         print()
         for line in app_lines:
@@ -738,11 +655,10 @@ def cmd_doctor(args) -> int:
         from .capture.displays import cursor_position, list_displays
 
         print("\nDisplays:")
-        unit = "px" if sys.platform == "win32" else "pt"
         for d in list_displays():
             main = " main" if d.is_main else ""
             print(
-                f"  id {d.display_id}{main}: origin ({d.x:.0f},{d.y:.0f}) {d.width_pt:.0f}x{d.height_pt:.0f} {unit} @{d.scale:g}x"
+                f"  id {d.display_id}{main}: origin ({d.x:.0f},{d.y:.0f}) {d.width_pt:.0f}x{d.height_pt:.0f} pt @{d.scale:g}x"
             )
         cx, cy = cursor_position()
         print(f"  cursor at ({cx:.0f},{cy:.0f})")
@@ -780,14 +696,11 @@ def cmd_doctor(args) -> int:
             print_report(line.strip(), rest="  ")
     print()
     print_report(f"Configured: provider={cfg.provider} decider={cfg.decider} stt={cfg.stt}", rest="  ")
-    selection = (None, None) if sys.platform == "win32" else app_selection()
+    selection = app_selection()
     for line in selected_key_report(cfg, *selection):
         print_report(line, rest="  ")
     brain_up = _port_open("127.0.0.1", 8765)
-    if sys.platform == "win32":
-        how = "start with rashy serve"
-    else:
-        how = "Rashy.app starts one by itself; by hand: rashy serve"
+    how = "Rashy.app starts one by itself; by hand: rashy serve"
     print_report("Brain on 127.0.0.1:8765: " + ("running" if brain_up else f"not running ({how})"), rest="  ")
     failed_pings = []
     if args.ping:
@@ -860,7 +773,7 @@ async def _run_async(args, cfg: Config) -> int:
     from .brain import Brain, BrainConfig, Printer, timing_table
     from .capture.backends import make_backend
     from .capture.capturer import Capturer
-    from .capture.displays import cursor_position, pick_display
+    from .capture.displays import cursor_position, list_displays, pick_display
     from .capture.gate import ChangeGate
     from .capture.ring import FrameRing
     from .clock import SessionClock
@@ -930,10 +843,10 @@ async def _run_async(args, cfg: Config) -> int:
         jpeg_quality=cfg.jpeg_quality,
         gate=ChangeGate(cfg.change_threshold, cfg.heartbeat_s),
         on_capture_lost=capture_lost,
+        displays=list_displays,
     )
-    unit = "px" if sys.platform == "win32" else "pt"
     out(
-        f"capture: {backend.name} display {display.display_id} {display.width_pt:.0f}x{display.height_pt:.0f} {unit} "
+        f"capture: {backend.name} display {display.display_id} {display.width_pt:.0f}x{display.height_pt:.0f} pt "
         f"@{display.scale:g}x, <= {cfg.max_edge} px, {cfg.fps:g} fps max, change-gated"
     )
     capturer.start()
@@ -964,7 +877,7 @@ async def _run_async(args, cfg: Config) -> int:
         killswitch=killswitch,
         printer=out,
         cursor=cursor_position,
-        ax_chain=None if sys.platform == "win32" else element_chain,
+        ax_chain=element_chain,
         # Keyboard lines after a terminal confirmation go back to the target
         # app first (issue #236). Live only: dry-run never asks.
         front_app=make_front_app() if live else None,
@@ -1213,9 +1126,6 @@ def cmd_run(args) -> int:
                 "so it runs in dry-run only. Pick a real model for --live."
             )
             return 2
-        if sys.platform == "win32" and args.no_tap:
-            print("Windows live input requires the Esc and user-input hooks. Remove --no-tap.")
-            return 2
     # Before the live confirmation and before capture starts.
     if not (args.voice or args.voice_file or (args.text or "").strip()):
         print("nothing to do: pass --text or --voice/--voice-file")
@@ -1256,7 +1166,7 @@ def cmd_replay(args) -> int:
     from .telemetry import RunRecordError, iter_run
 
     def emit(text: str, *, file: TextIO = sys.stdout) -> None:
-        # Redirected Windows streams may use a code page that can't represent the log.
+        # Redirected streams may use an encoding that cannot represent the log.
         try:
             print(text, file=file)
         except UnicodeEncodeError:
@@ -1318,9 +1228,6 @@ def cmd_replay(args) -> int:
 
 # ----------------------------------------------------------------------- bench
 def cmd_bench(args) -> int:
-    if args.target == "live" and sys.platform == "win32":
-        print("bench live requires the macOS app", file=sys.stderr)
-        return 2
     if args.target == "live":
         from .bench_live import bench_live
 
@@ -1412,7 +1319,7 @@ class _ExactArgs(argparse.ArgumentParser):
 def build_parser() -> argparse.ArgumentParser:
     p = _ExactArgs(
         prog="rashy",
-        description="Voice-and-screen computer-use agent for macOS and Windows",
+        description="Voice-and-screen computer-use agent for macOS",
     )
     p.add_argument("--version", action="version", version=f"rashy {__version__}")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -1454,7 +1361,7 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--max-turns", type=int, help="turn limit (default: 10 with --live, 6 in dry-run)")
     r.add_argument("--fps", type=float)
     r.add_argument("--runs-dir")
-    r.add_argument("--no-tap", action="store_true", help="disable the input monitor (dry-run only on Windows)")
+    r.add_argument("--no-tap", action="store_true", help="disable the input monitor (Esc twice, user-input hooks)")
     r.add_argument(
         "--no-confirm", action="store_true", help="never ask before sending, deleting, paying or entering credentials"
     )
@@ -1562,10 +1469,8 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _running_apps() -> list[tuple[str, str]]:
-    """(bundle file name, name macOS shows) for each running app; empty off
-    macOS or without AppKit."""
-    if sys.platform != "darwin":
-        return []
+    """(bundle file name, name macOS shows) for each running app; empty
+    without AppKit."""
     try:
         from AppKit import NSWorkspace
     except Exception:
@@ -1742,20 +1647,12 @@ def serve_notes(cfg: Config, rejected: dict[str, int] | None = None) -> list[str
                 f"model {cfg.provider} needs {env}, which is not saved in Rashy.app: tasks will fail "
                 "until you paste it in Settings > Models or pick another model"
             )
-        elif sys.platform == "win32":
-            notes.append(
-                f"model {cfg.provider} needs {env}, which is not set. Tasks will fail until you add "
-                f"{env} to your user environment variables and restart both the brain and Rashy, "
-                "or pick another model."
-            )
         else:
-            note = (
+            notes.append(
                 f"model {cfg.provider} needs {env}, which is not set: tasks will fail until you export "
-                f"{env}=... before starting this brain, or pick another model."
+                f"{env}=... before starting this brain, or pick another model. "
+                "Keys saved in Rashy.app reach only the brain the app starts"
             )
-            if sys.platform == "darwin":
-                note += " Keys saved in Rashy.app reach only the brain the app starts"
-            notes.append(note)
     elif key_vendor is not None:
         src = cfg.api_key_source(key_vendor)
         supplied = set(filter(None, (from_app or "").split(",")))
@@ -1789,8 +1686,6 @@ def interpreter_line(executable: str | None = None, prefix: str | None = None, b
         origin = "bundled in Rashy.app"
     elif prefix != base_prefix:
         origin = f"venv {prefix}"
-    elif p.name == "python" and (p.parent / "AppRun").is_file() and (p.parent / "usr/bin/rashy-linux").is_file():
-        origin = "bundled in Rashy AppImage"
     else:
         origin = "not bundled"
     return f"brain python: {exe} (Python {platform.python_version()}, {origin})"
@@ -1865,12 +1760,10 @@ def cmd_serve(args):
     try:
         asyncio.run(serve(args.host, args.port, cfg))
     except OSError as exc:
-        # 48 on macOS, 98 on Linux; Windows sockets report WSAEADDRINUSE (10048).
-        if exc.errno in (errno.EADDRINUSE, getattr(errno, "WSAEADDRINUSE", None)):
-            check = f"netstat -ano | findstr :{args.port}" if sys.platform == "win32" else f"lsof -i :{args.port}"
+        if exc.errno == errno.EADDRINUSE:
             print(
                 f"error: port {args.port} is already in use. Another brain may be running "
-                f"(check with: {check}), or pass --port.",
+                f"(check with: lsof -i :{args.port}), or pass --port.",
                 file=sys.stderr,
             )
             return 2

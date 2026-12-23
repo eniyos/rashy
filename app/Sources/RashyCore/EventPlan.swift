@@ -78,6 +78,109 @@ public enum EventPlanner {
     public static let scrollPxPerLine = 40
     public static let typeChunk = 20  // CGEventKeyboardSetUnicodeString takes up to 20 UTF-16 units
 
+    /// One typing step: `text` is what it types (a unicode chunk, "\n" for
+    /// Return or "\t" for Tab) and `events` are the OS events that type it.
+    public struct TypeUnit: Equatable, Sendable {
+        public var text: String
+        public var events: [OSEvent]
+
+        public init(text: String, events: [OSEvent]) {
+            self.text = text
+            self.events = events
+        }
+    }
+
+    /// Split `text` into chunks of at most `limit` UTF-16 units, on Character
+    /// (grapheme) boundaries so surrogate pairs, accents and emoji sequences
+    /// stay whole. A single Character larger than `limit` (a very long
+    /// combining or ZWJ sequence) is split on Unicode scalar boundaries,
+    /// never inside a surrogate pair.
+    public static func chunkText(_ text: String, limit: Int = typeChunk) -> [String] {
+        let limit = max(2, limit)
+        var out: [String] = []
+        var current = ""
+        var units = 0
+        func flush() {
+            guard !current.isEmpty else { return }
+            out.append(current)
+            current = ""
+            units = 0
+        }
+        func add(_ piece: String, _ pieceUnits: Int) {
+            if units + pieceUnits > limit, !current.isEmpty { flush() }
+            current += piece
+            units += pieceUnits
+        }
+        for ch in text {
+            let u = ch.utf16.count
+            if u > limit {
+                flush()
+                for scalar in ch.unicodeScalars {
+                    let piece = String(scalar)
+                    add(piece, piece.utf16.count)
+                }
+            } else {
+                add(String(ch), u)
+            }
+        }
+        flush()
+        return out
+    }
+
+    /// The typing pipeline one unit at a time: unicode chunks of at most
+    /// `typeChunk` UTF-16 units, Return key events for "\n"/"\r"/"\r\n", and
+    /// Tab key events for "\t". `TypeUnit.text` is each unit's contribution to
+    /// the string, so character counts line up with the original text.
+    public static func typeUnits(_ text: String, flags: UInt64) -> [TypeUnit] {
+        var units: [TypeUnit] = []
+        var pending = ""
+        var pendingUnits = 0
+        func flush() {
+            guard !pending.isEmpty else { return }
+            units.append(TypeUnit(text: pending, events: [OSEvent(.unicode, flags: flags, text: pending)]))
+            pending = ""
+            pendingUnits = 0
+        }
+        func add(_ piece: String, _ pieceUnits: Int) {
+            if pendingUnits + pieceUnits > typeChunk, !pending.isEmpty { flush() }
+            pending += piece
+            pendingUnits += pieceUnits
+        }
+        for ch in text {
+            if ch == "\n" || ch == "\r" || ch == "\r\n" {
+                flush()
+                units.append(TypeUnit(text: String(ch), events: [
+                    OSEvent(.keyDown, key: "return", flags: flags),
+                    OSEvent(.keyUp, key: "return", flags: flags),
+                ]))
+            } else if ch == "\t" {
+                flush()
+                units.append(TypeUnit(text: "\t", events: [
+                    OSEvent(.keyDown, key: "tab", flags: flags),
+                    OSEvent(.keyUp, key: "tab", flags: flags),
+                ]))
+            } else {
+                let u = ch.utf16.count
+                if u > typeChunk {
+                    flush()
+                    for scalar in ch.unicodeScalars {
+                        let piece = String(scalar)
+                        add(piece, piece.utf16.count)
+                    }
+                } else {
+                    add(String(ch), u)
+                }
+            }
+        }
+        flush()
+        return units
+    }
+
+    /// OS events for typing `text` with `flags`.
+    public static func typeEvents(_ text: String, flags: UInt64) -> [OSEvent] {
+        typeUnits(text, flags: flags).flatMap(\.events)
+    }
+
     public enum PlanError: Error, Equatable { case noMapping }
 
     /// Translate one command into OS events. Mutates `held` for hold/release.
@@ -124,21 +227,7 @@ public enum EventPlanner {
             }
             return [OSEvent(.mouseMove, x: gx, y: gy, flags: f), OSEvent(.scroll, x: gx, y: gy, flags: f, dx: lines(dx), dy: lines(dy))]
         case .type(let text):
-            var evs: [OSEvent] = []
-            var chunk = ""
-            var units = 0
-            for ch in text {
-                let u = ch.utf16.count
-                if units + u > typeChunk {
-                    evs.append(OSEvent(.unicode, flags: f, text: chunk))
-                    chunk = ""
-                    units = 0
-                }
-                chunk.append(ch)
-                units += u
-            }
-            if !chunk.isEmpty { evs.append(OSEvent(.unicode, flags: f, text: chunk)) }
-            return evs
+            return typeEvents(text, flags: f)
         case .press(let keys):
             let mods = keys.filter(Keys.isModifier)
             let mains = keys.filter { !Keys.isModifier($0) }
@@ -185,6 +274,8 @@ public enum EventPlanner {
             return []  // done through NSWorkspace, not OS input events
         case .copyRegion:
             return []  // writes the clipboard, not OS input events
+        case .windowMove, .windowResize, .windowMaximize, .windowClose:
+            return []  // acted on through Accessibility (WindowControl), not OS input events
         case .pointAt, .pointElement, .draw, .clearInk:
             return []  // drawn on the overlay only: never an OS event
         }

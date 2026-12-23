@@ -151,28 +151,66 @@ struct HistoryView: View {
         state.ask(task.title, replay: true)
     }
 
+    /// Plain-text log for History's Copy log: title and summary, notes, then
+    /// one `line<TAB>seconds` row per action (or a line saying none ran).
+    static func logText(for task: TaskRecord) -> String {
+        let title = task.title.isEmpty ? "Task" : task.title
+        var parts = [stateLabel(task)]
+        if !task.isDryRun { parts.append(task.mode.capitalized) }
+        parts.append("\(task.steps.count) actions")
+        parts.append(String(format: "%.1f s", task.duration))
+        let summary = parts.joined(separator: " · ")
+        var sections = ["\(title)\n\(summary)"]
+        let notes = task.notes.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        if !notes.isEmpty { sections.append(notes.joined(separator: "\n")) }
+        if task.steps.isEmpty {
+            sections.append("No actions ran.")
+        } else {
+            sections.append(task.steps.map { "\($0.line)\t\(String(format: "%.2f s", $0.totalMs / 1000))" }.joined(separator: "\n"))
+        }
+        return sections.joined(separator: "\n\n")
+    }
+
+    static func stateLabel(_ task: TaskRecord) -> String {
+        if task.isDryRun { return "Dry run" }
+        if task.landed { return "Done" }
+        switch task.state {
+        case "active": return "In progress"
+        case "stopped": return "Stopped"
+        case "failed", "error": return "Failed"
+        default: return task.state.capitalized
+        }
+    }
+
     func copyLog(_ task: TaskRecord) {
-        let log = task.steps.map { "\($0.line)\t\(String(format: "%.2f s", $0.totalMs / 1000))" }.joined(separator: "\n")
-        let copied = state.pasteboard.write(log)
+        let log = Self.logText(for: task)
+        let copied = state.pasteboard.writeText(log)
         state.toasts.show(ShToast(copied ? "Log copied" : "Could not copy the log",
                                   icon: copied ? "checkmark.circle" : "exclamationmark.circle"))
     }
 
-    private func taskBadge(_ task: TaskRecord) -> ShBadge {
-        if task.landed { return ShBadge("Done", variant: .default) }
+    static func badge(for task: TaskRecord) -> (title: String, variant: ShBadge.Variant) {
+        if task.isDryRun { return ("Dry run", .outline) }
+        if task.landed { return ("Done", .default) }
         switch task.state {
-        case "active": return ShBadge("In progress", variant: .outline)
-        case "stopped": return ShBadge("Stopped")
-        case "failed", "error": return ShBadge("Failed", variant: .destructive)
-        default: return ShBadge(task.state.capitalized)
+        case "active": return ("In progress", .outline)
+        case "stopped": return ("Stopped", .secondary)
+        case "failed", "error": return ("Failed", .destructive)
+        default: return (Self.stateLabel(task), .secondary)
         }
+    }
+
+    private func taskBadge(_ task: TaskRecord) -> ShBadge {
+        let b = Self.badge(for: task)
+        return ShBadge(b.title, variant: b.variant)
     }
 
     func meta(_ t: TaskRecord, waited: Double) -> String {
         let cal = Calendar.current
         let day = cal.isDateInToday(t.started) ? "Today" : cal.isDateInYesterday(t.started) ? "Yesterday"
             : t.started.formatted(.dateTime.day().month(.abbreviated))
-        var s = "\(day) \(t.started.formatted(date: .omitted, time: .shortened)) · \(t.mode.capitalized) · \(t.steps.count) actions · \(String(format: "%.1f s", t.duration))"
+        let mode: String = t.isDryRun ? "Dry run" : t.mode.capitalized
+        var s = "\(day) \(t.started.formatted(date: .omitted, time: .shortened)) · \(mode) · \(t.steps.count) actions · \(String(format: "%.1f s", t.duration))"
         if waited > 0 { s += String(format: ", %.1f s of it waiting for you", waited / 1000) }
         return s
     }

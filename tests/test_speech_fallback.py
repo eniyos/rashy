@@ -221,3 +221,168 @@ def test_typed_text_is_unchanged_by_the_spoken_path():
 def test_a_bad_spoken_flag_is_refused(data):
     with pytest.raises(ValueError):
         _receive(data)
+
+
+# ------------------------------------------------ local Whisper down: sticky fallback
+
+
+def test_a_missing_local_whisper_server_is_remembered_without_repeat_calls_or_logs(monkeypatch, capsys):
+    detail = (
+        "No local Whisper server answers at 127.0.0.1:8178 (ConnectError). Start it as in the README "
+        "section Voice that stays on your Mac, pick a speech model on this Mac, or turn off Voice stays "
+        "on this Mac in Settings > Voice."
+    )
+    asked = []
+
+    def make(spec, cfg):
+        asked.append(spec)
+        return _Raises(LocalSpeechError("No local Whisper server. See Settings.", detail))
+
+    monkeypatch.setattr(session_mod, "make_stt", make)
+    monkeypatch.setattr(local_speech, "downloaded", lambda exclude="": None)
+    monkeypatch.setattr(session_mod, "heard_speech", lambda *a: True)
+
+    async def run():
+        s = Session(Config(stt="whisper-local", provider="fake:scripted", decider="local"))
+        events = []
+
+        async def emit(kind, **data):
+            events.append((kind, data))
+
+        s.emit = emit
+        await s.listen(VOICED)
+        first_log = capsys.readouterr().err
+        s.feed_early(VOICED)  # no early transcriber dials the dead server again
+        await s.listen(VOICED)
+        second_log = capsys.readouterr().err
+        await s.close()
+        return s, events, first_log, second_log
+
+    s, events, first_log, second_log = asyncio.run(run())
+    assert asked == ["whisper-local"], "the down server is not dialled again this session"
+    assert (
+        events
+        == [("error", {"code": "audio", "message": "No local Whisper server. See Settings.", "speech_fallback": True})]
+        * 2
+    )
+    assert first_log.count("push to talk:") == 1 and detail in first_log
+    assert "push to talk:" not in second_log and detail not in second_log
+    assert s.last_error == detail
+
+
+def test_a_raw_transport_error_from_local_whisper_is_also_sticky(monkeypatch, capsys):
+    import httpx
+
+    asked = []
+
+    def make(spec, cfg):
+        asked.append(spec)
+        return _Raises(httpx.ConnectError("refused"))
+
+    monkeypatch.setattr(session_mod, "make_stt", make)
+    monkeypatch.setattr(local_speech, "downloaded", lambda exclude="": None)
+    monkeypatch.setattr(session_mod, "heard_speech", lambda *a: True)
+
+    async def run():
+        s = Session(Config(stt="whisper-local", provider="fake:scripted", decider="local"))
+        events = []
+
+        async def emit(kind, **data):
+            events.append((kind, data))
+
+        s.emit = emit
+        await s.listen(VOICED)
+        first_log = capsys.readouterr().err
+        await s.listen(VOICED)
+        await s.close()
+        return events, first_log
+
+    events, first_log = asyncio.run(run())
+    assert asked == ["whisper-local"]
+    assert (
+        events
+        == [("error", {"code": "audio", "message": "No local Whisper server. See Settings.", "speech_fallback": True})]
+        * 2
+    )
+    assert first_log.count("push to talk:") == 1 and "ConnectError" in first_log
+
+
+def test_a_downloaded_model_takes_over_after_local_whisper_fails(monkeypatch, capsys):
+    asked = []
+    down = LocalSpeechError(
+        "No local Whisper server. See Settings.", "No local Whisper server answers at 127.0.0.1:8178 (ConnectError)."
+    )
+
+    def make(spec, cfg):
+        asked.append(spec)
+        return _Raises(down) if spec == "whisper-local" else _Says("open safari")
+
+    monkeypatch.setattr(session_mod, "make_stt", make)
+    monkeypatch.setattr(local_speech, "downloaded", lambda exclude="": "parakeet:v3")
+    monkeypatch.setattr(session_mod, "heard_speech", lambda *a: True)
+
+    async def run():
+        s = Session(Config(stt="whisper-local", provider="fake:scripted", decider="local", stt_early="on"))
+        events, started = [], []
+
+        async def emit(kind, **data):
+            events.append((kind, data))
+
+        async def start(text, user=False):
+            started.append(text)
+
+        s.emit, s.start = emit, start
+        await s.listen(VOICED)
+        s.feed_early(VOICED)
+        await s.listen(VOICED)
+        await s.close()
+        return events, started
+
+    events, started = asyncio.run(run())
+    assert events == [] and started == ["open safari", "open safari"]
+    # First utterance: whisper-local fails then the downloaded model answers.
+    # Second: the downloaded model answers directly; feed_early did not dial
+    # the dead server or create another transcriber.
+    assert asked == ["whisper-local", "parakeet:v3", "parakeet:v3"]
+    log = capsys.readouterr().err
+    assert log.count("using parakeet:v3 on this computer") == 1
+    assert log.count("push to talk:") == 1
+
+
+def test_changing_the_speech_setting_clears_the_sticky_failure(monkeypatch):
+    asked = []
+
+    class Down:
+        async def transcribe(self, pcm, rate):
+            asked.append("whisper-local")
+            raise LocalSpeechError("No local Whisper server. See Settings.", "No local Whisper server answers at x")
+
+    class Up:
+        async def transcribe(self, pcm, rate):
+            asked.append("up")
+            return "open mail"
+
+    monkeypatch.setattr(session_mod, "make_stt", lambda spec, cfg: Down() if spec == "whisper-local" else Up())
+    monkeypatch.setattr(local_speech, "downloaded", lambda exclude="": None)
+    monkeypatch.setattr(session_mod, "heard_speech", lambda *a: True)
+
+    async def run():
+        s = Session(Config(stt="whisper-local", provider="fake:scripted", decider="local"))
+        events, started = [], []
+
+        async def emit(kind, **data):
+            events.append((kind, data))
+
+        async def start(text, user=False):
+            started.append(text)
+
+        s.emit, s.start = emit, start
+        await s.listen(VOICED)
+        s.cfg.stt = "fake:open mail"
+        await s.listen(VOICED)
+        await s.close()
+        return events, started
+
+    events, started = asyncio.run(run())
+    assert asked == ["whisper-local", "up"]
+    assert started == ["open mail"] and len(events) == 1

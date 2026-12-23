@@ -178,9 +178,7 @@ def models_root() -> Path:
     root = os.environ.get("RASHY_MODELS_DIR")
     if root:
         return Path(root).expanduser()
-    if sys.platform == "darwin":
-        return Path.home() / "Library/Application Support/Rashy/models"
-    return Path.home() / ".rashy/models"
+    return Path.home() / "Library/Application Support/Rashy/models"
 
 
 def model_dir(spec: str) -> Path:
@@ -189,7 +187,7 @@ def model_dir(spec: str) -> Path:
 
 def other_copies() -> list[Path]:
     """Model folders of another app that may hold the same files (Handy)."""
-    return [Path.home() / "Library/Application Support/com.pais.handy/models"] if sys.platform == "darwin" else []
+    return [Path.home() / "Library/Application Support/com.pais.handy/models"]
 
 
 def python_supported() -> bool:
@@ -322,13 +320,13 @@ def remove(spec: str) -> None:
 def language(supported: tuple[str, ...]) -> str:
     """The user's first preferred language the model knows, else its first."""
     wanted = [os.environ.get("RASHY_SPEECH_LANGUAGE", "")]
-    if sys.platform == "darwin":
-        try:
-            from Foundation import NSLocale
+    try:
+        from Foundation import NSLocale
 
-            wanted += list(NSLocale.preferredLanguages())
-        except ImportError:
-            pass
+        wanted += list(NSLocale.preferredLanguages())
+    except ImportError:
+        # PyObjC is optional; a Mac without it falls back to LANG below.
+        pass
     wanted.append(os.environ.get("LANG", ""))
     for tag in wanted:
         code = tag.replace("_", "-").split("-")[0].lower()

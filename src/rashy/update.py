@@ -19,7 +19,7 @@ What makes an update trusted:
    match the manifest before the file is kept.
 4. Every request and every redirect goes over HTTPS to a GitHub host only.
 
-Shared by the Mac app and later the Windows and Linux clients.
+Used by the Mac app and `rashy update`.
 """
 
 from __future__ import annotations
@@ -55,7 +55,7 @@ MAX_REDIRECTS = 5
 GITHUB_HOSTS = frozenset(
     {"github.com", "api.github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"}
 )
-PLATFORMS = ("macos-arm64", "windows-x64", "linux-x86_64")
+PLATFORMS = ("macos-arm64",)
 KEYS_FILE = Path(__file__).with_name("update_keys.json")
 
 # End to end tests only (app/scripts/e2e_update.sh): a fake GitHub on this
@@ -71,8 +71,6 @@ SHA256_HEX = re.compile(r"[0-9a-f]{64}")
 TOP_KEYS = {"schema", "version", "tag", "published", "notes_url", "assets"}
 ASSET_KEYS = {
     "macos-arm64": {"name", "sha256", "size", "team_id"},
-    "windows-x64": {"name", "sha256", "size", "publisher"},
-    "linux-x86_64": {"name", "sha256", "size"},
 }
 
 
@@ -241,10 +239,6 @@ def platform_id(system: str | None = None, machine: str | None = None) -> str:
     machine = (machine or platform.machine()).lower()
     if system == "darwin" and machine in ("arm64", "aarch64"):
         return "macos-arm64"
-    if system == "windows" and machine in ("amd64", "x86_64"):
-        return "windows-x64"
-    if system == "linux" and machine in ("x86_64", "amd64"):
-        return "linux-x86_64"
     return f"{system}-{machine}"
 
 
@@ -305,7 +299,6 @@ class Asset:
     sha256: str
     size: int
     team_id: str | None = None
-    publisher: str | None = None
 
 
 @dataclass
@@ -347,13 +340,10 @@ def parse_manifest(raw: bytes) -> Manifest:
             raise UpdateError(f"{bad} (sha256 of {name}).")
         if not isinstance(size, int) or isinstance(size, bool) or not 0 < size <= MAX_ASSET_BYTES:
             raise UpdateError(f"{bad} (size of {name}).")
-        extra = {k: a[k] for k in ("team_id", "publisher") if k in a}
-        for k, v in extra.items():
-            if v is not None and not (isinstance(v, str) and 0 < len(v) <= 200):
-                raise UpdateError(f"{bad} ({k} of {name}).")
-        if extra.get("team_id") is not None and not re.fullmatch(r"[A-Z0-9]{10}", extra["team_id"]):
+        team_id = a["team_id"]
+        if team_id is not None and not (isinstance(team_id, str) and re.fullmatch(r"[A-Z0-9]{10}", team_id)):
             raise UpdateError(f"{bad} (team_id of {name}).")
-        assets[plat] = Asset(plat, name, digest, size, **extra)
+        assets[plat] = Asset(plat, name, digest, size, team_id)
     return Manifest(version, tag, data["published"], data["notes_url"], assets)
 
 
@@ -382,7 +372,6 @@ class Found:
                 "size": a.size,
                 "sha256": a.sha256,
                 "team_id": a.team_id,
-                "publisher": a.publisher,
             },
         }
 
@@ -556,13 +545,7 @@ def cmd_update(args) -> int:
     if as_json:
         print(json.dumps(out, sort_keys=True))
     else:
-        message = out.get("error") or out.get("message") or _sentence(out)
-        try:
-            print(message)
-        except UnicodeEncodeError:
-            # A Windows pipe may not represent every character in the download path.
-            encoding = sys.stdout.encoding
-            print(message.encode(encoding, errors="backslashreplace").decode(encoding))
+        print(out.get("error") or out.get("message") or _sentence(out))
     return 1 if out["status"] == "error" else 0
 
 

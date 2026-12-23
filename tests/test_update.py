@@ -6,12 +6,10 @@ same test-only path the end-to-end script uses."""
 from __future__ import annotations
 
 import hashlib
-import io
 import json
 import os
 import sys
 from pathlib import Path
-from unittest.mock import Mock
 
 import pytest
 
@@ -67,7 +65,6 @@ def test_newer_release_found(gh, feed_dir, key):
         "size": len(DMG),
         "sha256": hashlib.sha256(DMG).hexdigest(),
         "team_id": "ABCDE12345",
-        "publisher": None,
     }
     assert out["notes_url"].endswith("/releases/tag/v0.3.0")
 
@@ -117,7 +114,7 @@ def test_signed_manifest_cannot_downgrade(gh, feed_dir, key):
 def test_no_build_for_platform(gh, feed_dir, key):
     priv, keys = key
     release(feed_dir, "0.3.0", priv)
-    out = update.check("0.2.0", "linux-x86_64", feed(gh, keys))
+    out = update.check("0.2.0", "darwin-x86_64", feed(gh, keys))
     assert out["status"] == "no_build"
 
 
@@ -221,8 +218,7 @@ def test_download_verifies_and_writes_only_into_folder(gh, feed_dir, key, tmp_pa
     assert Path(out["path"]) == out_dir / "Rashy-macOS.dmg"
     assert Path(out["path"]).read_bytes() == DMG
     assert seen[-1] == len(DMG)
-    if sys.platform != "win32":  # POSIX modes; Windows reports 0o777 for any folder
-        assert oct(out_dir.stat().st_mode & 0o777) == "0o700"
+    assert oct(out_dir.stat().st_mode & 0o777) == "0o700"
     new = set(tmp_path.rglob("*")) - before
     assert all(p == out_dir.parent or out_dir in p.parents or p == out_dir for p in new), new
     assert sorted(p.name for p in out_dir.iterdir()) == ["Rashy-macOS.dmg"]
@@ -355,40 +351,6 @@ def test_versions():
 
 
 # --------------------------------------------------------------------- CLI
-@pytest.mark.parametrize("encoding", ["cp1252", "utf-8"])
-@pytest.mark.parametrize("as_json", [False, True])
-def test_download_reports_a_unicode_path_once(monkeypatch, encoding, as_json):
-    folder = r"D:\李\Téléchargements"
-    path = folder + r"\Rashy-0.3.0-x64.msi"
-    result = {"status": "downloaded", "version": "0.3.0", "path": path}
-    download = Mock(return_value=result)
-    monkeypatch.setattr(update, "download", download)
-    stream = io.BytesIO()
-    stdout = io.TextIOWrapper(stream, encoding=encoding, write_through=True)
-    monkeypatch.setattr(sys, "stdout", stdout)
-
-    args = ["update", "download", "--to", folder, "--platform", "windows-x64"]
-    assert main(args + (["--json"] if as_json else [])) == 0
-    download.assert_called_once()
-    output = stream.getvalue().decode(encoding)
-    if as_json:
-        assert json.loads(output) == result
-    else:
-        shown = path.replace("李", r"\u674e") if encoding == "cp1252" else path
-        assert output.splitlines() == [f"Rashy 0.3.0 downloaded and verified: {shown}"]
-
-
-def test_update_failure_keeps_its_exit_code_on_a_windows_pipe(monkeypatch):
-    check = Mock(side_effect=UpdateError("Cannot check 模型"))
-    monkeypatch.setattr(update, "check", check)
-    stream = io.BytesIO()
-    monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(stream, encoding="cp1252", write_through=True))
-
-    assert main(["update", "check"]) == 1
-    check.assert_called_once()
-    assert stream.getvalue().strip() == b"Cannot check \\u6a21\\u578b"
-
-
 def test_cli_check_and_download_json(gh, feed_dir, key, tmp_path, monkeypatch, capsys):
     priv, keys = key
     release(feed_dir, "0.3.0", priv)

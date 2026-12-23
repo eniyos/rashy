@@ -5,7 +5,7 @@ Pure data, no pyobjc import, so the parser and tests can use it anywhere.
 
 from __future__ import annotations
 
-import sys
+import sys  # noqa: F401  (tests/brain_host.py pins the host by patching keys.sys)
 
 KEY_CODES: dict[str, int] = {
     # letters
@@ -109,7 +109,6 @@ ALIASES: dict[str, str] = {
     "super": "cmd",
     "win": "cmd",
     "⌘": "cmd",
-    "rightwin": "rightcmd",
     "rightalt": "rightoption",
     "rightctrl": "rightcontrol",
     "alt": "option",
@@ -171,10 +170,6 @@ def normalize_key(name: str) -> str | None:
         return None
     if len(k) == 1 and k in KEY_CODES:
         return k
-    # Keep the internal Quartz names stable across platforms. On Windows
-    # the literal Delete key is forward delete, while Backspace remains 0x08.
-    if sys.platform == "win32" and k == "delete":
-        return "forwarddelete"
     k = ALIASES.get(k, k)
     return k if k in KEY_CODES else None
 

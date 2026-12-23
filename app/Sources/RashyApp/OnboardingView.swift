@@ -677,11 +677,11 @@ struct OnboardingView: View {
         .obLabel(spoken ?? text)
     }
 
-    /// How to open the command box later, also when the menu-bar icon hides behind the notch.
+    /// How to open the command box later, from the Dock or when the menu-bar icon is hidden.
     /// Only a shortcut that works on this Mac is offered; a clash is said plainly.
     var openLine: some View {
         let open = state.workingOpenShortcut
-        let fallback = "Open Rashy any time from its menu-bar icon, or open the app again from Finder."
+        let fallback = "Open Rashy any time from its Dock icon or menu-bar icon."
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 10) {
                 if let open { OBKeycap(text: open.display) }

@@ -6,7 +6,7 @@ from rashy.cli import main
 from rashy.telemetry import read_run
 
 
-def test_replay_accepts_powershell_utf8_without_changing_event_text(tmp_path, capsys):
+def test_replay_accepts_utf8_bom_without_changing_event_text(tmp_path, capsys):
     path = tmp_path / "resaved.jsonl"
     log = (
         '{"type":"session","provider":"fake:demo"}\r\n{"type":"run_done","t":1,"status":"done","summary":"café\ufeff!"}'

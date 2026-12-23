@@ -31,6 +31,7 @@ class Capturer:
         gate: ChangeGate | None = None,
         on_frame: Callable[[Frame], None] | None = None,
         on_capture_lost: Callable[[], None] | None = None,
+        displays: Callable[[], list[DisplayGeometry]] | None = None,
     ):
         self.backend = backend
         self.display = display
@@ -42,13 +43,47 @@ class Capturer:
         self.gate = gate or ChangeGate()
         self.on_frame = on_frame
         self.on_capture_lost = on_capture_lost
+        # Optional display enumerator: when given, pick up a changed display
+        # resolution/scale at most once a second (pass capture.displays.list_displays).
+        self.displays = displays
+        self._display_checked = 0.0
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self.stats = {"grabs": 0, "kept": 0, "errors": 0, "grab_ms": 0.0, "encode_ms": 0.0}
         self.last_error: str | None = None
 
+    def refresh_display(self, force: bool = False) -> bool:
+        """Follow the captured display's current bounds/scale when its
+        resolution or mode changed. True when the geometry was updated."""
+        now = time.monotonic()
+        if not force and now - self._display_checked < 1.0:
+            return False
+        self._display_checked = now
+        if self.displays is None:
+            return False
+        try:
+            current = self.displays()
+        except Exception:
+            return False
+        for d in current:
+            if d.display_id != self.display.display_id:
+                continue
+            old = self.display
+            if (d.x, d.y, d.width_pt, d.height_pt, d.scale) != (
+                old.x,
+                old.y,
+                old.width_pt,
+                old.height_pt,
+                old.scale,
+            ):
+                self.display = d
+                return True
+            break
+        return False
+
     def capture_once(self) -> Frame | None:
         t = self.clock.now()
+        self.refresh_display()
         t0 = time.monotonic()
         img: Image.Image = self.backend.grab(self.display, self.max_edge)
         t1 = time.monotonic()
@@ -65,15 +100,23 @@ class Capturer:
         jpeg = encode_jpeg(img, self.jpeg_quality)
         self.stats["encode_ms"] = round((time.monotonic() - t1) * 1000, 1)
         self.stats["kept"] += 1
+        d = self.display
         frame = Frame(
             jpeg=jpeg,
             width=img.width,
             height=img.height,
             t=t,
-            display=self.display,
+            display=d,
             changed=changed,
             diff=round(score, 2),
-            meta={"grab_ms": self.stats["grab_ms"], "encode_ms": self.stats["encode_ms"], "backend": self.backend.name},
+            meta={
+                "grab_ms": self.stats["grab_ms"],
+                "encode_ms": self.stats["encode_ms"],
+                "backend": self.backend.name,
+                "display": d.display_id,
+                "scale": d.scale,
+                "region": [d.x, d.y, d.width_pt, d.height_pt],
+            },
         )
         self.ring.push(frame)
         if self.on_frame:

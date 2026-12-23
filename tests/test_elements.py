@@ -6,11 +6,11 @@ TCP on Windows, see ws_test_server) and the test plays the client.
 
 import asyncio
 import json
-import sys
 from contextlib import asynccontextmanager
 
 import pytest
 
+from rashy.brain.loop import REFUSED_INTERRUPTED
 from rashy.brain.prompt import build_context, system_prompt
 from rashy.commands import Command, LineParser, Rejected, describe_command, parse_line
 from rashy.config import Config
@@ -433,7 +433,12 @@ def test_stale_element_result_replans_on_a_newer_frame(monkeypatch):
             await send(ws, "computer.command.results", results=[dict(cmd_id=c["cmd_id"], at=1, ok=True)])
             await until(ws, "task.updated", state="done")
             # The replanned turn saw the stale_target feedback.
-            assert "stale_target" in planner.calls[1]["messages"][1].content
+            content = planner.calls[1]["messages"][1].content
+            assert "stale_target" in content
+            # A refused line is not reported to the planner as a user interrupt.
+            assert "The user interrupted" not in content
+            assert REFUSED_INTERRUPTED in content
+            assert "refused" in content and "act again" in content
 
     asyncio.run(run())
 
@@ -458,7 +463,6 @@ def test_session_table_json_roundtrip():
     assert isinstance(t, ElementTable) and t.get(1)["value"] == "Je" and "enabled" not in t.get(1)
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="the test server listens on a unix socket")
 def test_acknowledged_actions_keep_frame_decision_post_and_ack_marks():
     async def run():
         async with client() as (ws, s):

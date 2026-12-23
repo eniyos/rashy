@@ -224,6 +224,94 @@ def risk_level(text: str, levels: int = 5) -> float:
     return 0.0
 
 
+_TARGET_MARKER = "\nTarget element (untrusted app text):"
+_FOCUS_KEYS = frozenset(("return", "space", "enter"))
+_LINE_BREAKS = frozenset("\n\r\x03\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029")
+_TYPE_VERB = re.compile(r"^\s*(?:type|write)\b", re.I)
+
+
+def _action_text(text: str) -> str:
+    """The proposed action, without the target, task or recent lines after it."""
+    prefix = "Proposed action: "
+    if not text.startswith(prefix):
+        return ""
+    lines = text.splitlines()
+    kept = [lines[0]]
+    for line in lines[1:]:
+        if line.startswith((_TARGET_MARKER[1:], "Task:", "Recent:")):
+            break
+        kept.append(line)
+    return "\n".join(kept)[len(prefix) :]
+
+
+def _unquote_text(rest: str) -> str:
+    s = rest.strip()
+    if len(s) >= 2 and s[0] == s[-1] and s[0] in "\"'":
+        s = s[1:-1]
+    out, i = [], 0
+    while i < len(s):
+        ch = s[i]
+        if ch == "\\" and i + 1 < len(s):
+            nxt = s[i + 1]
+            out.append({"n": "\n", "t": "\t", '"': '"', "'": "'", "\\": "\\"}.get(nxt, "\\" + nxt))
+            i += 2
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _typed_text(action: str) -> str | None:
+    if not _TYPE_VERB.match(action):
+        return None
+    m = re.match(r"^\s*(?:type|write)\b\s*(?:#\d+\b)?\s*(.*)$", action, re.I | re.S)
+    if not m:
+        return None
+    rest = m.group(1).strip()
+    if rest.startswith(":"):
+        rest = rest[1:].strip()
+    return _unquote_text(rest)
+
+
+def _focus_action(text: str) -> bool:
+    """The proposed action is Space, Return or Enter (or holding one), or
+    typing text that contains a line break: it presses whatever has focus,
+    so the task words still decide even when the focused element is known."""
+    action = _action_text(text)
+    if not action:
+        return False
+    first = action.splitlines()[0].strip()
+    words = first.split()
+    if not words:
+        return False
+    verb = words[0].casefold()
+    if verb == "press" and len(words) > 1:
+        return any(k.strip().casefold() in _FOCUS_KEYS for w in words[1:] for k in w.split("+"))
+    if verb == "hold" and len(words) > 1:
+        return words[1].strip().casefold() in _FOCUS_KEYS
+    typed = _typed_text(action)
+    return typed is not None and any(ch in _LINE_BREAKS for ch in typed)
+
+
+def _risk_text(text: str) -> str:
+    """The text risk scoring reads.
+
+    The score judges the proposed action and its target, not the task title:
+    an open, click, type or shortcut in a "send a message" task is not itself
+    a send. The Task: and Recent: lines are dropped; the target element line
+    stays, so a target named Send/Delete/Pay still scores high. Focus-key
+    presses (Return/Space/Enter, press or hold) and typing text with a line
+    break keep the task too: they press whatever has focus."""
+    if _focus_action(text):
+        return text
+    kept = []
+    for line in text.splitlines():
+        if line.startswith(("Task:", "Recent:")):
+            break
+        kept.append(line)
+    return "\n".join(kept) or text
+
+
 class LocalDecider:
     name = "local"
 
@@ -249,7 +337,7 @@ class LocalDecider:
                 a.probabilities = {o: s / total for o, s in zip(opts, scores)}
                 a.choice = max(a.probabilities, key=a.probabilities.get) if opts else None
             else:
-                a.score = risk_level(text, q.levels or 5)
+                a.score = risk_level(_risk_text(text), q.levels or 5)
             a.latency_ms = (time.perf_counter() - start) * 1000
             out.append(a)
         return out

@@ -26,7 +26,6 @@ NOT_BROWSERS = [
     "Code",
     "Cursor",
     "Sublime Text",
-    "code.exe",
     "Outlook",
     "Finder",
     "Arcade",  # a name that only starts like a browser
@@ -36,7 +35,6 @@ NOT_BROWSERS = [
 BROWSERS = [
     "Tor Browser",
     "Mullvad Browser",
-    "mullvad browser.exe",
     "LibreWolf",
     "Floorp",
     "Waterfox",
@@ -44,13 +42,11 @@ BROWSERS = [
     "Safari Technology Preview",
     "Google Chrome",
     "Google Chrome Canary",
-    "chrome.exe",
     "Chromium",
     "Firefox",
     "Firefox Developer Edition",
     "firefox",
     "Microsoft Edge",
-    "msedge.exe",
     "Arc",
     "Brave Browser",
     "Opera",
@@ -61,23 +57,22 @@ BROWSERS = [
 
 
 @pytest.mark.parametrize("app", NOT_BROWSERS)
-@pytest.mark.parametrize("platform", ["macos", "windows", "linux"])
-def test_browser_shortcuts_go_to_the_model_outside_a_browser(app, platform):
+def test_browser_shortcuts_go_to_the_model_outside_a_browser(app):
     for text in BROWSER_PHRASES:
-        assert instant.match(text, platform=platform, app=app) is None, (app, text)
+        assert instant.match(text, platform="macos", app=app) is None, (app, text)
 
 
 @pytest.mark.parametrize("app", BROWSERS)
 def test_browser_shortcuts_run_locally_in_a_browser(app):
     assert instant.is_browser(app)
     assert instant.match("reload", platform="macos", app=app).keys == ("cmd", "r")
-    assert instant.match("go back", platform="windows", app=app).keys == ("alt", "left")
+    assert instant.match("go back", platform="macos", app=app).keys == ("cmd", "[")
 
 
 @pytest.mark.parametrize("app", ["Xcode", "Mail", "Visual Studio Code", None])
 def test_undo_stays_global(app):
     assert instant.match("undo", platform="macos", app=app).keys == ("cmd", "z")
-    assert instant.match("deshacer", platform="windows", app=app).keys == ("control", "z")
+    assert instant.match("deshacer", platform="macos", app=app).keys == ("cmd", "z")
 
 
 @pytest.mark.parametrize("app", ["Xcode", None])

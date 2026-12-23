@@ -1,10 +1,9 @@
 """The deny patterns stay linear on adversarial input (review of #321).
 
-Every prefix with every unit of clients/brain/gate/tests/fixtures/backtracking.json
+Every prefix with every unit of tests/fixtures/backtracking.json
 (pieces of each alternative of the deny patterns) is repeated n times and to
 the 2,000-character `type` cap. A search must not grow faster than linear and
-must finish well under 30 ms at the cap. clients/brain/gate/tests/backtracking.rs
-runs the same list on the Rust engine.
+must finish well under 30 ms at the cap.
 """
 
 import json
@@ -18,15 +17,9 @@ from pathlib import Path
 
 from rashy.safety import gate as g
 
-DATA = json.loads(
-    (Path(__file__).resolve().parents[1] / "clients/brain/gate/tests/fixtures/backtracking.json").read_text(
-        encoding="utf-8"
-    )
-)
+DATA = json.loads((Path(__file__).parent / "fixtures" / "backtracking.json").read_text(encoding="utf-8"))
 CHECKS = {
     "deny": lambda t: g.DENY_TEXT.search(g.normalize_for_deny(t)),
-    "windows": g.windows_deny,
-    "windows_ask": g.windows_asks,
 }
 # Below this a best-of timing is mostly noise, so a bigger text is only
 # judged once its own time clears it.
@@ -86,7 +79,7 @@ def _whole(prefix: str, unit: str, length: int) -> str:
 # starts and times it itself: a case over CASE_S fails with its time. A case
 # that never answers is exponential: after STALL_S of silence the test stops
 # the child and fails with that case. Labels are ASCII (`!a`), so the pipe's
-# encoding cannot crash the child (Windows writes pipes in the ANSI code page).
+# encoding cannot crash the child.
 STARTUP_S = 120.0
 CASE_S = 10.0
 STALL_S = 120.0

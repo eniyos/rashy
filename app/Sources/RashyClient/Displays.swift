@@ -32,6 +32,28 @@ public enum Displays {
         return Mapping(shotW: w, shotH: h, display: d)
     }
 
+    /// Mapping derived from an actual captured frame's pixel dimensions and
+    /// the display (or crop) its pixels show.
+    public static func mapping(for d: DisplayGeometry, frameWidth: Int, frameHeight: Int) -> Mapping {
+        Mapping(frameWidth: frameWidth, frameHeight: frameHeight, source: d)
+    }
+
+    /// The usable part of a display (screen minus the menu bar and Dock), in
+    /// Quartz global points. Falls back to the full display without NSScreen.
+    public static func visibleFrame(of d: DisplayGeometry) -> CGRect {
+        if let s = screen(for: d.id) {
+            let mainH = CGDisplayBounds(CGMainDisplayID()).height
+            let r = OverlayGeometry.quartzRect(fromAppKit: s.visibleFrame, mainHeight: mainH)
+            if r.width > 0, r.height > 0 { return r }
+        }
+        return CGRect(x: d.x, y: d.y, width: d.widthPt, height: d.heightPt)
+    }
+
+    /// The display holding `p`, else the nearest one.
+    public static func containing(_ p: CGPoint, in ds: [DisplayGeometry]) -> DisplayGeometry? {
+        OverlayGeometry.display(for: p, in: ds)
+    }
+
     public static func info(_ d: DisplayGeometry) -> DisplayInfo {
         DisplayInfo(id: d.id, widthPt: d.widthPt, heightPt: d.heightPt, scale: d.scale, originX: d.x, originY: d.y)
     }

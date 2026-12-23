@@ -6,17 +6,41 @@ import ServiceManagement
 
 // MARK: - Copy the answer
 
+/// Text that is worth writing to a pasteboard. Empty or blank text would leave
+/// nothing to paste, and SystemPasteboard clears the board before writing, so
+/// it is refused before the clipboard is touched.
+public enum PasteboardText {
+    public static func isWritable(_ text: String) -> Bool {
+        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+}
+
 /// Where Copy writes. The app uses the general pasteboard; tests use a fake.
 public protocol PasteboardWriting: AnyObject {
     func write(_ text: String) -> Bool
 }
 
+public extension PasteboardWriting {
+    /// Writes only non-blank text, so an empty copy never clears the clipboard.
+    @discardableResult
+    func writeText(_ text: String) -> Bool {
+        guard PasteboardText.isWritable(text) else { return false }
+        return write(text)
+    }
+}
+
 public final class SystemPasteboard: PasteboardWriting {
-    public init() {}
+    private let board: NSPasteboard
+
+    public init() { board = .general }
+
+    /// Tests pass a private named pasteboard instead of the user's clipboard.
+    public init(board: NSPasteboard) { self.board = board }
+
     public func write(_ text: String) -> Bool {
-        let pb = NSPasteboard.general
-        pb.clearContents()
-        return pb.setString(text, forType: .string)
+        guard PasteboardText.isWritable(text) else { return false }
+        board.clearContents()
+        return board.setString(text, forType: .string)
     }
 }
 
@@ -25,8 +49,7 @@ public enum AnswerActions {
     @discardableResult
     public static func copy(_ text: String, to pasteboard: PasteboardWriting) -> Bool {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !t.isEmpty else { return false }
-        return pasteboard.write(t)
+        return pasteboard.writeText(t)
     }
 }
 

@@ -35,6 +35,7 @@ struct TaskRecord: Identifiable, Codable, Equatable {
     var steps: [Step] = []
     var duration: Double { (ended ?? Date()).timeIntervalSince(started) }
     var landed: Bool { state == "done" }
+    var isDryRun: Bool { mode == "dry-run" }
 }
 
 /// A request waiting for the brain. A string literal is a typed request.
@@ -67,6 +68,20 @@ enum TaskBook {
                                     mode: mode, notes: t.notes ?? []), at: 0)
         }
         tasks = retainingHistory(tasks, session: session)
+    }
+
+    /// The note to toast when a task ends stopped or failed: its newest
+    /// non-empty note, unless this update only repeats an already-terminal
+    /// task with the same notes.
+    static func stopNote(before: TaskRecord?, after: TaskRecord?) -> String? {
+        guard let after, ["stopped", "failed", "error"].contains(after.state) else { return nil }
+        func clean(_ list: [String]) -> [String] {
+            list.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        }
+        let notes = clean(after.notes)
+        guard let newest = notes.last else { return nil }
+        if let before, before.state == after.state, clean(before.notes) == notes { return nil }
+        return newest
     }
 
     /// Keep the newest 200 finished records and this session's unfinished
@@ -185,7 +200,7 @@ final class AppState: ObservableObject {
     @Published var confirmRisky: Bool { didSet { defaults.set(confirmRisky, forKey: "confirmRisky"); captureChanged(oldValue != confirmRisky) } }
     @Published var countdown: Int {
         didSet {
-            let clamped = min(10, max(1, countdown))
+            let clamped = Confirmation.clamped(countdown)
             if clamped != countdown {
                 countdown = clamped
                 return
@@ -247,6 +262,18 @@ final class AppState: ObservableObject {
     @Published var needsDisclosure = false
     /// Shows the disclosure window (set by the app delegate).
     var showDisclosure: () -> Void = {}
+    /// Closes the command box (popover or floating window) when an ask is
+    /// submitted so it does not sit over the app Rashy acts on; true when a
+    /// box was open (set by the app delegate).
+    var dismissCommandBox: () -> Bool = { false }
+    /// Opens the command box again to show an answer after an ask closed it
+    /// (set by the app delegate).
+    var reopenCommandBox: () -> Void = {}
+    /// An ask was submitted from an open command box and closed it: the next
+    /// answer or problem opens the box again once no task is running.
+    private var commandBoxDismissedForAsk = false
+    /// An answer or problem arrived while a task was still running.
+    private var answerPendingReveal = false
 
     @Published var autoStartBrain: Bool { didSet { defaults.set(autoStartBrain, forKey: "autoStartBrain") } }
     /// Settings > Startup: check GitHub for a signed newer release once a day.
@@ -534,8 +561,11 @@ final class AppState: ObservableObject {
         }
         driveConsent = d.bool(forKey: "driveConsent")
         confirmRisky = d.object(forKey: "confirmRisky") as? Bool ?? true
-        let storedCountdown = d.object(forKey: "countdown") as? Int ?? 3
-        countdown = min(10, max(1, storedCountdown))
+        let storedCountdown = Confirmation.stored(d.object(forKey: "countdown") as? Int)
+        countdown = storedCountdown
+        if d.object(forKey: "countdown") as? Int != storedCountdown {
+            d.set(storedCountdown, forKey: "countdown")
+        }
         showBuddy = d.object(forKey: "showBuddy") as? Bool ?? true
         followCursor = d.object(forKey: "followCursor") as? Bool ?? true
         companionCharacter = CursorCharacter(rawValue: d.string(forKey: "companionCharacter") ?? "") ?? .luffy
@@ -1109,6 +1139,12 @@ final class AppState: ObservableObject {
             notify(CompanionNotice(short: problem.short, full: problem.full), state: .error)
             return  // the draft stays, so the request can be sent again once it is fixed
         }
+        // The box gets out of the way while Rashy acts: the floating box on a
+        // notched Mac sits over the app's own fields and would take its clicks.
+        if dismissCommandBox() {
+            commandBoxDismissedForAsk = true
+            answerPendingReveal = false
+        }
         if let session, status == .connected, disclosureAccepted {
             session.sendText(t, replay: replay)  // also resumes input after a stop
         } else {
@@ -1117,6 +1153,21 @@ final class AppState: ObservableObject {
             if status != .connecting { connect() }
         }
         draft = ""
+    }
+
+    /// The command box was shown (by the user or to reveal an answer): a later
+    /// answer does not open it again until another ask closes it.
+    func commandBoxShown() {
+        commandBoxDismissedForAsk = false
+        answerPendingReveal = false
+    }
+
+    /// A task of this session is running or queued to run.
+    private var taskInFlight: Bool {
+        let prefix = TaskBook.run(session: brainSession, task: "")
+        return tasks.contains {
+            ($0.state == "active" || $0.state == "queued") && ($0.run?.hasPrefix(prefix) ?? false)
+        }
     }
 
     // MARK: - First-run dry run
@@ -1464,6 +1515,7 @@ final class AppState: ObservableObject {
         answer = t
         answerNote = nil
         answerIsProblem = false
+        revealAnswerIfIdle()
     }
 
     /// What went wrong, in full, in the answer card ("What happened").
@@ -1473,6 +1525,21 @@ final class AppState: ObservableObject {
         answer = t
         answerNote = nil
         answerIsProblem = true
+        revealAnswerIfIdle()
+    }
+
+    /// Opens the box again for the answer only when the user submitted from it
+    /// and no task is running; a task still going waits for it to end. The box
+    /// never covers the app Rashy is acting on.
+    private func revealAnswerIfIdle() {
+        guard commandBoxDismissedForAsk, answer != nil else { return }
+        guard !taskInFlight else {
+            answerPendingReveal = true
+            return
+        }
+        commandBoxDismissedForAsk = false
+        answerPendingReveal = false
+        reopenCommandBox()
     }
 
     /// The companion says it in a few words (40 characters at most), the
@@ -1568,7 +1635,12 @@ final class AppState: ObservableObject {
     // MARK: - Task bookkeeping
 
     func taskUpdated(_ t: TaskUpdated) {
+        let key = TaskBook.run(session: brainSession, task: t.task_id)
+        let before = tasks.first { $0.run == key }
         TaskBook.update(t, session: brainSession, mode: effectiveMode.rawValue, in: &tasks)
+        if let note = TaskBook.stopNote(before: before, after: tasks.first { $0.run == key }) {
+            MainActor.assumeIsolated { toasts.show(ShToast(note, icon: "exclamationmark.circle")) }
+        }
         // Task ids restart with each brain session; this set is cleared on connect.
         if MemoryPolicy.remembers(t, memoryOn: companion.memoryEnabled, firstRun: forcedMode != nil),
            rememberedTaskIDs.insert(t.task_id).inserted {
@@ -1576,6 +1648,7 @@ final class AppState: ObservableObject {
         }
         HistoryStore.save(tasks, session: brainSession)
         demoProgress(t)
+        if answerPendingReveal { revealAnswerIfIdle() }
     }
 
     func commandDone(_ c: WireCommand, _ out: ExecOutcome) {

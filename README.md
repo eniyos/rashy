@@ -16,8 +16,6 @@
   <a href="https://github.com/eniyos/rashy/actions/workflows/ci.yml"><img src="https://github.com/eniyos/rashy/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a>
   <img src="https://img.shields.io/badge/macOS-14%2B-black?logo=apple" alt="macOS 14 or later">
-  <img src="https://img.shields.io/badge/Windows-preview-0078D4" alt="Windows preview">
-  <img src="https://img.shields.io/badge/Linux-preview-555555" alt="Linux preview">
 </p>
  
 <p align="center">
@@ -38,7 +36,7 @@ You stay in charge. Every action passes a safety gate on your Mac. Sending, dele
  
 ## Highlights
  
-- **Native macOS app.** Menu-bar app with push to talk (hold `⌃Space`), an on-screen companion that shows where it is about to act, and four modes: Dry run, Background, Drive and Guide.
+- **Native macOS app.** A regular Dock and Cmd+Tab app with a menu-bar icon, push to talk (hold `⌃Space`), an on-screen companion that shows where it is about to act, and four modes: Dry run, Background, Drive and Guide.
 - **Any model.** OpenAI, Anthropic, Gemini, OpenRouter, DeepSeek, Ollama, LM Studio, vLLM, any OpenAI-compatible server, or your ChatGPT plan. No vendor SDKs, just thin HTTP clients.
 - **Fast.** Instant commands run in about 25 ms with no model call. Planner commands run line by line while the model is still writing.
 - **Private options.** Local models, on-device speech models, and Private mode (one app only). No telemetry.
@@ -77,8 +75,6 @@ make app                      # Python brain in .venv and app/build/Rashy.app
 open app/build/Rashy.app
 ```
  
-**Windows and Linux (preview).** An unsigned Windows MSI and a Linux AppImage are on the [releases page](https://github.com/eniyos/rashy/releases/latest). Auto-update is off in this build: Rashy will not install an update it cannot verify.
- 
 ## Quick start
  
 The app starts its own brain. On first launch, onboarding has three steps (Agent, Privacy, Voice), then an optional practice run:
@@ -89,7 +85,7 @@ The app starts its own brain. On first launch, onboarding has three steps (Agent
 4. **Choose how speech becomes text.** Cloud, or an on-device model (Parakeet, Canary or Whisper) in the Voice step. The microphone test and the talk shortcut are on the same step.
 5. **Practice run (optional).** Watch it search a practice app, or run a dry run on your own screen: Rashy plans steps, shows where it would act, and clicks nothing.
  
-Then hold `⌃Space` and speak, or click the menu-bar icon and type. (On a Mac with more than one keyboard layout the default is `⌃⇧Space`.)
+Then hold `⌃Space` and speak, or click Rashy's Dock or menu-bar icon and type. (On a Mac with more than one keyboard layout the default is `⌃⇧Space`.)
  
 > **Heads up:** permissions granted to Terminal, iTerm, Cursor or VS Code do nothing for `Rashy.app`. They must go to Rashy itself.
  
@@ -99,7 +95,7 @@ Then hold `⌃Space` and speak, or click the menu-bar icon and type. (On a Mac w
 |---|---|---|
 | **Dry run** | Plans the input and shows the companion at the target. Posts nothing. | Untouched |
 | **Background** *(app default)* | Acts in the target app through Accessibility, else sends input to that app only. Another app can stay in front. | Never moves |
-| **Drive** | Uses the real mouse and keyboard, like a person. Needs "Allow Drive mode" in Settings > Safety. | Moves; touching it takes over |
+| **Drive** | Uses the real mouse and keyboard, like a person. Needs "Allow Drive mode" in Settings > Safety. | Moves; your input stops it while it acts |
 | **Guide** | Answers "how do I...?", then flies the companion to the spot, and can circle, highlight or draw. Never clicks or types. | Never moves |
  
 ### Instant commands
@@ -344,7 +340,7 @@ Rashy acts for you, stays out of your way, and can always be stopped.
  
 - **Asks before what you cannot undo.** Sending a message or email, deleting, purchases and payments, and entering credentials ask first, as do quitting an app and closing a window or tab. Settings > Safety can turn most confirmations off; quit and close always ask. Actions needing confirmation show a countdown pill with **Cancel** and **Now**, and no answer means no.
 - **Esc twice stops everything.** Within one second; held keys are released. `--live` refuses to start if it cannot listen for this.
-- **Your input wins.** In the CLI and in Drive and Dry run, moving the mouse or typing stops the agent. In Background mode you keep working elsewhere. With a gamepad or head pointer, set Settings > Safety > Pointer tolerance to **Assistive**.
+- **Your input wins while it acts.** In the CLI and in Drive and Dry run, moving the mouse, clicking or typing stops the agent while it is acting (not while it only thinks or waits). In Background mode you keep working elsewhere. With a gamepad or head pointer, set Settings > Safety > Pointer tolerance to **Assistive**.
 - **Background by default in the app.** The CLI stays dry-run unless you pass `--live` and confirm. Drive mode is its own opt-in.
 - **Passwords stay out.** Password and secure field values are never read or sent.
 - **No telemetry.** Timing logs stay local under `runs/`.
@@ -370,7 +366,7 @@ While Rashy runs, it streams your screen to the model you pick, like other scree
 
 On push to talk, if the configured speech-to-text cannot transcribe, Rashy uses a speech model downloaded on this Mac, then on a Mac Apple's on-device speech. Nothing is sent on that fallback path.
  
-A local model keeps everything on your Mac. Switch between whole screen and Private mode in Settings > Privacy. Private mode never falls back to sharing your whole display. Windows and Linux previews name every hosted service and send nothing until you agree (`rashy-client --text`, or `--yes`); consent is kept in `~/.rashy/client-consent.json`.
+A local model keeps everything on your Mac. Switch between whole screen and Private mode in Settings > Privacy. Private mode never falls back to sharing your whole display.
  
 <details>
 <summary><b>Voice that stays on your Mac</b></summary>
@@ -490,26 +486,6 @@ The app writes `readiness.json` on open and on every request: permissions, wheth
 </details>
  
 <details>
-<summary><b>Windows and Linux previews</b></summary>
- 
-Both are previews and need more testing on real machines. Nothing is captured or sent before you agree to the services named.
- 
-**Linux x86_64.** The one-line installer puts the AppImage at `~/.local/bin/rashy`. Running it without arguments checks the connection and exits. For a downloaded AppImage, run `chmod +x Rashy-linux-x86_64.AppImage` and use `./Rashy-linux-x86_64.AppImage` in place of `rashy`.
- 
-**Offline demo with a simulated screen** (two terminals, no other Rashy brain running):
- 
-```bash
-rashy brain --provider fake:demo --decider local     # terminal 1: wait for "brain listening"
-rashy client --fake --mode dry-run --text hi         # terminal 2: expect ok=true and a dry-run message
-```
- 
-Press Ctrl+C in the first terminal to stop. `--fake` sends a test image, never your screen.
- 
-**Python CLI:** `rashy run --provider fake:demo --decider local --text hi`.
- 
-</details>
- 
-<details>
 <summary><b>Building and rebuilding the Mac app</b></summary>
  
 ```bash
@@ -552,7 +528,7 @@ Background mode is tested end to end against `FixtureApp`: Rashy typed into its 
  
 **Do I need Xcode?** No. The Command Line Tools build and test everything.
  
-**Intel Mac?** Not supported or tested. `Rashy-macOS.dmg` is Apple silicon only, and a source install stops at the `cryptography` package, which since v49 ships no Intel wheel and needs a Rust toolchain and OpenSSL 3 to build. Rashy does not pin an older version because those have known security advisories. To try anyway, at your own risk: install [Rust](https://rustup.rs) and Homebrew's `openssl@3`, run `export OPENSSL_DIR="$(brew --prefix openssl@3)"` and `make app` (see the [cryptography docs](https://cryptography.io/en/latest/installation/#building-cryptography-on-macos)). Other parts may still not work.
+**Intel Mac?** Not supported or tested. `Rashy-macOS.dmg` is Apple silicon only, and a source install stops at the `cryptography` package, which since v49 ships no Intel wheel and needs OpenSSL 3 to build. Rashy does not pin an older version because those have known security advisories. To try anyway, at your own risk: install Homebrew's `openssl@3`, run `export OPENSSL_DIR="$(brew --prefix openssl@3)"` and `make app` (see the [cryptography docs](https://cryptography.io/en/latest/installation/#building-cryptography-on-macos)). Other parts may still not work.
  
 ## Roadmap
  

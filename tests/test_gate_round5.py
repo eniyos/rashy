@@ -9,7 +9,7 @@ low. No real model is called.
 3. Background refused the move back and release that let go of the mouse
    when the run ended after a turn with a refused global shortcut.
 4. Windows Document and Linux terminal elements came in as "field", a text
-   field that keeps focus (Rust: uia.rs and atspi.rs tests).
+   field that keeps focus.
 Plus "Pagó" (paid) no longer reads as "pago" (payment).
 """
 
@@ -51,11 +51,10 @@ def test_a_line_break_still_keeps_the_typed_field(monkeypatch):
 
 
 # ------------------------------------------------ 2: lines that never ran
-# A global shortcut each OS refuses: Spotlight on macOS, Run on Windows.
-@pytest.mark.parametrize("platform, shortcut", [("macos", "cmd+space"), ("windows", "win+r")])
-def test_a_refused_turn_does_not_leave_its_planned_focus(monkeypatch, platform, shortcut):
-    turns = ['type #3 "Jev"\npress tab\n', f'press {shortcut}\ntype #3 "x"\n', 'press return\ndone "x"\n']
-    ran, asked = run(monkeypatch, [SEARCH, DELETE], turns, step_done=0.0, delay_s=0.05, platform=platform)
+# A global shortcut Background mode refuses: Spotlight on macOS.
+def test_a_refused_turn_does_not_leave_its_planned_focus(monkeypatch):
+    turns = ['type #3 "Jev"\npress tab\n', 'press cmd+space\ntype #3 "x"\n', 'press return\ndone "x"\n']
+    ran, asked = run(monkeypatch, [SEARCH, DELETE], turns, step_done=0.0, delay_s=0.05, platform="macos")
     assert 'type #3 "x"' not in ran  # skipped with the refused shortcut
     assert asked == [f"press return {UNKNOWN}"], asked
     assert "press return" not in ran
@@ -89,7 +88,7 @@ def test_a_refused_shortcut_in_the_last_turn_does_not_block_the_let_go(monkeypat
     assert ran[3:] == ["move 10 72", "release mouse"], ran
 
 
-# ------------------------------------------------ 4: Rust document and terminal roles
+# ------------------------------------------------ 4: document and terminal roles
 @pytest.mark.parametrize("role", ["document", "terminal"])
 def test_a_click_on_a_document_or_terminal_leaves_the_focus_unknown(monkeypatch, role):
     page = el(3, role, "Page", 2, 50, w=60)

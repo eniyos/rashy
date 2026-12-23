@@ -5,8 +5,9 @@ import RashyClient
 import RashyCore
 import SwiftUI
 
-// Rashy: menu-bar app. The Drop lives on screen; this shell is the quiet
-// utility around it (popover, onboarding, settings, history).
+// Rashy: a regular macOS app (Dock icon and Cmd+Tab) with a menu-bar status
+// item. The Drop lives on screen; this shell is the quiet utility around it
+// (popover, onboarding, settings, history).
 //
 //   Rashy.app                      normal launch
 //   RashyApp --shot popover|onboarding|settings|settings-safety|history|companion
@@ -25,6 +26,9 @@ import SwiftUI
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
+    /// A regular app: Rashy appears in the Dock and Cmd+Tab alongside its
+    /// menu-bar status item.
+    static let activationPolicy: NSApplication.ActivationPolicy = .regular
     let state = AppState.shared
     var statusItem: NSStatusItem?
     let popover = NSPopover()
@@ -47,7 +51,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     var updates: UpdateController?
     let updateItem = NSMenuItem(title: "Check for Updates…", action: nil, keyEquivalent: "")
 
-    /// AppKit looks up editing shortcuts in this menu even in menu-bar-only mode.
+    /// The app menu (updates, palette, Quit) and Edit; AppKit looks up the
+    /// editing shortcuts here.
     func installMenu() {
         let main = NSMenu()
         let appItem = NSMenuItem()
@@ -113,6 +118,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             guard let self, self.windows["onboarding"]?.isVisible != true else { return }
             self.show("disclosure")
         }
+        state.dismissCommandBox = { [weak self] in self?.dismissCommandBox() ?? false }
+        state.reopenCommandBox = { [weak self] in self?.openCommandBox() }
 
         state.runOnboarding = { [weak self] in self?.rerunOnboarding() }
         state.shortcutsChanged = { [weak self] in self?.registerShortcuts() }
@@ -243,6 +250,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         showCommandBox()
     }
 
+    /// Close the command box (popover or floating window) so the screen is
+    /// clear while Rashy acts; true when one was open.
+    @discardableResult
+    func dismissCommandBox() -> Bool {
+        let open = popover.isShown || (commandPanel?.isVisible ?? false)
+        popover.performClose(nil)
+        commandPanel?.close()
+        return open
+    }
+
     /// The menu-bar click and the open shortcut both come here. The popover
     /// is sized for the screen of the icon before it is shown, and checked
     /// once shown: if any of it is outside that screen's visible frame
@@ -250,6 +267,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     /// window opens on that screen instead (public #1007, #854).
     func showCommandBox() {
         guard !popover.isShown else { return }
+        state.commandBoxShown()
         if let p = commandPanel, p.isVisible {  // already open, maybe because the popover did not fit
             p.makeKeyAndOrderFront(nil)
             return
@@ -328,6 +346,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     /// it opens from a menu-bar click (or the popover fallback) while
     /// another app is in front.
     func showCommandPanel(on screen: NSScreen? = nil) {
+        state.commandBoxShown()
         NSApp.activate(ignoringOtherApps: true)
         popover.performClose(nil)
         if let p = commandPanel, p.isVisible, screen == nil || p.screen == screen {
@@ -418,6 +437,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             ? "\(taken.joined(separator: " and ")) is already used by another app. Pick another shortcut."
             : (held ? SystemShortcuts.note(talk) : nil)
     }
+
+    /// Closing the command box leaves Rashy in the Dock so its Dock icon can
+    /// reopen it; only Quit (Cmd+Q, the app menu or Dock > Quit) ends the app.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     func applicationWillTerminate(_ n: Notification) {
         state.session?.close()
@@ -696,6 +719,6 @@ if let i = argv.firstIndex(of: "--render-onboarding"), i + 1 < argv.count {
 } else {
     let delegate = MainActor.assumeIsolated { AppDelegate() }
     app.delegate = delegate
-    app.setActivationPolicy(.accessory)
+    app.setActivationPolicy(AppDelegate.activationPolicy)
     withExtendedLifetime(delegate) { app.run() }
 }

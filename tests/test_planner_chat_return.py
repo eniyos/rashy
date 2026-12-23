@@ -126,9 +126,10 @@ def test_return_with_unknown_focus_still_asks(monkeypatch):
     assert "press return" not in ran
 
 
-def test_a_send_word_in_the_task_still_makes_the_offline_check_ask_at_the_click(monkeypatch):
+def test_a_send_word_in_the_task_asks_at_return_after_a_known_safe_click(monkeypatch):
     ran, asked = run(monkeypatch, [MESSAGE, SEND], CLICK_THEN_RETURN, task="Reply to Bob: on my way", decider="local")
-    assert asked == [(0, "click 20 78")] and ran == []
+    assert ran == ["click 20 78", 'type "on my way"']
+    assert asked == [(2, "press return")]
 
 
 @pytest.mark.parametrize(
@@ -163,15 +164,14 @@ def verdict(monkeypatch, line, focus, platform="macos", app=None):
     [
         el(1, "AXTextArea", "Message", 0, 0),
         el(1, "AXTextField", "Name", 0, 0),  # a form field: Return submits
-        el(1, "field", "Type a message", 0, 0),  # Windows and Linux
+        el(1, "field", "Type a message", 0, 0),  # the role some clients report
         el(1, "document", "Compose", 0, 0),
         el(1, "AXTextArea", "Search notes", 0, 0),  # a text area is never a search field
     ],
     ids=["chat", "form-field", "pc-field", "document", "text-area-named-search"],
 )
-@pytest.mark.parametrize("platform", ["macos", "windows"])
-def test_return_into_a_text_input_asks_whatever_the_score(monkeypatch, keys, field, platform):
-    v = verdict(monkeypatch, f"press {keys}", field, platform)
+def test_return_into_a_text_input_asks_whatever_the_score(monkeypatch, keys, field):
+    v = verdict(monkeypatch, f"press {keys}", field, "macos")
     assert v.action == "confirm", (keys, field, v)
 
 
@@ -350,11 +350,6 @@ def test_return_in_a_browser_mail_chat_or_terminal_text_area_still_asks(monkeypa
 
 def test_return_with_no_known_app_still_asks(monkeypatch):
     assert verdict(monkeypatch, "press return", BODY, app=None).action == "confirm"
-
-
-@pytest.mark.parametrize("app", ["com.apple.Notes", "notepad.exe", "Notepad", "code", "winword"])
-def test_windows_has_no_exemption(monkeypatch, app):
-    assert verdict(monkeypatch, "press return", DOC, platform="windows", app=app).action == "confirm"
 
 
 @pytest.mark.parametrize(

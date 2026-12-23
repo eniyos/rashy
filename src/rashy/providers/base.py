@@ -146,6 +146,16 @@ def next_step(exc: BaseException) -> str | None:
     return None
 
 
+EMPTY_REPLY = "the planner returned no text"
+
+
+def empty_reply(exc: BaseException) -> bool:
+    """The stream ended normally with no text at all (only role, usage or
+    whitespace deltas). Planning the same turn once more often works when a
+    reasoning model spent the whole token budget before writing anything."""
+    return isinstance(exc, ProviderError) and str(exc).strip() == EMPTY_REPLY
+
+
 def unreadable_reply(exc: BaseException) -> bool:
     """The model server ended the stream because it could not parse the
     model's own reply (public #1060): Ollama runs its Qwen tool-call parser

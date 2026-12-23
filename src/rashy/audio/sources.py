@@ -79,7 +79,7 @@ def resample(pcm: bytes, src: int, dst: int) -> bytes:
 async def wav_chunks(
     path: str | Path, realtime: bool = True, chunk_ms: int = CHUNK_MS
 ) -> AsyncIterator[tuple[bytes, int]]:
-    # PowerShell can pass ~ through to --voice-file. Keep explicit ./~/ paths literal.
+    # Expand only a leading ~/; other spellings stay literal file names.
     source = Path(path).expanduser() if str(path).startswith(("~/", "~" + os.sep)) else path
     try:
         pcm, rate = read_wav(source)

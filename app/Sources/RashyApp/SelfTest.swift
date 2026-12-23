@@ -14,7 +14,8 @@ import SwiftUI
 /// waiting first-run dry run starts: the app starts its own brain (the bundled
 /// one in a DMG build) on a free loopback port and waits for the scripted plan
 /// to finish. Settings live in a
-/// throwaway defaults suite, history is off, no Keychain item is read, and the
+/// throwaway defaults suite, the brain's data folder is redirected with
+/// RASHY_DATA_DIR into DIR/data, history is off, no Keychain item is read, and the
 /// session runs without screen capture or the input tap (it sends plain gray
 /// frames, which the scripted Demo model never looks at), so no permission is
 /// asked, nothing on screen is recorded, and nothing is clicked or typed
@@ -44,6 +45,8 @@ enum SelfTest {
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
         let state = AppState.shared
+        // The brain persists task memory in its data folder: keep the dry run's out of the user's.
+        state.brain.baseEnvironment["RASHY_DATA_DIR"] = out.appendingPathComponent("data", isDirectory: true).path
         state.brainKeys = { _ in [:] }
         state.savedKeyAccounts = { [] }
         state.quietSessions = true

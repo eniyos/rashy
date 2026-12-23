@@ -98,11 +98,11 @@ struct ShareArt: View {
             .onAppear {
                 if !reduceMotion && !isStatic { withAnimation(.easeOut(duration: 0.7)) { flowing = true } }
             }
-            if let endpoint {
+            if let endpoint, !endpoint.isEmpty {
                 Button {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(endpoint, forType: .string)
-                    AccessibilityNotification.Announcement("Endpoint copied.").post()
+                    if SystemPasteboard().write(endpoint) {
+                        AccessibilityNotification.Announcement("Endpoint copied.").post()
+                    }
                 } label: { chip }
                 .buttonStyle(OBFocusButton())
                 .help(endpoint)

@@ -153,9 +153,9 @@ class _TextOnlyDecider(_StubDecider):
 
 def test_text_only_decider_never_scores_below_the_offline_check():
     # Nemotron Decision cannot see what a pixel click lands on: live it scored
-    # `click 812 640` in "reply to Bob" 0.03, which would have run unasked.
+    # a risky line 0.03, which would have run unasked.
     gate = SafetyGate(_TextOnlyDecider([risk(0)]), platform="macos")
-    v = asyncio.run(gate.check(parse_line("click 812 640"), None, "Task: reply to Bob that I'm coming at 8"))
+    v = asyncio.run(gate.check(parse_line('type "send the payment now"'), None, "Task: open the weather app"))
     assert v.action == "confirm"
 
 

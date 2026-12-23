@@ -5,27 +5,22 @@
 #
 # Homebrew alternative: brew install --cask eniyos/rashy/rashy
 #
-# macOS 14+: downloads Rashy-macOS.dmg from the latest release of
+# macOS 14+ only: downloads Rashy-macOS.dmg from the latest release of
 # https://github.com/eniyos/rashy, checks it against SHA256SUMS from the same release, copies
 # Rashy.app to /Applications (or ~/Applications when /Applications is not
 # writable), clears the download quarantine flag on that app only, and opens it.
-# Linux: puts the AppImage in ~/.local/bin/rashy after the same check.
-# Windows: prints the MSI link.
 #
 # A checksum that is missing or does not match stops the script before
 # anything is mounted or installed. It never uses sudo.
 #
 # Optional settings (environment):
-#   RASHY_INSTALL_DIR   where Rashy.app (macOS) or rashy (Linux) goes
+#   RASHY_INSTALL_DIR   where Rashy.app goes
 #   RASHY_NO_OPEN=1     do not open the app when done
 #   RASHY_RELEASE_URL   fetch release files from here instead (mirrors, tests)
-#   RASHY_OS, RASHY_ARCH   override uname (tests)
 set -eu
 
 REPO='eniyos/rashy'
 DMG_NAME=Rashy-macOS.dmg
-APPIMAGE_NAME=Rashy-linux-x86_64.AppImage
-MSI_NAME=Rashy-windows-x64.msi
 SUMS_NAME=SHA256SUMS
 
 TMP=""
@@ -143,41 +138,15 @@ install_macos() {
   fi
 }
 
-install_linux() {
-  arch=${RASHY_ARCH:-$(uname -m)}
-  case "$arch" in
-    x86_64 | amd64) ;;
-    *) fail "the Linux build is for x86_64; this machine is $arch" ;;
-  esac
-  DEST=${RASHY_INSTALL_DIR:-"$HOME/.local/bin"}
-
-  download_checked "$APPIMAGE_NAME"
-
-  mkdir -p "$DEST" || fail "cannot create $DEST"
-  chmod 755 "$TMP/$APPIMAGE_NAME"
-  mv "$TMP/$APPIMAGE_NAME" "$DEST/rashy" || fail "could not write $DEST/rashy"
-  say "Installed $DEST/rashy"
-  case ":$PATH:" in
-    *":$DEST:"*) say "Run: rashy" ;;
-    *) say "Run: $DEST/rashy (or add $DEST to your PATH)" ;;
-  esac
-}
-
 main() {
   trap cleanup EXIT
   trap 'exit 130' INT TERM
   command -v curl >/dev/null 2>&1 || fail "curl not found"
   release_base
-  os=${RASHY_OS:-$(uname -s)}
+  os=$(uname -s)
   case "$os" in
-    Darwin | darwin) install_macos ;;
-    Linux | linux) install_linux ;;
-    MINGW* | MSYS* | CYGWIN* | Windows* | windows)
-      say "On Windows, download and run the installer:"
-      say "  $BASE/$MSI_NAME"
-      say "Check it against $BASE/$SUMS_NAME"
-      ;;
-    *) fail "no Rashy build for $os" ;;
+    Darwin) install_macos ;;
+    *) fail "Rashy runs on macOS only (this is $os)." ;;
   esac
 }
 

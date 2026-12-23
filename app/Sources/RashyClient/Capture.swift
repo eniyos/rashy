@@ -1,3 +1,4 @@
+import AppKit
 import CoreImage
 import CoreMedia
 import Foundation
@@ -18,6 +19,9 @@ public struct CapturedFrame: Sendable {
     /// `Mapping` works unchanged.
     public var display: DisplayGeometry
     public var changedRect: [Int]?
+    /// The changed grid cells behind `changedRect`, for the point-level stale
+    /// check; nil on heartbeats and placeholder frames.
+    public var changedMask: ChangedMask? = nil
     public var cropped = false
     /// Target-app capture: how many of the app's windows the frame shows.
     public var windows: Int?
@@ -25,10 +29,16 @@ public struct CapturedFrame: Sendable {
     /// nil when unknown, e.g. the gray placeholder frame.
     public var captured: Double?
 
-    public var mapping: Mapping { Mapping(shotW: width, shotH: height, display: display) }
+    /// Mapping derived from this frame's actual pixel dimensions and the
+    /// Quartz rect the pixels cover (whole display or the target window crop).
+    public var mapping: Mapping { Mapping(frameWidth: width, frameHeight: height, source: display) }
     public var meta: FrameMeta {
+        // Always carries the frame's actual source rect (`region`, in global
+        // Quartz points) and display pixel scale (`scale`): the brain and
+        // clients derive their shot-pixel <-> point mapping from these,
+        // whether the frame is a whole display or a crop.
         FrameMeta(seq: seq, width: width, height: height, display: display.id, scale: display.scale, changedRect: changedRect,
-                  region: cropped ? [display.x, display.y, display.widthPt, display.heightPt] : nil, windows: windows,
+                  region: [display.x, display.y, display.widthPt, display.heightPt], windows: windows,
                   captured: captured.map { min($0, ts) })
     }
 }
@@ -145,7 +155,7 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         guard let scDisplay = content.displays.first(where: { $0.displayID == displayID }) ?? content.displays.first else {
             throw NSError(domain: "Rashy", code: 1, userInfo: [NSLocalizedDescriptionKey: "no display to capture"])
         }
-        fullDisplay = Displays.geometry(for: scDisplay.displayID)
+        fullDisplay = displayGeometry(scDisplay.displayID)
         display = fullDisplay
         let me = ProcessInfo.processInfo.processIdentifier
         let filter: SCContentFilter
@@ -159,7 +169,7 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
             // Crop only here, to the process matched and bound above.
             if options.cropToTarget {
                 targetPID = id.pid
-                if let r = Self.appRegion(pid: id.pid, in: fullDisplay) { display = r }
+                if let r = appRegionProvider(id.pid, fullDisplay) { display = r }
                 onLog?("capture region \(Self.describe(display)); windows: \(Self.regionWindows(pid: id.pid))")
             }
         case .display:
@@ -175,6 +185,7 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         if stopped { throw Self.stoppedError }
         try await s.startCapture()
         stream = s
+        observeScreenChanges()
         lastRegionCheck = clock.now()
         queue.async { [self] in
             snapshotFilter = filter
@@ -198,6 +209,74 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
     var fullDisplay: DisplayGeometry
     var targetPID: pid_t?
     var lastRegionCheck: Double = 0
+    /// Replaceable in tests: the display's current geometry after a mode or
+    /// arrangement change.
+    var displayGeometry: (CGDirectDisplayID) -> DisplayGeometry = Displays.geometry(for:)
+    /// Replaceable in tests: the target app's crop region on a display.
+    var appRegionProvider: (pid_t, DisplayGeometry) -> DisplayGeometry? = { ScreenCapturer.appRegion(pid: $0, in: $1) }
+    var screenObserver: NSObjectProtocol?
+
+    /// Display resolution, scaling or arrangement changed: follow it on the
+    /// capture queue. Display bounds are the mapping's source rect and
+    /// scale, so a stale geometry would drift every coordinate.
+    func observeScreenChanges() {
+        guard screenObserver == nil else { return }
+        screenObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            guard let self else { return }
+            self.queue.async { self.refreshDisplayGeometryIfDue() }
+        }
+    }
+
+    /// The capture area after the display changed to `nextFull`: the shared
+    /// app's current window crop on it (Private mode), else the display.
+    func areaAfterDisplayChange(_ nextFull: DisplayGeometry) -> DisplayGeometry {
+        if let pid = targetPID, options.cropToTarget, let r = appRegionProvider(pid, nextFull) { return r }
+        return nextFull
+    }
+
+    /// Replaceable in tests: push a stream configuration (calls `done` with
+    /// nil on success, or an error).
+    var pushConfiguration: ((SCStreamConfiguration, @escaping (Error?) -> Void) -> Void)?
+
+    func applyConfiguration(_ cfg: SCStreamConfiguration, done: @escaping (Error?) -> Void) {
+        if let push = pushConfiguration { push(cfg, done); return }
+        guard let s = stream else { return }
+        s.updateConfiguration(cfg, completionHandler: done)
+    }
+
+    /// Re-read the captured display's geometry; when it differs from the one
+    /// the stream was configured with (a changed resolution or display mode),
+    /// reconfigure the stream and drop frames until the new configuration is
+    /// live. Frames and mapping then use the display's actual new bounds and
+    /// scale; all frames of the old size are discarded.
+    func refreshDisplayGeometryIfDue() {
+        guard !stopped, !regionPending, movingTo == nil, stream != nil || pushConfiguration != nil else { return }
+        let next = displayGeometry(fullDisplay.id)
+        guard next.widthPt > 0, next.heightPt > 0, next != fullDisplay else { return }
+        let area = areaAfterDisplayChange(next)
+        guard area.widthPt > 0, area.heightPt > 0 else { return }
+        regionPending = true
+        filterGeneration &+= 1
+        applyConfiguration(configuration(for: area, full: next)) { [weak self] error in
+            guard let self else { return }
+            let applied = mach_absolute_time()
+            self.queue.async {
+                if error == nil {
+                    self.fullDisplay = next
+                    self.display = area
+                    self.regionSince = applied
+                    self.lastRegionCheck = self.clock.now()
+                    self.gate.reset()
+                    self.onLog?("capture geometry \(Self.describe(next)) -> \(Self.describe(area))")
+                } else {
+                    self.onError?("capture could not follow the display change: \(error?.localizedDescription ?? "unknown error")")
+                }
+                self.regionPending = false
+            }
+        }
+    }
 
     /// `full`: the display the stream captures (default: the current one).
     func configuration(for area: DisplayGeometry, full: DisplayGeometry? = nil) -> SCStreamConfiguration {
@@ -283,8 +362,8 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
                   let d = content.displays.first(where: { $0.displayID == dest }),
                   ProcessIdentity.stillBound(id, current: ProcessIdentity.of(id.pid)),
                   let app = ScreenCapturer.capturableApp(pid: id.pid, in: content) else { return done(nil) }
-            let full = Displays.geometry(for: dest)
-            let area = crop ? (ScreenCapturer.appRegion(pid: id.pid, in: full) ?? full) : full
+            let full = self.displayGeometry(dest)
+            let area = crop ? (self.appRegionProvider(id.pid, full) ?? full) : full
             let filter = ScreenCapturer.appFilter(d, app: app)
             do {
                 try await s.updateContentFilter(filter)
@@ -358,7 +437,7 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         // No window to crop to (closed, minimised, screen locked): keep the
         // current crop instead of widening to the whole display. The mask
         // drops frames that show no window anyway.
-        guard let next = Self.appRegion(pid: pid, in: fullDisplay), next != display else { return }
+        guard let next = appRegionProvider(pid, fullDisplay), next != display else { return }
         onLog?("capture region \(Self.describe(display)) -> \(Self.describe(next))")
         // Until the new configuration is live, frames are dropped; afterwards
         // only frames captured after the switch (and of the new size) are
@@ -452,6 +531,7 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
 
     public func stop() {
         if let o = drawObserver { NotificationCenter.default.removeObserver(o); drawObserver = nil }
+        if let o = screenObserver { NotificationCenter.default.removeObserver(o); screenObserver = nil }
         stopLock.lock()
         _stopped = true
         stopLock.unlock()
@@ -580,6 +660,16 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         watchdog = t
     }
 
+    /// Drawing footprint rects in frame pixels for this frame's mapping: the
+    /// cells of Rashy's own drawings that the stale check must ignore. Only
+    /// full-display capture includes the drawing layer (Private mode's app
+    /// filter never does), and only while the model may see the drawings.
+    func footprintRects(width: Int, height: Int, area: DisplayGeometry) -> [CGRect] {
+        guard options.mode == .screen, OwnWindows.drawLayer().visible else { return [] }
+        let m = Mapping(frameWidth: width, frameHeight: height, source: area)
+        return OwnWindows.drawFootprints().compactMap { m.shotRect($0) }
+    }
+
     /// One picture from the stream or a quiet-stream snapshot. `status` nil:
     /// a complete frame.
     func process(_ pb: CVPixelBuffer, status: SCFrameStatus?, displayTime: UInt64?, captured: Double?) {
@@ -600,10 +690,10 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         }
         CVPixelBufferUnlockBaseAddress(pb, .readOnly)
         guard let grid else { return }
-        let changed = gate.feed(grid, width: w, height: h)
-        if changed != nil || clock.now() - lastSent >= options.heartbeat {
+        let change = gate.feedChange(grid, width: w, height: h, ignoring: footprintRects(width: w, height: h, area: area))
+        if change != nil || clock.now() - lastSent >= options.heartbeat {
             // An empty rect marks a heartbeat: same picture, nothing to re-check.
-            emit(pb, width: w, height: h, changed: changed ?? [], area: area, captured: captured)
+            emit(pb, width: w, height: h, changed: change?.rect ?? [], mask: change?.mask, area: area, captured: captured)
         }
     }
 
@@ -612,7 +702,8 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         emit(pb, width: CVPixelBufferGetWidth(pb), height: CVPixelBufferGetHeight(pb), changed: [], area: area, captured: captured)
     }
 
-    func emit(_ pb: CVPixelBuffer, width: Int, height: Int, changed: [Int]?, area: DisplayGeometry, captured: Double? = nil) {
+    func emit(_ pb: CVPixelBuffer, width: Int, height: Int, changed: [Int]?, mask: ChangedMask? = nil,
+              area: DisplayGeometry, captured: Double? = nil) {
         guard !stopped else { return }
         let jpeg: Data?
         var windows: Int?
@@ -635,7 +726,7 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
             jpeg = Self.jpeg(image, quality: options.jpegQuality, context: ci)
         }
         guard let jpeg, !stopped else { return }
-        send(jpeg, width: width, height: height, changed: changed, area: area, windows: windows, captured: captured)
+        send(jpeg, width: width, height: height, changed: changed, mask: mask, area: area, windows: windows, captured: captured)
     }
 
     /// True while the bound process still runs under its pid. Once it exits
@@ -665,7 +756,7 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
     /// `area`, then encode. Nil when no window is in the frame (send nothing).
     static func maskedJPEG(_ img: CIImage, windows: [(x: Double, y: Double, w: Double, h: Double)], width: Int, height: Int,
                            area: DisplayGeometry, quality: Double, context: CIContext) -> (jpeg: Data, windows: Int)? {
-        let rects = CaptureSource.maskRects(windows: windows, mapping: Mapping(shotW: width, shotH: height, display: area))
+        let rects = CaptureSource.maskRects(windows: windows, mapping: Mapping(frameWidth: width, frameHeight: height, source: area))
         guard !rects.isEmpty, let data = jpeg(masked(img, rects: rects, height: height), quality: quality, context: context) else {
             return nil
         }
@@ -698,13 +789,14 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         return out
     }
 
-    func send(_ jpeg: Data, width: Int, height: Int, changed: [Int]?, area: DisplayGeometry, windows: Int?, captured: Double? = nil) {
+    func send(_ jpeg: Data, width: Int, height: Int, changed: [Int]?, mask: ChangedMask? = nil, area: DisplayGeometry,
+              windows: Int?, captured: Double? = nil) {
         seq &+= 1
         let ts = clock.now()
         lastSent = ts
         framesSent += 1
         onFrame(CapturedFrame(jpeg: jpeg, seq: seq, ts: ts, width: width, height: height, display: area, changedRect: changed,
-                              cropped: area != fullDisplay, windows: windows, captured: captured))
+                              changedMask: mask, cropped: area != fullDisplay, windows: windows, captured: captured))
     }
 
     static func jpeg(_ pb: CVPixelBuffer, quality: Double, context: CIContext) -> Data? {

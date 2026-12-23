@@ -1,4 +1,5 @@
 import AppKit
+import RashyCore
 import SwiftUI
 
 /// Transparent panel covering one screen at screen-saver level. Click-through
@@ -8,10 +9,16 @@ import SwiftUI
 /// user lets the model see Rashy.
 final class OverlayPanel: NSPanel {
     let displayID: CGDirectDisplayID
+    let display: DisplayGeometry
 
-    init(screen: NSScreen, displayID: CGDirectDisplayID) {
-        self.displayID = displayID
-        super.init(contentRect: screen.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+    /// The frame comes from the same `DisplayGeometry` rect the mapping,
+    /// drawings and hit testing use, so the panel covers exactly the display
+    /// at any resolution and backing scale (not a separately read NSScreen frame).
+    init(display d: DisplayGeometry, mainHeight: Double) {
+        self.display = d
+        self.displayID = d.id
+        let frame = OverlayGeometry.appKitFrame(of: d, mainHeight: mainHeight)
+        super.init(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         level = .screenSaver
         isOpaque = false
         backgroundColor = .clear
@@ -22,7 +29,7 @@ final class OverlayPanel: NSPanel {
         becomesKeyOnlyIfNeeded = true
         collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
         sharingType = .none
-        setFrame(screen.frame, display: false)
+        setFrame(frame, display: false)
     }
     /// Drive mode lets clicks through this window only while it ignores mouse events.
     override var ignoresMouseEvents: Bool {
@@ -62,6 +69,8 @@ struct OverlayRootView: View {
     /// Quartz origin of this screen (global points, top-left).
     let origin: CGPoint
     let size: CGSize
+    /// Intrinsic size of the pill content, measured by `PillFrameKey`.
+    @ViewState private var pillSize = CGSize.zero
 
     func local(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x - origin.x, y: p.y - origin.y) }
 
@@ -69,7 +78,8 @@ struct OverlayRootView: View {
         let pose = model.pose
         let tip = local(pose.tip)
         let center = CursorSprite.center(for: model.state, hotspotAt: tip, character: model.character)
-        let onThisScreen = CGRect(origin: .zero, size: size).insetBy(dx: -60, dy: -60).contains(tip)
+        let onThisScreen = Self.isOnThisScreen(tip: tip, size: size)
+        let pill = Self.pillRect(companion: center, pillSize: pillSize, display: size)
         ZStack(alignment: .topLeading) {
             Color.clear
             if !model.ink.isEmpty { InkLayer(inks: model.ink, origin: origin, time: pose.time) }
@@ -109,21 +119,51 @@ struct OverlayRootView: View {
                         .position(x: x, y: center.y)
                         .allowsHitTesting(false)
                 }
-                // Pill: centred on the body centre, its centre 22 pt + half height below it.
+                // Pill: centred on the body centre, its centre 22 pt + half height below it;
+                // moved above near the bottom edge and clamped so it stays on screen.
                 PillContent(model: model, time: pose.time)
                     .background(GeometryReader { g in
                         Color.clear.preference(key: PillFrameKey.self, value: g.frame(in: .named("overlay")))
                     })
                     .frame(width: 600, height: 60)
-                    .position(x: center.x, y: center.y + Theme.Buddy.pillGap + 15)
+                    .position(x: pill.midX, y: pill.midY)
             }
         }
         .coordinateSpace(name: "overlay")
         .frame(width: size.width, height: size.height)
         .onPreferenceChange(PillFrameKey.self) { r in
-            model.pillRect = r.isNull ? nil : r.offsetBy(dx: origin.x, dy: origin.y)
+            if r.isNull {
+                model.pillRect = nil
+                if pillSize != .zero { pillSize = .zero }
+            } else {
+                model.pillRect = r.offsetBy(dx: origin.x, dy: origin.y)
+                if r.size != pillSize { pillSize = r.size }
+            }
         }
         .accessibilityHidden(model.confirm == nil)
+    }
+
+    /// The companion (and its pill) draws on this screen when its tip is on
+    /// it or just past the edge: the rest offset puts the tip up to 24 x 20 pt
+    /// beyond the display when the pointer is at the very edge.
+    static func isOnThisScreen(tip: CGPoint, size: CGSize) -> Bool {
+        CGRect(origin: .zero, size: size).insetBy(dx: -60, dy: -60).contains(tip)
+    }
+
+    /// The pill's content frame on this screen. It keeps the existing centre
+    /// below the companion, flips above it when the content would cross the
+    /// bottom edge, and clamps the measured content inside the display.
+    static func pillRect(companion: CGPoint, pillSize: CGSize, display: CGSize) -> CGRect {
+        let w = max(0, pillSize.width), h = max(0, pillSize.height)
+        let belowCenterY = companion.y + Theme.Buddy.pillGap + 15
+        var origin = CGPoint(x: companion.x - w / 2, y: belowCenterY - h / 2)
+        if origin.y + h > display.height {
+            let aboveCenterY = companion.y - Theme.Buddy.pillGap - 15
+            origin.y = aboveCenterY - h / 2
+        }
+        origin.x = min(max(origin.x, 0), max(0, display.width - w))
+        origin.y = min(max(origin.y, 0), max(0, display.height - h))
+        return CGRect(origin: origin, size: CGSize(width: w, height: h))
     }
 }
 
@@ -273,12 +313,14 @@ public final class OverlayController {
             p.orderOut(nil)
             OwnWindows.set(p.windowNumber, ignoresMouseEvents: false)  // the number may go to another window of ours
         }
-        panels = NSScreen.screens.map { screen in
-            let id = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? CGMainDisplayID()
-            let p = OverlayPanel(screen: screen, displayID: id)
-            let b = CGDisplayBounds(id)
-            let host = NSHostingView(rootView: OverlayRootView(model: model, origin: b.origin, size: b.size))
+        let mainHeight = CGDisplayBounds(CGMainDisplayID()).height
+        panels = Displays.all().map { d in
+            let p = OverlayPanel(display: d, mainHeight: mainHeight)
+            let size = CGSize(width: d.widthPt, height: d.heightPt)
+            let host = NSHostingView(rootView: OverlayRootView(model: model, origin: CGPoint(x: d.x, y: d.y), size: size))
+            host.frame = CGRect(origin: .zero, size: size)
             p.contentView = host
+            p.sharingType = visibleToCapture ? .readOnly : .none
             p.orderFrontRegardless()
             OwnWindows.set(p.windowNumber, ignoresMouseEvents: p.ignoresMouseEvents)
             return p

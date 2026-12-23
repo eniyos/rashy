@@ -36,7 +36,7 @@
       "downloadUrl": "https://github.com/eniyos/rashy/releases",
       "softwareVersion": "0.3.0",
       "applicationCategory": "UtilitiesApplication",
-      "operatingSystem": "macOS 14 or later (Apple silicon), Windows x64 (preview), Linux x86_64 (preview)",
+      "operatingSystem": "macOS 14 or later (Apple silicon)",
       "license": "https://opensource.org/licenses/MIT",
       "isAccessibleForFree": true,
       "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
@@ -48,8 +48,7 @@
         "Confirmation before sending, deleting, buying, paying or entering a password",
         "Private mode limits capture to one app",
         "No telemetry",
-        "MCP server so Claude Code, Codex and Cursor can drive it",
-        "Windows and Linux in preview"
+        "MCP server so Claude Code, Codex and Cursor can drive it"
       ],
       "dateModified": "2026-12-19"
     },
@@ -137,7 +136,7 @@
         <a class="btn btn-primary" href="#install"><span class="btn-dot" aria-hidden="true"></span>Install Rashy</a>
         <a class="btn btn-outline" href="https://github.com/eniyos/rashy"><span class="btn-dot" aria-hidden="true"></span>View on GitHub</a>
       </div>
-      <p class="hero-note">macOS 14 or later, Apple silicon. Windows and Linux are previews.</p>
+      <p class="hero-note">macOS 14 or later, Apple silicon.</p>
 
       <div class="hero-stage">
         <div class="hero-grid" aria-hidden="true">
@@ -290,7 +289,7 @@
         <ul class="mode-grid">
           <li><span class="mono-tag">Dry run</span><h4>Plans, posts nothing.</h4><p>See every step before anything is clicked. No model, key or permission is needed for a dry run.</p></li>
           <li><span class="mono-tag">Background</span><h4>Acts in the app, not the pointer.</h4><p>Rashy works inside the app you are in while your pointer stays where it is.</p></li>
-          <li><span class="mono-tag">Drive</span><h4>The real mouse and keyboard.</h4><p>For a full task on the visible desktop. Opt-in, and your own input stops it.</p></li>
+          <li><span class="mono-tag">Drive</span><h4>The real mouse and keyboard.</h4><p>For a full task on the visible desktop. Opt-in, and your own input stops it while it acts.</p></li>
           <li><span class="mono-tag">Guide</span><h4>Points and draws, never acts.</h4><p>Rashy shows where to click and what to type. The decision stays with you.</p></li>
         </ul>
       </div>
@@ -615,10 +614,6 @@
           <div class="faq-a"><p>No. Rashy asks before sending, deleting, paying or entering a password. Quitting an app and closing a window or tab always ask. You get Cancel and Now, and the checks stay on unless you turn them off in Settings.</p></div>
         </details>
         <details>
-          <summary>Does it run on Windows or Linux?<span class="faq-plus" aria-hidden="true"><svg class="i"><use href="#i-plus"></use></svg></span></summary>
-          <div class="faq-a"><p>Rashy is a Mac app for macOS 14 or later on Apple silicon. Windows and Linux builds are previews: expect rough edges, and please report what you find.</p></div>
-        </details>
-        <details>
           <summary>How do I install it today?<span class="faq-plus" aria-hidden="true"><svg class="i"><use href="#i-plus"></use></svg></span></summary>
           <div class="faq-a"><p>One line in Terminal: <code>curl -fsSL https://eniyos.github.io/rashy/install.sh | sh</code>. It checks the download against the release's <code>SHA256SUMS</code> before it installs anything. Or use Homebrew (<code>brew install --cask eniyos/rashy/rashy</code>) or the DMG from <a href="https://github.com/eniyos/rashy/releases">Releases</a>. No notarized release has shipped yet, so use Open Anyway for the DMG or Homebrew install. You can also <a href="#source-command">build from source</a>.</p></div>
         </details>
@@ -675,13 +670,6 @@
             </div>
           </div>
           <div class="install-card">
-            <span class="mono-tag">Preview</span>
-            <h3>Windows and Linux</h3>
-            <p>Windows x64 and Linux x86_64 ship as previews, an MSI and an AppImage. They are unsigned, so the system may warn the first time.</p>
-            <p class="install-fine"><a href="https://github.com/eniyos/rashy/releases/latest/download/Rashy-windows-x64.msi">Rashy-windows-x64.msi</a> &middot; <a href="https://github.com/eniyos/rashy/releases/latest/download/Rashy-linux-x86_64.AppImage">Rashy-linux-x86_64.AppImage</a></p>
-            <p class="install-fine">macOS 14 or later, Apple silicon. Intel Macs are not supported.</p>
-          </div>
-          <div class="install-card">
             <span class="mono-tag">macOS</span>
             <h3>Build from source</h3>
             <div class="cmd">
@@ -716,7 +704,7 @@ open app/build/Rashy.app</code></pre>
           <span class="fact-num">01</span>
           <div>
             <h3>macOS app</h3>
-            <p>Menu-bar, four modes, push to talk. macOS 14 or later, Apple silicon.</p>
+            <p>Dock and menu bar, four modes, push to talk. macOS 14 or later, Apple silicon.</p>
           </div>
         </li>
         <li>
@@ -729,19 +717,12 @@ open app/build/Rashy.app</code></pre>
         <li>
           <span class="fact-num">03</span>
           <div>
-            <h3>Windows and Linux</h3>
-            <p>MSI and AppImage previews, unsigned, tested less.</p>
-          </div>
-        </li>
-        <li>
-          <span class="fact-num">04</span>
-          <div>
             <h3>From source</h3>
             <p>Clone the repository, run <code>make app</code>, then open <code>app/build/Rashy.app</code>. <a href="#source-command">See the full commands</a>.</p>
           </div>
         </li>
         <li>
-          <span class="fact-num">05</span>
+          <span class="fact-num">04</span>
           <div>
             <h3>Unsigned, verifiable</h3>
             <p>The app is not signed with an Apple Developer ID yet, so open it once with Open Anyway. Nothing installs an update it cannot verify.</p>

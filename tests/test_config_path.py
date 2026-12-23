@@ -6,7 +6,6 @@ file, and a runaway file is not one either.
 """
 
 import os
-import sys
 
 import pytest
 
@@ -18,13 +17,11 @@ def test_a_directory_is_refused(tmp_path):
         load_config(tmp_path)
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="no character devices or FIFOs")
 def test_a_character_device_is_refused_instead_of_being_read():
     with pytest.raises(ConfigError, match="not a regular file"):
         load_config("/dev/zero")
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="POSIX FIFOs")
 def test_a_fifo_is_refused_instead_of_blocking(tmp_path):
     fifo = tmp_path / "config.fifo"
     os.mkfifo(fifo)

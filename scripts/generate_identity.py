@@ -34,11 +34,6 @@ def bindings(identity: dict[str, str]) -> dict[Path, str]:
             f'    public static let fixtureBundleID = "{fixture}"\n'
             "}\n"
         ),
-        ROOT / "clients" / "linux" / "src" / "identity.rs": (
-            "// Generated from identity.json by scripts/generate_identity.py; do not edit.\n\n"
-            f'pub const DEFAULT_APP_ID: &str = "{bundle}";\n'
-            f'pub const FIXTURE_BUNDLE_ID: &str = "{fixture}";\n'
-        ),
     }
 
 

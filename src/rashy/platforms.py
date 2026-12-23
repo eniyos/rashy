@@ -1,22 +1,19 @@
-"""The client's OS, from `platform` in session.create: macos, windows, linux.
+"""The client's OS, from `platform` in session.create: macOS.
 
-It decides which keyboard the planner writes for (ctrl shortcuts on Windows
-and Linux, where `cmd` is the Windows or Super key), which key combos the
-safety gate treats as deleting or as plain navigation, and which shell text
-it denies. A client that names no platform gets the brain's own OS.
+Rashy is macOS-only. The brain keeps the `platform` field so a client that
+names it is checked against the one supported OS; a client that names none
+gets the brain's own OS, macOS.
 """
 
 from __future__ import annotations
 
-import sys
-
-PLATFORMS = ("macos", "windows", "linux")
-PLATFORM_NAMES = {"macos": "macOS", "windows": "Windows", "linux": "Linux"}
+PLATFORMS = ("macos",)
+PLATFORM_NAMES = {"macos": "macOS"}
 
 
 def local_platform() -> str:
-    """The brain's own OS: Windows when it runs there, else macOS."""
-    return "windows" if sys.platform == "win32" else "macos"
+    """The brain's own OS: macOS."""
+    return "macos"
 
 
 def resolve_platform(platform: str | None) -> str:
