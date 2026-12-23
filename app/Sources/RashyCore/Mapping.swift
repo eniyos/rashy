@@ -119,4 +119,21 @@ public struct Mapping: Equatable, Sendable {
     public func scaleDelta(_ dx: Double, _ dy: Double) -> (Double, Double) {
         (dx * display.widthPt / Double(shotW), dy * display.heightPt / Double(shotH))
     }
+
+    /// The frame-pixel rect covering the Quartz global rect `r`, clipped to
+    /// this frame; nil when `r` has no area inside the frame.
+    public func shotRect(_ r: CGRect) -> CGRect? {
+        let d = display
+        guard d.widthPt > 0, d.heightPt > 0,
+              r.minX.isFinite, r.minY.isFinite, r.width.isFinite, r.height.isFinite else { return nil }
+        let x0 = Double(r.minX), x1 = Double(r.maxX), y0 = Double(r.minY), y1 = Double(r.maxY)
+        guard x1 >= d.x, x0 <= d.x + d.widthPt, y1 >= d.y, y0 <= d.y + d.heightPt else { return nil }
+        let sx = Double(shotW) / d.widthPt, sy = Double(shotH) / d.heightPt
+        let px0 = max(0, min(Double(shotW), (x0 - d.x) * sx))
+        let px1 = max(0, min(Double(shotW), (x1 - d.x) * sx))
+        let py0 = max(0, min(Double(shotH), (y0 - d.y) * sy))
+        let py1 = max(0, min(Double(shotH), (y1 - d.y) * sy))
+        guard px1 > px0, py1 > py0 else { return nil }
+        return CGRect(x: px0, y: py0, width: px1 - px0, height: py1 - py0)
+    }
 }

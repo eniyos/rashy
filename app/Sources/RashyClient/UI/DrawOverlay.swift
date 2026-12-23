@@ -16,6 +16,9 @@ public final class DrawingStore: ObservableObject {
     var elements: [String: AXNode] = [:]
     /// What the brain should hear: cleared, dismissed, moved, paused.
     public var onEvent: ((DrawEvent) -> Void)?
+    /// Called on the main thread when what is drawn on screen changed, so
+    /// the controller can refresh the footprints capture ignores.
+    var onChange: (() -> Void)?
 
     public init() {}
 
@@ -28,6 +31,7 @@ public final class DrawingStore: ObservableObject {
         for id in evicted { forget(id) }
         if let element { elements[item.id] = element }
         now = BuddyModel.now
+        onChange?()
     }
 
     func forget(_ id: String) {
@@ -42,6 +46,7 @@ public final class DrawingStore: ObservableObject {
     public func erase(name: String) -> Bool {
         guard let it = board.erase(name: name) else { return false }
         forget(it.id)
+        onChange?()
         return true
     }
 
@@ -50,6 +55,7 @@ public final class DrawingStore: ObservableObject {
     public func erase(touching r: CGRect) -> Int {
         let gone = board.erase(touching: r)
         gone.forEach { forget($0.id) }
+        onChange?()
         return gone.count
     }
 
@@ -61,6 +67,7 @@ public final class DrawingStore: ObservableObject {
         cardFrames.removeAll()
         lastMoved.removeAll()
         hover = nil
+        onChange?()
         if byUser { onEvent?(DrawEvent(kind: .cleared, ids: names, byUser: true)) }
     }
 
@@ -68,6 +75,7 @@ public final class DrawingStore: ObservableObject {
     public func dismiss(id: String, byUser: Bool = true) {
         guard let it = board.dismiss(id: id) else { return }
         forget(id)
+        onChange?()
         onEvent?(DrawEvent(kind: .dismissed, ids: it.name.map { [$0] } ?? [], byUser: byUser))
     }
 
@@ -76,6 +84,7 @@ public final class DrawingStore: ObservableObject {
         let gone = board.dismiss(window: window)
         guard !gone.isEmpty else { return }
         gone.forEach { forget($0.id) }
+        onChange?()
         onEvent?(DrawEvent(kind: .dismissed, ids: gone.compactMap(\.name), byUser: byUser))
     }
 
@@ -94,12 +103,22 @@ public final class DrawingStore: ObservableObject {
 
     /// Move a window's drawings with it (dx, dy in points).
     func move(window: UInt32, dx: Double, dy: Double, at t: Double = BuddyModel.now) {
-        for id in board.move(window: window, dx: dx, dy: dy) { lastMoved[id] = t }
+        let ids = board.move(window: window, dx: dx, dy: dy)
+        for id in ids { lastMoved[id] = t }
+        if !ids.isEmpty { onChange?() }
     }
 
     func setPlace(id: String, _ place: DrawPlacement, at t: Double = BuddyModel.now) {
         board.setPlace(id: id, place)
         lastMoved[id] = t
+        onChange?()
+    }
+
+    /// Record a card's laid-out frame (global points), for clicks and footprints.
+    func setCardFrame(_ id: String, _ r: CGRect) {
+        guard cardFrames[id] != r else { return }
+        cardFrames[id] = r
+        onChange?()
     }
 
     /// Tell the brain about drawings that moved and have now settled: one
@@ -131,6 +150,64 @@ public final class DrawingStore: ObservableObject {
             for k in Array(cardFrames.keys) where !ids.contains(k) { cardFrames[k] = nil }
         }
         now = t
+        if board.items.count != before { onChange?() }
+    }
+}
+
+/// Rectangles (Quartz global points) covering everything the drawing layer
+/// paints for `items`: shapes and ink with room for stroke, glow and shadow,
+/// labels, badges, close buttons, cards and their connectors. Capture ignores
+/// pixel changes inside them while the model can see its drawings, so a
+/// drawing's fade, hover, move or disappearance never looks like a screen
+/// change to the stale-target check.
+enum DrawFootprint {
+    /// Margin around a shape, label or card for its stroke, glow, shadow and
+    /// the arrow head.
+    static let margin: CGFloat = 22
+
+    static func rects(items: [DrawItem], cards: [String: CGRect], pointer: CGPoint,
+                      bounds: (CGPoint) -> CGRect?) -> [CGRect] {
+        var out: [CGRect] = []
+        for it in items {
+            let p = it.place
+            if it.isCard {
+                let free = it.spec.shape == .answer && it.spec.nums.isEmpty && it.spec.element == nil
+                let d = bounds(free ? pointer : p.anchor) ?? bounds(p.anchor) ?? bounds(pointer)
+                let current = d.map { DrawMetrics.cardRect(for: it, bounds: $0, pointer: pointer) }
+                let card = cards[it.id] ?? current
+                if let card {
+                    out.append(card.insetBy(dx: -margin, dy: -margin))
+                    if let current, current != card { out.append(current.insetBy(dx: -margin, dy: -margin)) }
+                    if it.spec.element != nil || !it.spec.nums.isEmpty {
+                        let c = current ?? card
+                        let target = it.onElement ? p.rect : CGRect(origin: p.anchor, size: .zero)
+                        let from = DrawGeometry.edgePoint(of: c, from: CGPoint(x: target.midX, y: target.midY),
+                                                          center: CGPoint(x: c.midX, y: c.midY))
+                        let to = DrawGeometry.edgePoint(of: target.insetBy(dx: -4, dy: -4), from: from,
+                                                        center: CGPoint(x: target.midX, y: target.midY))
+                        out.append(DrawGeometry.bounding([from, to]).insetBy(dx: -margin, dy: -margin))
+                    }
+                }
+                continue
+            }
+            let pad = margin + it.lineWidth
+            out.append(p.rect.insetBy(dx: -pad, dy: -pad))
+            if !p.points.isEmpty {
+                out.append(DrawGeometry.bounding(p.points).insetBy(dx: -pad, dy: -pad))
+                if it.spec.shape == .arrow, let a = p.points.first, let b = p.points.last,
+                   let c = DrawGeometry.arrowControl(from: a, to: b, straight: it.spec.straight) {
+                    out.append(DrawGeometry.bounding([a, c, b]).insetBy(dx: -pad, dy: -pad))
+                }
+            }
+            let a = p.anchor
+            out.append(CGRect(x: a.x - margin, y: a.y - margin, width: 2 * margin, height: 2 * margin))
+            let b = bounds(a)
+            for r in DrawHitTest.solids(it, bounds: b) {
+                out.append(r.insetBy(dx: -margin, dy: -margin))
+            }
+            out.append(DrawMetrics.closeRect(for: it).insetBy(dx: -margin, dy: -margin))
+        }
+        return out
     }
 }
 
@@ -256,7 +333,10 @@ public final class DrawOverlayController {
     public private(set) var visibleToModel = true
     public static let windowsChanged = Notification.Name("RashyDrawWindowsChanged")
 
-    public init(store: DrawingStore = DrawingStore()) { self.store = store }
+    public init(store: DrawingStore = DrawingStore()) {
+        self.store = store
+        store.onChange = { [weak self] in self?.publishFootprints() }
+    }
 
     public var windowNumbers: [UInt32] { panels.map { UInt32($0.windowNumber) } }
 
@@ -268,7 +348,24 @@ public final class DrawOverlayController {
 
     func publish() {
         OwnWindows.setDrawWindows(windowNumbers, visible: visibleToModel)
+        publishFootprints()
         NotificationCenter.default.post(name: Self.windowsChanged, object: nil)
+    }
+
+    /// The drawings' current footprint rectangles (global points), or none
+    /// when the model cannot see the drawings. Capture ignores pixel changes
+    /// inside them so a drawing's own animation never makes a click stale.
+    func publishFootprints() {
+        guard visibleToModel else {
+            OwnWindows.setDrawFootprints([])
+            return
+        }
+        let rects = DrawFootprint.rects(items: store.items, cards: store.cardFrames, pointer: Displays.pointer,
+                                       bounds: { [weak self] p in
+                                           guard let self else { return nil }
+                                           return self.bounds(for: p)
+                                       })
+        OwnWindows.setDrawFootprints(rects)
     }
 
     public func show() { rebuild() }
@@ -276,6 +373,7 @@ public final class DrawOverlayController {
     public func hide() {
         panels.forEach { $0.orderOut(nil) }
         OwnWindows.setTakingClicks([], source: "drawings")
+        OwnWindows.setDrawFootprints([])
     }
 
     func rebuild() {
@@ -454,7 +552,7 @@ struct DrawLayerView: View {
         DrawLayerContent(items: store.items.filter { touches($0) }, time: store.now, bounds: bounds, hover: store.hover,
                          pointer: Displays.pointer,
                          onDismiss: { [weak store] id in store?.dismiss(id: id) },
-                         onCardFrame: { [weak store] id, r in store?.cardFrames[id] = r })
+                         onCardFrame: { [weak store] id, r in store?.setCardFrame(id, r) })
     }
 
     func touches(_ it: DrawItem) -> Bool {

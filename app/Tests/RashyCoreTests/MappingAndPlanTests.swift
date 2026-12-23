@@ -26,6 +26,26 @@ import Testing
         #expect(c.x > 0 && c.y < 982)
     }
 
+    @Test func shotRectMapsFootprintRectsToFramePixels() {
+        let m = Mapping(shotW: 1280, shotH: 831, display: main)
+        let f = m.frameScale
+        let s = m.shotRect(CGRect(x: 100, y: 50, width: 60, height: 30))
+        #expect(s != nil)
+        #expect(abs(s!.minX - 100 * f.x) < 0.001 && abs(s!.maxX - 160 * f.x) < 0.001)
+        #expect(abs(s!.minY - 50 * f.y) < 0.001 && abs(s!.maxY - 80 * f.y) < 0.001)
+        // Rects off this frame are nil; a rect crossing the edge is clipped.
+        #expect(m.shotRect(CGRect(x: -100, y: 100, width: 50, height: 50)) == nil)
+        #expect(m.shotRect(CGRect(x: 1512, y: 0, width: 10, height: 10)) == nil)
+        let clipped = m.shotRect(CGRect(x: -10, y: -10, width: 30, height: 30))
+        #expect(clipped?.minX == 0 && clipped?.minY == 0 && clipped!.maxX > 0 && clipped!.maxY > 0)
+        // A Private-mode crop / secondary display maps through its source rect.
+        let crop = Mapping(frameWidth: 872, frameHeight: 576,
+                           source: DisplayGeometry(id: 1, x: 1044, y: 662, widthPt: 436, heightPt: 288, scale: 2))
+        let c = crop.shotRect(CGRect(x: 1044 + 109, y: 662 + 72, width: 109, height: 72))
+        #expect(abs(c!.minX - 218) < 0.001 && abs(c!.minY - 144) < 0.001)
+        #expect(abs(c!.width - 218) < 0.001 && abs(c!.height - 144) < 0.001)
+    }
+
     @Test func secondaryDisplayWithNegativeOrigin() {
         let left = DisplayGeometry(id: 2, x: -1920, y: -200, widthPt: 1920, heightPt: 1080, scale: 1)
         let m = Mapping(shotW: 1280, shotH: 720, display: left)

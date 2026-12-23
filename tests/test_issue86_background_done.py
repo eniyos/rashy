@@ -114,6 +114,74 @@ def test_done_after_open_passes_when_the_app_is_in_front():
     assert result.status == "done" and result.turns == 1
 
 
+def test_done_after_closing_the_opened_app_passes():
+    # The live flow: open the app (it comes front), close it with Cmd+Q, then
+    # say done while Rashy or another app is frontmost. That must not refuse done.
+    scripts = ['open "Google Chrome"\n', "press cmd+q\n", 'done "Closed Google Chrome."\n']
+    decider = FakeDecider({"risk": 0, "step_done": 0.95})
+    brain, provider, backend, _ = make(
+        scripts, decider=decider, max_turns=3, app_response_timeout_s=0.05, early_done_threshold=None
+    )
+    brain.cfg.dry_run = False
+
+    def frontmost():
+        # Chrome is front after the open until Cmd+Q closes it; then Rashy is.
+        quit_sent = any(e.kind == "key_down" and e.key == "q" for e in backend.posted)
+        return "Rashy" if quit_sent else "Google Chrome"
+
+    brain.frontmost_app = frontmost
+    result = asyncio.run(brain.run("open Google Chrome, check it, close it"))
+    assert result.status == "done" and result.verified_p == 0.95
+    told = "\n".join(str(m.content) for call in provider.calls for m in call["messages"])
+    assert "is not in front" not in told
+
+
+def test_done_passes_after_the_opened_app_was_seen_front_then_left():
+    # Once the open clearly worked (the app came front), another app in front
+    # at done is not refused: the model may have closed X or moved on.
+    scripts = ['open "Google Chrome"\n', "click 10 10\n", 'done "Checked and closed it."\n']
+    decider = FakeDecider({"risk": 0, "step_done": 0.95})
+    brain, provider, backend, _ = make(
+        scripts, decider=decider, max_turns=3, app_response_timeout_s=0.05, early_done_threshold=None
+    )
+    brain.cfg.dry_run = False
+    brain.frontmost_app = lambda: "Rashy" if any(e.kind == "mouse_down" for e in backend.posted) else "Google Chrome"
+    result = asyncio.run(brain.run("open Google Chrome, check it, close it"))
+    assert result.status == "done" and result.verified_p == 0.95
+    told = "\n".join(str(m.content) for call in provider.calls for m in call["messages"])
+    assert "is not in front" not in told
+
+
+def test_done_after_open_and_quit_in_one_turn_passes():
+    scripts = ['open "Google Chrome"\npress cmd+q\ndone "Closed Google Chrome."\n']
+    decider = FakeDecider({"risk": 0, "step_done": 0.95})
+    brain, provider, backend, _ = make(
+        scripts, decider=decider, max_turns=1, app_response_timeout_s=0.05, early_done_threshold=None
+    )
+    brain.cfg.dry_run = False
+    brain.frontmost_app = lambda: "Rashy" if any(
+        e.kind == "key_down" and e.key == "q" for e in backend.posted
+    ) else "Google Chrome"
+    result = asyncio.run(brain.run("open and close Google Chrome"))
+    assert result.status == "done" and result.verified_p == 0.95
+    assert all("is not in front" not in "\n".join(str(m.content) for m in c["messages"]) for c in provider.calls)
+
+
+def test_done_after_open_and_quit_with_rashy_front_afterwards_passes():
+    # Even when the test harness reports the post-quit frontmost app
+    # throughout, the successful Cmd+Q clears the opened app.
+    scripts = ['open "Google Chrome"\npress cmd+q\ndone "Closed Google Chrome."\n']
+    decider = FakeDecider({"risk": 0, "step_done": 0.95})
+    brain, provider, backend, _ = make(
+        scripts, decider=decider, max_turns=1, app_response_timeout_s=0.05, early_done_threshold=None
+    )
+    brain.cfg.dry_run = False
+    brain.frontmost_app = lambda: "Rashy"
+    result = asyncio.run(brain.run("open and close Google Chrome"))
+    assert result.status == "done" and result.verified_p == 0.95
+    assert all("is not in front" not in "\n".join(str(m.content) for m in c["messages"]) for c in provider.calls)
+
+
 def test_done_check_is_skipped_when_the_front_app_is_unknown_or_dry_run():
     for dry, front in ((False, None), (True, "Safari")):
         brain, provider, backend, _ = make(['open "Google Chrome"\ndone "ok"\n'], app_response_timeout_s=0.05)
