@@ -9,53 +9,49 @@ import Testing
 
 @Test func splashTimelineHasThePlannedBeats() {
     let timeline = SplashTimeline.desktop
-    #expect(timeline.phase(at: 0) == .nebula)
-    #expect(timeline.phase(at: timeline.nebulaFadeStart - 0.001) == .nebula)
-    #expect(timeline.phase(at: timeline.nebulaFadeStart + 0.001) == .fade)
-    #expect(timeline.phase(at: timeline.nebulaFadeEnd + 0.001) == .blackout)
+    #expect(SplashPhase.allCases == [.stars, .arrival, .lockup, .final])
+    #expect(timeline.phase(at: 0) == .stars)
+    #expect(timeline.phase(at: timeline.starsInEnd - 0.001) == .stars)
+    #expect(timeline.phase(at: timeline.logoStart - 0.001) == .stars)
     #expect(timeline.phase(at: timeline.logoStart + 0.001) == .arrival)
+    #expect(timeline.phase(at: timeline.logoEnd - 0.001) == .arrival)
     #expect(timeline.phase(at: timeline.logoEnd + 0.001) == .lockup)
     #expect(timeline.phase(at: timeline.total - 0.001) == .lockup)
     #expect(timeline.phase(at: timeline.total) == .final)
     #expect(timeline.phase(at: 100) == .final)
-    // In the spirit of the 13.5 s reference, tuned so a desktop launch does not drag.
-    #expect(timeline.total >= 4.0 && timeline.total <= 7.0)
-    #expect(timeline.nebulaFadeStart > timeline.nebulaInEnd)
-    #expect(timeline.logoStart > timeline.nebulaFadeEnd)
+    #expect(timeline.total >= 4.5 && timeline.total <= 5.5)
+    #expect(timeline.starsInEnd > 0 && timeline.starsInEnd < timeline.logoStart)
     #expect(timeline.logoStart < timeline.logoRevealEnd)
     #expect(timeline.logoRevealEnd < timeline.logoEnd)
+    #expect(timeline.wordmarkStart >= timeline.logoEnd)
+    #expect(timeline.taglineStart < timeline.wordmarkEnd)
     #expect(timeline.taglineEnd <= timeline.total)
 }
 
-@Test func splashLookRunsFromNebulaThroughBlackoutToTheFinalLockup() {
+@Test func splashLookRunsFromStarsThroughLuffyArrivalToTheFinalLockup() {
     let timeline = SplashTimeline.desktop
     let start = timeline.look(at: 0)
-    #expect(start.phase == .nebula)
-    #expect(start.nebulaOpacity == 0)
+    #expect(start.phase == .stars)
+    #expect(start.starOpacity == 0)
+    #expect(start.logoProgress == 0)
     #expect(start.logoReveal == 0)
     #expect(start.wordmark == 0)
     #expect(start.tagline == 0)
     #expect(!start.isFinal)
 
-    let nebula = timeline.look(at: 1.3)
-    #expect(nebula.phase == .nebula)
-    #expect(nebula.nebulaOpacity > 0.99)
-    #expect(nebula.logoProgress == 0)
-    #expect(nebula.backdropLift == 0)
-    #expect(nebula.wordmark == 0)
-    #expect(!nebula.isFinal)
-
-    let blackout = timeline.look(at: (timeline.nebulaFadeEnd + timeline.logoStart) / 2)
-    #expect(blackout.phase == .blackout)
-    #expect(blackout.nebulaOpacity < 0.001)
-    #expect(blackout.logoReveal == 0)
-    #expect(blackout.backdropLift < 0.001)
-    #expect(blackout.starOpacity < 0.6)
+    let stars = timeline.look(at: timeline.starsInEnd)
+    #expect(stars.phase == .stars)
+    #expect(stars.starOpacity == 1)
+    #expect(stars.logoProgress == 0)
+    #expect(stars.logoReveal == 0)
+    #expect(stars.wordmark == 0)
+    #expect(!stars.isFinal)
 
     let arrival = timeline.look(at: timeline.logoStart + 0.12)
     #expect(arrival.phase == .arrival)
     #expect(arrival.logoReveal > 0 && arrival.logoReveal < 1)
     #expect(arrival.logoProgress > 0 && arrival.logoProgress < 1)
+    #expect(arrival.wordmark == 0)
 
     let flight = timeline.look(at: (timeline.logoStart + timeline.logoEnd) / 2)
     #expect(flight.phase == .arrival)
@@ -67,20 +63,22 @@ import Testing
     #expect(final.isFinal)
     #expect(final.phase == .final)
     #expect(final == timeline.finalLook(time: timeline.total))
-    #expect(final.nebulaOpacity == 0)
-    #expect(final.backdropLift == 1)
+    #expect(final.starOpacity == 1)
     #expect(final.logoProgress == 1 && final.logoReveal == 1)
     #expect(final.wordmark == 1 && final.tagline == 1 && final.controls == 1)
 
-    var lastWordmark = -1.0, lastTagline = -1.0, lastControls = -1.0, lastLogo = -1.0, lastReveal = -1.0
+    var lastStar = -1.0, lastWordmark = -1.0, lastTagline = -1.0, lastControls = -1.0
+    var lastLogo = -1.0, lastReveal = -1.0
     for i in 0...120 {
         let look = timeline.look(at: Double(i) * 0.05)
+        #expect(look.starOpacity >= lastStar)
         #expect(look.wordmark >= lastWordmark)
         #expect(look.tagline >= lastTagline)
         #expect(look.controls >= lastControls)
         #expect(look.logoProgress >= lastLogo)
         #expect(look.logoReveal >= lastReveal)
-        #expect(look.wordmark <= 1 && look.tagline <= 1 && look.controls <= 1)
+        #expect(look.starOpacity <= 1 && look.wordmark <= 1 && look.tagline <= 1 && look.controls <= 1)
+        lastStar = look.starOpacity
         lastWordmark = look.wordmark
         lastTagline = look.tagline
         lastControls = look.controls
@@ -97,10 +95,10 @@ import Testing
     #expect(timeline.look(at: 3.7, reduceMotion: true) == final)
     #expect(timeline.look(at: timeline.total, reduceMotion: true) == final)
     #expect(final.isFinal)
-    #expect(final.nebulaOpacity == 0)
+    #expect(final.starOpacity == 1)
     #expect(final.logoProgress == 1 && final.logoReveal == 1)
     #expect(final.wordmark == 1 && final.tagline == 1 && final.controls == 1)
-    // Reduced motion lands on the final lockup with Luffy's first frame at once.
+    // Reduced motion lands on the final starfield + Luffy + Rashy lockup with Luffy's first frame at once.
     #expect(SplashLuffy.frameIndex(at: 0, reduceMotion: true, isFinal: final.isFinal) == 0)
     #expect(SplashLuffy.frameIndex(at: final.time, reduceMotion: true, isFinal: final.isFinal) == 0)
 }
@@ -136,16 +134,17 @@ import Testing
 }
 
 @Test func splashLuffyHoldsFrameZeroThenCyclesOnTheSettledLockup() {
+    let total = SplashTimeline.desktop.total
     // The intro shows frame 0 while Luffy arrives and the lockup settles.
-    #expect(SplashLuffy.frameIndex(at: 3.56, reduceMotion: false, isFinal: false) == 0)
-    #expect(SplashLuffy.frameIndex(at: 5.59, reduceMotion: false, isFinal: false) == 0)
+    #expect(SplashLuffy.frameIndex(at: 0.4, reduceMotion: false, isFinal: false) == 0)
+    #expect(SplashLuffy.frameIndex(at: total - 0.01, reduceMotion: false, isFinal: false) == 0)
     // Once final, the two-frame companion animation cycles at its thinking rate.
     let step = CursorSprite.frameDuration(for: CursorFace.thinking, character: .luffy)
-    #expect(SplashLuffy.frameIndex(at: 5.6, reduceMotion: false, isFinal: true) == 0)
-    #expect(SplashLuffy.frameIndex(at: 5.6 + step, reduceMotion: false, isFinal: true) == 1)
-    #expect(SplashLuffy.frameIndex(at: 5.6 + 2 * step, reduceMotion: false, isFinal: true) == 0)
+    #expect(SplashLuffy.frameIndex(at: total, reduceMotion: false, isFinal: true) == 0)
+    #expect(SplashLuffy.frameIndex(at: total + step, reduceMotion: false, isFinal: true) == 1)
+    #expect(SplashLuffy.frameIndex(at: total + 2 * step, reduceMotion: false, isFinal: true) == 0)
     // Reduce Motion holds frame 0 on the final lockup regardless of the clock.
-    #expect(SplashLuffy.frameIndex(at: 5.6 + step, reduceMotion: true, isFinal: true) == 0)
+    #expect(SplashLuffy.frameIndex(at: total + step, reduceMotion: true, isFinal: true) == 0)
     #expect(SplashLuffy.frameIndex(at: 99, reduceMotion: true, isFinal: true) == 0)
 }
 
@@ -404,21 +403,17 @@ import Testing
 
 @Test func splashPaletteMeetsContrast() {
     let pairs: [(String, UInt32, UInt32)] = [
-        ("ink on deep space", OB.inkHex.dark, 0x080B10),
-        ("caption on deep space", OB.ink2Hex.dark, 0x080B10),
-        ("ink on slate", OB.inkHex.dark, 0x1E232C),
-        ("caption on slate", OB.ink2Hex.dark, 0x1E232C),
+        ("ink on deep space", OB.inkHex.dark, 0x08090B),
+        ("caption on deep space", OB.ink2Hex.dark, 0x08090B),
         ("button text on sage", OB.actionTextHex.dark, OB.actionHex.dark),
     ]
     for (name, text, background) in pairs {
         #expect(OB.contrast(text, background) >= 4.5, "\(name): \(OB.contrast(text, background))")
     }
-    #expect(OB.contrast(OB.focusHex.dark, 0x080B10) >= 3)
-    #expect(OB.contrast(OB.focusHex.dark, 0x11151C) >= 3)
-    #expect(OB.contrast(OB.focusHex.dark, 0x1E232C) >= 3)
+    #expect(OB.contrast(OB.focusHex.dark, 0x08090B) >= 3)
 }
 
-@MainActor @Test func splashStageGivesVoiceOverLabelsAndHints() async {
+@MainActor @Test func splashStageGivesVoiceOverLabelsAndHints() async throws {
     try? await Task.sleep(nanoseconds: 2_000_000)
     _ = NSApplication.shared
     OBAccessibilityLog.entries = []
@@ -433,7 +428,23 @@ import Testing
     let appearance = NSAppearance(named: .darkAqua) ?? NSAppearance.currentDrawing()
     var image: CGImage?
     appearance.performAsCurrentDrawingAppearance { image = renderer.cgImage }
-    #expect(image != nil)
+    let bitmap = try #require(image)
+    #expect(bitmap.width == 80 && bitmap.height == 50)
+
+    // The left backdrop margin stays deep neutral dark (stars may be white); no coloured field.
+    let pixels = try splashRGBA(bitmap)
+    var darkNeutral = 0
+    for y in 0..<18 {
+        for x in 0..<5 {
+            let i = (y * bitmap.width + x) * 4
+            let r = Int(pixels[i]), g = Int(pixels[i + 1]), b = Int(pixels[i + 2])
+            let bright = max(r, max(g, b))
+            let chroma = bright - min(r, min(g, b))
+            #expect(chroma <= 14, "backdrop pixel (\(x),\(y)) has colour: \(r),\(g),\(b)")
+            if bright <= 30 { darkNeutral += 1 }
+        }
+    }
+    #expect(darkNeutral > 45, "backdrop should be mostly deep dark")
 
     let entries = OBAccessibilityLog.entries
     #expect(entries.contains { $0.label == "Rashy" && !$0.control })

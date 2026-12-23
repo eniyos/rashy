@@ -7,93 +7,9 @@ private func splashColor(_ hex: UInt32, alpha: Double = 1) -> Color {
           blue: Double(hex & 0xFF) / 255, opacity: alpha)
 }
 
-/// Cosmic colours for the splash: Rashy's sage and copper against deep space.
+/// Deep neutral space for the splash backdrop: just stars over near-black.
 enum SplashPalette {
-    static let space = splashColor(0x080B10)
-    static let slate = splashColor(0x1E232C)
-    static let slateDeep = splashColor(0x11151C)
-    static let ink = Color.white
-    static let sage = splashColor(0x78A58F)
-    static let sageLight = splashColor(0xCFE4D7)
-    static let cool = splashColor(0x6BAEB3)
-    static let copper = splashColor(0xEB653F)
-    static let gold = splashColor(0xF2D7AE)
-}
-
-/// Procedural nebula painted once into a texture, then drifted behind the
-/// vector starfield. Original artwork built from Rashy's palette.
-enum SplashNebulaTexture {
-    static let image: CGImage? = make()
-
-    private struct Blob {
-        let x: Double, y: Double, radius: Double
-        let scaleX: Double, scaleY: Double, degrees: Double
-        let color: (Double, Double, Double), alpha: Double
-    }
-
-    private static let lit: [Blob] = [
-        Blob(x: 0.15, y: 0.43, radius: 0.66, scaleX: 1.00, scaleY: 1.32, degrees: -26, color: (0.08, 0.43, 0.49), alpha: 0.62),
-        Blob(x: 0.30, y: 0.24, radius: 0.46, scaleX: 1.26, scaleY: 0.80, degrees: 12, color: (0.18, 0.56, 0.63), alpha: 0.44),
-        Blob(x: 0.40, y: 0.71, radius: 0.52, scaleX: 0.94, scaleY: 1.24, degrees: -10, color: (0.34, 0.62, 0.49), alpha: 0.52),
-        Blob(x: 0.64, y: 0.25, radius: 0.52, scaleX: 1.12, scaleY: 0.90, degrees: 24, color: (0.79, 0.35, 0.16), alpha: 0.58),
-        Blob(x: 0.85, y: 0.46, radius: 0.46, scaleX: 0.98, scaleY: 1.28, degrees: -30, color: (0.87, 0.45, 0.20), alpha: 0.48),
-        Blob(x: 0.77, y: 0.79, radius: 0.42, scaleX: 1.24, scaleY: 0.86, degrees: 8, color: (0.93, 0.76, 0.52), alpha: 0.42),
-        Blob(x: 0.52, y: 0.09, radius: 0.54, scaleX: 1.30, scaleY: 0.72, degrees: 4, color: (0.10, 0.24, 0.49), alpha: 0.46),
-        Blob(x: 0.06, y: 0.79, radius: 0.38, scaleX: 1.16, scaleY: 0.90, degrees: 18, color: (0.76, 0.33, 0.18), alpha: 0.44),
-        Blob(x: 0.57, y: 0.57, radius: 0.32, scaleX: 0.90, scaleY: 1.12, degrees: 22, color: (0.64, 0.86, 0.75), alpha: 0.28),
-        Blob(x: 0.70, y: 0.18, radius: 0.34, scaleX: 1.55, scaleY: 0.45, degrees: -18, color: (0.92, 0.55, 0.28), alpha: 0.36),
-        Blob(x: 0.22, y: 0.62, radius: 0.38, scaleX: 1.60, scaleY: 0.42, degrees: 32, color: (0.26, 0.70, 0.70), alpha: 0.30),
-    ]
-
-    private static let dust: [Blob] = [
-        Blob(x: 0.27, y: 0.52, radius: 0.52, scaleX: 0.62, scaleY: 1.55, degrees: -38, color: (0.01, 0.02, 0.03), alpha: 0.88),
-        Blob(x: 0.51, y: 0.42, radius: 0.56, scaleX: 0.58, scaleY: 1.48, degrees: 24, color: (0.01, 0.02, 0.03), alpha: 0.86),
-        Blob(x: 0.73, y: 0.61, radius: 0.46, scaleX: 0.68, scaleY: 1.52, degrees: -16, color: (0.01, 0.02, 0.03), alpha: 0.82),
-        Blob(x: 0.92, y: 0.26, radius: 0.38, scaleX: 0.64, scaleY: 1.40, degrees: -42, color: (0.01, 0.02, 0.03), alpha: 0.74),
-        Blob(x: 0.08, y: 0.18, radius: 0.36, scaleX: 0.70, scaleY: 1.35, degrees: 34, color: (0.01, 0.02, 0.03), alpha: 0.68),
-    ]
-
-    private static let highlights: [Blob] = [
-        Blob(x: 0.22, y: 0.40, radius: 0.26, scaleX: 1.12, scaleY: 0.82, degrees: -22, color: (0.34, 0.82, 0.88), alpha: 0.54),
-        Blob(x: 0.67, y: 0.32, radius: 0.24, scaleX: 1.22, scaleY: 0.76, degrees: 18, color: (1.00, 0.62, 0.30), alpha: 0.58),
-        Blob(x: 0.81, y: 0.67, radius: 0.22, scaleX: 1.00, scaleY: 1.12, degrees: -10, color: (1.00, 0.88, 0.62), alpha: 0.46),
-        Blob(x: 0.42, y: 0.65, radius: 0.24, scaleX: 1.36, scaleY: 0.60, degrees: 26, color: (0.58, 0.92, 0.72), alpha: 0.34),
-        Blob(x: 0.10, y: 0.72, radius: 0.20, scaleX: 1.18, scaleY: 0.78, degrees: 12, color: (0.96, 0.46, 0.24), alpha: 0.40),
-    ]
-
-    private static func make() -> CGImage? {
-        let w = 900, h = 600
-        let space = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
-        guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
-                                  space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-        ctx.clear(CGRect(x: 0, y: 0, width: w, height: h))
-        for blob in lit { draw(blob, in: ctx, width: w, height: h, blend: .plusLighter) }
-        for blob in dust { draw(blob, in: ctx, width: w, height: h, blend: .normal) }
-        for blob in highlights { draw(blob, in: ctx, width: w, height: h, blend: .plusLighter) }
-        return ctx.makeImage()
-    }
-
-    private static func draw(_ blob: Blob, in ctx: CGContext, width: Int, height: Int, blend: CGBlendMode) {
-        let r = blob.color.0, g = blob.color.1, b = blob.color.2, a = blob.alpha
-        let colors = [
-            CGColor(srgbRed: r, green: g, blue: b, alpha: a),
-            CGColor(srgbRed: r, green: g, blue: b, alpha: a * 0.66),
-            CGColor(srgbRed: r, green: g, blue: b, alpha: a * 0.24),
-            CGColor(srgbRed: r, green: g, blue: b, alpha: 0),
-        ]
-        guard let gradient = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
-                                        colors: colors as CFArray, locations: [0, 0.34, 0.70, 1]) else { return }
-        let cx = blob.x * Double(width)
-        let cy = (1 - blob.y) * Double(height)
-        let radius = blob.radius * Double(height)
-        ctx.saveGState()
-        ctx.setBlendMode(blend)
-        ctx.translateBy(x: cx, y: cy)
-        ctx.rotate(by: blob.degrees * .pi / 180)
-        ctx.scaleBy(x: blob.scaleX, y: blob.scaleY)
-        ctx.drawRadialGradient(gradient, startCenter: .zero, startRadius: 0, endCenter: .zero, endRadius: radius, options: [])
-        ctx.restoreGState()
-    }
+    static let space = splashColor(0x08090B)
 }
 
 private struct SplashStar {
@@ -115,7 +31,7 @@ private enum SplashStars {
     }()
 }
 
-/// Full-bleed cosmic backdrop: deep space, the lifted slate finish, nebula and stars.
+/// Full-bleed backdrop: deep neutral dark and the twinkling white starfield only.
 struct SplashBackdropView: View {
     let look: SplashLook
 
@@ -125,49 +41,8 @@ struct SplashBackdropView: View {
     }
 
     private func draw(_ context: inout GraphicsContext, size: CGSize) {
-        let w = size.width, h = size.height
         let rect = CGRect(origin: .zero, size: size)
         context.fill(Path(rect), with: .color(SplashPalette.space))
-
-        if look.backdropLift > 0.001 {
-            context.drawLayer { layer in
-                layer.opacity = look.backdropLift
-                let center = CGPoint(x: w * 0.5, y: h * 0.45)
-                let radius = max(w, h) * 0.85
-                let gradient = Gradient(stops: [
-                    .init(color: SplashPalette.slate, location: 0),
-                    .init(color: SplashPalette.slateDeep, location: 0.62),
-                    .init(color: SplashPalette.space, location: 1),
-                ])
-                layer.fill(Path(rect), with: .radialGradient(gradient, center: center, startRadius: 0, endRadius: radius))
-            }
-        }
-
-        if look.nebulaOpacity > 0.001, let texture = SplashNebulaTexture.image {
-            context.drawLayer { layer in
-                layer.opacity = look.nebulaOpacity
-                let d = look.nebulaDrift
-                let texW: CGFloat = 900, texH: CGFloat = 600
-                let cover = max(w / texW, h / texH) * 1.12
-                let scale = cover * (1.0 + 0.20 * d)
-                let center = CGPoint(x: w * (0.5 + 0.028 * (d - 0.5) + 0.012 * sin(d * 3.0)),
-                                     y: h * (0.48 - 0.030 * (d - 0.5) + 0.020 * sin(d * 2.3 + 1.1)))
-                layer.translateBy(x: center.x, y: center.y)
-                layer.rotate(by: .radians((d - 0.5) * 0.15))
-                layer.scaleBy(x: scale, y: scale)
-                layer.draw(Image(decorative: texture, scale: 1),
-                           in: CGRect(x: -texW / 2, y: -texH / 2, width: texW, height: texH))
-            }
-        }
-
-        // Soft top and bottom scrims keep the hint and controls readable over the nebula.
-        let topScrim = Gradient(colors: [Color.black.opacity(0.46), Color.black.opacity(0)])
-        context.fill(Path(CGRect(x: 0, y: 0, width: w, height: h * 0.15)),
-                     with: .linearGradient(topScrim, startPoint: .zero, endPoint: CGPoint(x: 0, y: h * 0.15)))
-        let bottomScrim = Gradient(colors: [Color.black.opacity(0), Color.black.opacity(0.42)])
-        context.fill(Path(CGRect(x: 0, y: h * 0.78, width: w, height: h * 0.22)),
-                     with: .linearGradient(bottomScrim, startPoint: CGPoint(x: 0, y: h * 0.78), endPoint: CGPoint(x: 0, y: h)))
-
         drawStars(&context, size: size)
     }
 
@@ -218,7 +93,7 @@ enum SplashLuffy {
 
 /// Luffy as the arrival mark: nearest-neighbour pixel art on whole 32 pt
 /// multiples (so Retina stays crisp), scaling up in integer steps and
-/// floating into the lockup slot beside a warm cosmic halo.
+/// floating into the lockup slot over the starfield.
 struct SplashLuffyMark: View {
     let reveal: Double
     let progress: Double
@@ -228,29 +103,15 @@ struct SplashLuffyMark: View {
     let scale: Int
 
     var body: some View {
-        let finalSide = CGFloat(max(scale, 1)) * SplashLuffy.nativeSide
-        let firstStep = max(1, max(scale, 1) / 2)
+        let safeScale = max(scale, 1)
+        let finalSide = CGFloat(safeScale) * SplashLuffy.nativeSide
+        let firstStep = max(1, safeScale / 2)
         let flight = min(max(progress, 0), 1)
-        let step = firstStep + Int((Double(max(scale, 1) - firstStep) * flight).rounded())
-        let side = CGFloat(min(max(step, firstStep), max(scale, 1))) * SplashLuffy.nativeSide
+        let step = firstStep + Int((Double(safeScale - firstStep) * flight).rounded())
+        let side = CGFloat(min(max(step, firstStep), safeScale)) * SplashLuffy.nativeSide
         let appear = min(max(reveal, 0), 1)
         let frame = SplashLuffy.frameIndex(at: time, reduceMotion: reduceMotion, isFinal: isFinal)
-        ZStack {
-            Circle()
-                .fill(
-                    RadialGradient(
-                        gradient: Gradient(stops: [
-                            .init(color: SplashPalette.gold.opacity(0.32), location: 0),
-                            .init(color: SplashPalette.copper.opacity(0.16), location: 0.44),
-                            .init(color: SplashPalette.sage.opacity(0.06), location: 0.78),
-                            .init(color: .clear, location: 1),
-                        ]),
-                        center: .center,
-                        startRadius: 0,
-                        endRadius: side * 0.62
-                    )
-                )
-                .frame(width: side * 1.55, height: side * 1.55)
+        Group {
             if let image = SplashLuffy.image(frame: frame) {
                 Image(decorative: image, scale: 1)
                     .interpolation(.none)

@@ -106,11 +106,11 @@ enum LaunchSplashRender {
     }
 
     static let shots: [Shot] = [
-        Shot(name: "01-nebula", size: CGSize(width: 1040, height: 640), time: 1.35),
-        Shot(name: "02-nebula-fade", size: CGSize(width: 1040, height: 640), time: 2.95),
-        Shot(name: "03-blackout", size: CGSize(width: 1040, height: 640), time: 3.42),
-        Shot(name: "04-luffy-arrival", size: CGSize(width: 1040, height: 640), time: 3.74),
-        Shot(name: "05-luffy-midflight", size: CGSize(width: 1040, height: 640), time: 3.95),
+        Shot(name: "01-stars-in", size: CGSize(width: 1040, height: 640), time: 0.35),
+        Shot(name: "02-stars", size: CGSize(width: 1040, height: 640), time: 1.10),
+        Shot(name: "03-luffy-arrival", size: CGSize(width: 1040, height: 640), time: 1.55),
+        Shot(name: "04-luffy-midflight", size: CGSize(width: 1040, height: 640), time: 1.72),
+        Shot(name: "05-wordmark-in", size: CGSize(width: 1040, height: 640), time: 2.72),
         Shot(name: "06-final", size: CGSize(width: 1040, height: 640), time: 6.3),
         Shot(name: "07-reduced-motion", size: CGSize(width: 1040, height: 640), reduceMotion: true),
         Shot(name: "08-final-small", size: CGSize(width: 720, height: 460), time: 6.3),

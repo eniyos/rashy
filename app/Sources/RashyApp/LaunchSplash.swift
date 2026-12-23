@@ -1,54 +1,44 @@
 import Combine
 import Foundation
 
-/// The beats of the Rashy launch splash, tuned shorter than the 13.5 s
-/// reference so a desktop launch never drags. All values are seconds.
+/// The beats of the Rashy launch splash: a dark starry sky fades in, Luffy
+/// arrives, then the wordmark and tagline settle. All values are seconds.
 struct SplashTimeline: Equatable, Sendable {
-    var nebulaInEnd: Double = 0.55
-    var nebulaFadeStart: Double = 2.55
-    var nebulaFadeEnd: Double = 3.25
-    var logoStart: Double = 3.55
-    var logoRevealEnd: Double = 3.90
-    var logoEnd: Double = 4.45
-    var backdropLiftStart: Double = 3.98
-    var backdropLiftEnd: Double = 4.80
-    var wordmarkStart: Double = 4.45
-    var wordmarkEnd: Double = 5.05
-    var taglineStart: Double = 4.95
-    var taglineEnd: Double = 5.55
-    var controlsStart: Double = 4.80
-    var controlsEnd: Double = 5.30
-    var total: Double = 5.60
+    var starsInEnd: Double = 0.70
+    var logoStart: Double = 1.40
+    var logoRevealEnd: Double = 1.75
+    var logoEnd: Double = 2.40
+    var wordmarkStart: Double = 2.40
+    var wordmarkEnd: Double = 3.05
+    var taglineStart: Double = 2.95
+    var taglineEnd: Double = 3.65
+    var controlsStart: Double = 2.85
+    var controlsEnd: Double = 3.45
+    var total: Double = 4.80
 
     static let desktop = SplashTimeline()
 
     func phase(at time: Double) -> SplashPhase {
         let t = min(max(time, 0), total)
         if t >= total { return .final }
-        if t < nebulaFadeStart { return .nebula }
-        if t < nebulaFadeEnd { return .fade }
-        if t < logoStart { return .blackout }
+        if t < logoStart { return .stars }
         if t < logoEnd { return .arrival }
         return .lockup
     }
 
     /// Every value the views draw at a moment in the sequence. Reduced motion
-    /// jumps straight to the final lockup, with no nebula or rotation.
+    /// jumps straight to the final lockup: starfield, Luffy frame 0, wordmark
+    /// and tagline.
     func look(at time: Double, reduceMotion: Bool = false) -> SplashLook {
         guard !reduceMotion else { return finalLook() }
         let t = min(max(time, 0), total)
         if t >= total { return finalLook(time: t) }
-        let fade = ramp(t, nebulaFadeStart, nebulaFadeEnd)
-        let lift = ramp(t, backdropLiftStart, backdropLiftEnd)
         let logoLinear = clamp((t - logoStart) / (logoEnd - logoStart))
         let logoFlight = easeOut(logoLinear)
         return SplashLook(
             time: t,
             phase: phase(at: t),
-            starOpacity: 1 - 0.55 * fade * (1 - lift),
-            nebulaOpacity: min(ramp(t, 0, nebulaInEnd), 1 - fade),
-            nebulaDrift: clamp(t / nebulaFadeEnd),
-            backdropLift: lift,
+            starOpacity: ramp(t, 0, starsInEnd),
             logoProgress: logoFlight,
             logoReveal: ramp(t, logoStart, logoRevealEnd),
             wordmark: ramp(t, wordmarkStart, wordmarkEnd),
@@ -63,9 +53,6 @@ struct SplashTimeline: Equatable, Sendable {
             time: time,
             phase: .final,
             starOpacity: 1,
-            nebulaOpacity: 0,
-            nebulaDrift: 1,
-            backdropLift: 1,
             logoProgress: 1,
             logoReveal: 1,
             wordmark: 1,
@@ -90,7 +77,7 @@ struct SplashTimeline: Equatable, Sendable {
 }
 
 enum SplashPhase: String, CaseIterable, Sendable {
-    case nebula, fade, blackout, arrival, lockup, final
+    case stars, arrival, lockup, final
 }
 
 /// Normalised drawing values at one instant of the splash.
@@ -98,9 +85,6 @@ struct SplashLook: Equatable, Sendable {
     var time: Double
     var phase: SplashPhase
     var starOpacity: Double
-    var nebulaOpacity: Double
-    var nebulaDrift: Double
-    var backdropLift: Double
     var logoProgress: Double
     var logoReveal: Double
     var wordmark: Double
