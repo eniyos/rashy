@@ -5,8 +5,9 @@ import RashyClient
 import RashyCore
 import SwiftUI
 
-// Rashy: menu-bar app. The Drop lives on screen; this shell is the quiet
-// utility around it (popover, onboarding, settings, history).
+// Rashy: a regular macOS app (Dock icon and Cmd+Tab) with a menu-bar status
+// item. The Drop lives on screen; this shell is the quiet utility around it
+// (popover, onboarding, settings, history).
 //
 //   Rashy.app                      normal launch
 //   RashyApp --shot popover|onboarding|settings|settings-safety|history|companion
@@ -22,6 +23,9 @@ import SwiftUI
 //                                     and dark); needs no visible screen
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
+    /// A regular app: Rashy appears in the Dock and Cmd+Tab alongside its
+    /// menu-bar status item.
+    static let activationPolicy: NSApplication.ActivationPolicy = .regular
     let state = AppState.shared
     var statusItem: NSStatusItem?
     let popover = NSPopover()
@@ -39,7 +43,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     var updates: UpdateController?
     let updateItem = NSMenuItem(title: "Check for Updates…", action: nil, keyEquivalent: "")
 
-    /// AppKit looks up editing shortcuts in this menu even in menu-bar-only mode.
+    /// The app menu (updates, palette, Quit) and Edit; AppKit looks up the
+    /// editing shortcuts here.
     func installMenu() {
         let main = NSMenu()
         let appItem = NSMenuItem()
@@ -351,6 +356,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             : (held ? SystemShortcuts.note(talk) : nil)
     }
 
+    /// Closing the command box leaves Rashy in the Dock so its Dock icon can
+    /// reopen it; only Quit (Cmd+Q, the app menu or Dock > Quit) ends the app.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
     func applicationWillTerminate(_ n: Notification) {
         state.session?.close()
         state.cancelChatGPTSignIn?()  // a `codex login` still waiting stops with the app
@@ -626,6 +635,6 @@ if let i = argv.firstIndex(of: "--render-onboarding"), i + 1 < argv.count {
 } else {
     let delegate = AppDelegate()
     app.delegate = delegate
-    app.setActivationPolicy(.accessory)
+    app.setActivationPolicy(AppDelegate.activationPolicy)
     withExtendedLifetime(delegate) { app.run() }
 }
