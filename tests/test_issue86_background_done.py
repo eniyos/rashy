@@ -159,9 +159,9 @@ def test_done_after_open_and_quit_in_one_turn_passes():
         scripts, decider=decider, max_turns=1, app_response_timeout_s=0.05, early_done_threshold=None
     )
     brain.cfg.dry_run = False
-    brain.frontmost_app = lambda: "Rashy" if any(
-        e.kind == "key_down" and e.key == "q" for e in backend.posted
-    ) else "Google Chrome"
+    brain.frontmost_app = lambda: (
+        "Rashy" if any(e.kind == "key_down" and e.key == "q" for e in backend.posted) else "Google Chrome"
+    )
     result = asyncio.run(brain.run("open and close Google Chrome"))
     assert result.status == "done" and result.verified_p == 0.95
     assert all("is not in front" not in "\n".join(str(m.content) for m in c["messages"]) for c in provider.calls)
