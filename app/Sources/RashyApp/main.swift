@@ -21,7 +21,10 @@ import SwiftUI
 //   RashyApp --render-onboarding DIR
 //                                     every onboarding screen to PNG (ImageRenderer, light
 //                                     and dark); needs no visible screen
+//   RashyApp --render-splash DIR   key moments of the launch splash to 2x PNGs
+//   RashyApp --no-splash           normal launch without the launch splash
 
+@MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     /// A regular app: Rashy appears in the Dock and Cmd+Tab alongside its
     /// menu-bar status item.
@@ -36,6 +39,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     /// The command box as a floating window, when the menu-bar icon cannot hold the popover.
     var commandPanel: NSPanel?
     var paletteWindow: NSPanel?
+    private var splashWindow: LaunchSplashWindow?
+    private var splashModel: LaunchSplashModel?
+    private var splashFinished = true
+    private var firstModelReady = false
+    private var pendingConnect = false
     private var toastHost: AppToastHost?
     private var indicatorObserver: AnyCancellable?
     /// Built-in updates (design: src/rashy/update.py): nothing is asked until the user clicks
@@ -121,16 +129,85 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         // or without a key is offered the ChatGPT plan without opening Settings.
         // A provider the user never chose is the first model that works here
         // (ModelChoice.firstWorking); the slow checks finish before connecting.
+        beginLaunch()
+    }
+
+    /// The normal launch path: show the splash first (unless this is a shot,
+    /// render, test, automation or login-item launch), pick the first model
+    /// while it plays, then hand off to onboarding or the menu bar.
+    private func beginLaunch() {
+        let showSplash = LaunchSplashPolicy.shouldShow(arguments: argv, isLoginItem: Self.launchedAsLoginItem(),
+                                                       isTestHost: NSClassFromString("XCTestCase") != nil)
+        splashFinished = !showSplash
+        if showSplash { showSplashWindow() }
         if !state.onboarded {
             state.pickFirstModel {}
-            show("onboarding")
+            if !showSplash { show("onboarding") }
         } else {
-            state.pickFirstModel { [weak self] in
-                guard let self else { return }
-                if self.state.modelOffer != nil, self.state.chatgptSignIn == .unchecked { self.state.checkChatGPTPlan() }
-                self.state.connect()
-            }
+            state.pickFirstModel { [weak self] in self?.firstModelPicked() }
         }
+    }
+
+    private func showSplashWindow() {
+        let model = LaunchSplashModel(
+            reduceMotion: Theme.Motion.reduce,
+            onAnnounce: { message in AccessibilityNotification.Announcement(message).post() },
+            onFinish: { [weak self] outcome in self?.finishSplash(outcome) })
+        splashModel = model
+        let window = LaunchSplashWindowFactory.make(
+            model: model,
+            onClose: { [weak self] in self?.finishSplash(.skip) },
+            onKey: { [weak model] key, shift in model?.key(key, shift: shift) })
+        splashWindow = window
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    private func firstModelPicked() {
+        firstModelReady = true
+        if splashFinished {
+            connectAfterFirstModel()
+        } else {
+            pendingConnect = true
+        }
+    }
+
+    private func connectAfterFirstModel() {
+        if state.modelOffer != nil, state.chatgptSignIn == .unchecked { state.checkChatGPTPlan() }
+        state.connect()
+    }
+
+    private func finishSplash(_ outcome: SplashOutcome) {
+        guard !splashFinished else { return }
+        splashFinished = true
+        splashModel = nil
+        let window = splashWindow
+        splashWindow = nil
+        window?.delegate = nil
+        window?.close()
+        switch LaunchHandoff.destination(onboarded: state.onboarded, outcome: outcome) {
+        case .onboarding:
+            show("onboarding")
+        case .menuBar(let shouldOpen):
+            if pendingConnect || firstModelReady {
+                pendingConnect = false
+                connectAfterFirstModel()
+            }
+            if shouldOpen { openCommandBox() }
+        }
+    }
+
+    /// Login-item launches arrive as an open-application Apple event carrying
+    /// `keyAELaunchedAsLogInItem`; they stay background-only, without a splash.
+    private static func launchedAsLoginItem() -> Bool {
+        guard let event = NSAppleEventManager.shared().currentAppleEvent,
+              event.eventID == AEEventID(kAEOpenApplication) else { return false }
+        if event.paramDescriptor(forKeyword: AEKeyword(keyAELaunchedAsLogInItem)) != nil { return true }
+        if let data = event.paramDescriptor(forKeyword: AEKeyword(keyAEPropData)) {
+            return data.enumCodeValue == OSType(keyAELaunchedAsLogInItem)
+                || data.typeCodeValue == OSType(keyAELaunchedAsLogInItem)
+        }
+        return false
     }
 
     /// Settings > General > Run onboarding again: a fresh flow from the welcome.
@@ -144,6 +221,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     /// Dock, Finder and Spotlight reopen the frontmost Rashy window or the command box.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if let splashWindow, splashWindow.isVisible {
+            NSApp.activate(ignoringOtherApps: true)
+            splashWindow.makeKeyAndOrderFront(nil)
+            return false
+        }
         if !state.onboarded {
             show("onboarding")
         } else if let window = sender.orderedWindows.first(where: { window in
@@ -628,12 +710,14 @@ let argv = CommandLine.arguments
 let app = NSApplication.shared
 if let i = argv.firstIndex(of: "--render-onboarding"), i + 1 < argv.count {
     exit(MainActor.assumeIsolated { OnboardingRender.run(to: argv[i + 1]) } ? 0 : 1)
+} else if let i = argv.firstIndex(of: "--render-splash"), i + 1 < argv.count {
+    exit(MainActor.assumeIsolated { LaunchSplashRender.run(to: argv[i + 1]) } ? 0 : 1)
 } else if let i = argv.firstIndex(of: "--shot"), i + 1 < argv.count {
     Shots.run(name: argv[i + 1], argv: argv)
 } else if let i = argv.firstIndex(of: "--self-test"), i + 1 < argv.count {
     SelfTest.run(outDir: argv[i + 1])
 } else {
-    let delegate = AppDelegate()
+    let delegate = MainActor.assumeIsolated { AppDelegate() }
     app.delegate = delegate
     app.setActivationPolicy(AppDelegate.activationPolicy)
     withExtendedLifetime(delegate) { app.run() }
