@@ -128,6 +128,24 @@ ELEMENTS_WAIT_S = 0.05
 # Extra output tokens on the single retry after an empty reply (a reasoning
 # model can spend the whole first budget before writing a command line).
 EMPTY_RETRY_HEADROOM = 512
+# What the planner hears after an interrupt. Only a real user takeover says
+# the user interrupted; a line the client refused or a stale plan says what
+# actually happened.
+USER_INTERRUPTED = "The user interrupted; re-check the screen before acting."
+REFUSED_INTERRUPTED = "The last line was refused and did not run; look at the new screenshot and act again."
+
+
+def interrupt_feedback(reason: str | None) -> str | None:
+    """The feedback line for an interrupt that stopped the previous turn.
+    `reason` is what `interrupt()` recorded (None when `interrupted` was set
+    without one). None means the reason already left its own feedback."""
+    if reason is None or reason.startswith("user") or reason == "escape":
+        return USER_INTERRUPTED
+    if reason == "command rejected":
+        return REFUSED_INTERRUPTED
+    if reason == "needs_replan":
+        return None  # _replan_watch already added "The screen changed unexpectedly..."
+    return f"The run was interrupted ({reason}); re-check the screen before acting."
 
 
 def _frame_has_geometry(frame: Frame) -> bool:
@@ -490,6 +508,9 @@ class Brain:
         self.timings: list[ActionTiming] = []
         self.extra_images: list[Frame] = []
         self.interrupted = asyncio.Event()
+        # Why the current interrupt was set (None: `interrupted.set()` with no
+        # reason, treated as a user takeover). Cleared with the event.
+        self.interrupt_reason: str | None = None
         # A terminal confirmation is open, and when the last one opened and
         # closed (time.monotonic): see ANSWER_KEY and _answers_prompt.
         self._answering = False
@@ -584,6 +605,10 @@ class Brain:
                 self._refocus_target = None
                 self._log("refocus", line="", result="pending_cleared", reason=reason)
         self.interrupted.set()
+        if self.interrupt_reason is None or reason.startswith("user"):
+            # Keep a real user takeover over an earlier refusal: that is what
+            # the planner must hear about.
+            self.interrupt_reason = reason
         self._log("interrupt", reason=reason)
 
     def add_utterance(self, text: str) -> None:
@@ -2402,7 +2427,9 @@ class Brain:
                 if released:
                     self.print(f"released held input: {' '.join(e.describe() for e in released)}")
                 self.interrupted.clear()
-                self.feedback.append("The user interrupted; re-check the screen before acting.")
+                reason, self.interrupt_reason = self.interrupt_reason, None
+                if (line := interrupt_feedback(reason)) is not None:
+                    self.feedback.append(line)
             if (why := await self._wait_frames()) is not None:
                 result.status, result.error = "error", f"the app stopped sending the screen: {why}"
                 self.print(f"stopped: {result.error}")

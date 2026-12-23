@@ -432,7 +432,11 @@ def test_stale_element_result_replans_on_a_newer_frame(monkeypatch):
             await send(ws, "computer.command.results", results=[dict(cmd_id=c["cmd_id"], at=1, ok=True)])
             await until(ws, "task.updated", state="done")
             # The replanned turn saw the stale_target feedback.
-            assert "stale_target" in planner.calls[1]["messages"][1].content
+            content = planner.calls[1]["messages"][1].content
+            assert "stale_target" in content
+            # A refused line is not reported to the planner as a user interrupt.
+            assert "The user interrupted" not in content
+            assert "refused" in content and "act again" in content
 
     asyncio.run(run())
 

@@ -247,6 +247,18 @@ final class AppState: ObservableObject {
     @Published var needsDisclosure = false
     /// Shows the disclosure window (set by the app delegate).
     var showDisclosure: () -> Void = {}
+    /// Closes the command box (popover or floating window) when an ask is
+    /// submitted so it does not sit over the app Rashy acts on; true when a
+    /// box was open (set by the app delegate).
+    var dismissCommandBox: () -> Bool = { false }
+    /// Opens the command box again to show an answer after an ask closed it
+    /// (set by the app delegate).
+    var reopenCommandBox: () -> Void = {}
+    /// An ask was submitted from an open command box and closed it: the next
+    /// answer or problem opens the box again once no task is running.
+    private var commandBoxDismissedForAsk = false
+    /// An answer or problem arrived while a task was still running.
+    private var answerPendingReveal = false
 
     @Published var autoStartBrain: Bool { didSet { defaults.set(autoStartBrain, forKey: "autoStartBrain") } }
     /// Settings > Startup: check GitHub for a signed newer release once a day.
@@ -1112,6 +1124,12 @@ final class AppState: ObservableObject {
             notify(CompanionNotice(short: problem.short, full: problem.full), state: .error)
             return  // the draft stays, so the request can be sent again once it is fixed
         }
+        // The box gets out of the way while Rashy acts: the floating box on a
+        // notched Mac sits over the app's own fields and would take its clicks.
+        if dismissCommandBox() {
+            commandBoxDismissedForAsk = true
+            answerPendingReveal = false
+        }
         if let session, status == .connected, disclosureAccepted {
             session.sendText(t, replay: replay)  // also resumes input after a stop
         } else {
@@ -1120,6 +1138,21 @@ final class AppState: ObservableObject {
             if status != .connecting { connect() }
         }
         draft = ""
+    }
+
+    /// The command box was shown (by the user or to reveal an answer): a later
+    /// answer does not open it again until another ask closes it.
+    func commandBoxShown() {
+        commandBoxDismissedForAsk = false
+        answerPendingReveal = false
+    }
+
+    /// A task of this session is running or queued to run.
+    private var taskInFlight: Bool {
+        let prefix = TaskBook.run(session: brainSession, task: "")
+        return tasks.contains {
+            ($0.state == "active" || $0.state == "queued") && ($0.run?.hasPrefix(prefix) ?? false)
+        }
     }
 
     // MARK: - First-run dry run
@@ -1467,6 +1500,7 @@ final class AppState: ObservableObject {
         answer = t
         answerNote = nil
         answerIsProblem = false
+        revealAnswerIfIdle()
     }
 
     /// What went wrong, in full, in the answer card ("What happened").
@@ -1476,6 +1510,21 @@ final class AppState: ObservableObject {
         answer = t
         answerNote = nil
         answerIsProblem = true
+        revealAnswerIfIdle()
+    }
+
+    /// Opens the box again for the answer only when the user submitted from it
+    /// and no task is running; a task still going waits for it to end. The box
+    /// never covers the app Rashy is acting on.
+    private func revealAnswerIfIdle() {
+        guard commandBoxDismissedForAsk, answer != nil else { return }
+        guard !taskInFlight else {
+            answerPendingReveal = true
+            return
+        }
+        commandBoxDismissedForAsk = false
+        answerPendingReveal = false
+        reopenCommandBox()
     }
 
     /// The companion says it in a few words (40 characters at most), the
@@ -1579,6 +1628,7 @@ final class AppState: ObservableObject {
         }
         HistoryStore.save(tasks, session: brainSession)
         demoProgress(t)
+        if answerPendingReveal { revealAnswerIfIdle() }
     }
 
     func commandDone(_ c: WireCommand, _ out: ExecOutcome) {
