@@ -590,7 +590,7 @@ struct SettingsView: View {
             }
             Section(header: FormHeader("Something not working?")) {
                 Button("Copy a report") {
-                    let copied = state.pasteboard.write(state.diagnosticReport())
+                    let copied = state.pasteboard.writeText(state.diagnosticReport())
                     state.toasts.show(ShToast(copied ? "Report copied" : "Could not copy the report",
                                               icon: copied ? "checkmark.circle" : "exclamationmark.circle"))
                 }.buttonStyle(ShButtonStyle(.outline))

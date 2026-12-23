@@ -445,9 +445,7 @@ struct AnswerCard: View {
                 Spacer()
                 // Plain SwiftUI taps (no AppKit buttons): the same in the panel and in offscreen renders.
                 CardButton(title: copied ? "Copied" : "Copy", symbol: copied ? "checkmark" : "doc.on.doc", help: "Copy the answer") {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(AnswerBlock.plain(text), forType: .string)
-                    copied = true
+                    copied = SystemPasteboard().write(AnswerBlock.plain(text))
                 }
                 CardButton(title: nil, symbol: "xmark", help: "Dismiss the answer (Esc)", action: onClose)
             }

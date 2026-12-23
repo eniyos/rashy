@@ -151,9 +151,35 @@ struct HistoryView: View {
         state.ask(task.title, replay: true)
     }
 
+    /// Plain-text log for History's Copy log: title and summary, notes, then
+    /// one `line<TAB>seconds` row per action (or a line saying none ran).
+    static func logText(for task: TaskRecord) -> String {
+        let title = task.title.isEmpty ? "Task" : task.title
+        let summary = "\(stateLabel(task)) · \(task.mode.capitalized) · \(task.steps.count) actions · \(String(format: "%.1f s", task.duration))"
+        var sections = ["\(title)\n\(summary)"]
+        let notes = task.notes.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        if !notes.isEmpty { sections.append(notes.joined(separator: "\n")) }
+        if task.steps.isEmpty {
+            sections.append("No actions ran.")
+        } else {
+            sections.append(task.steps.map { "\($0.line)\t\(String(format: "%.2f s", $0.totalMs / 1000))" }.joined(separator: "\n"))
+        }
+        return sections.joined(separator: "\n\n")
+    }
+
+    static func stateLabel(_ task: TaskRecord) -> String {
+        if task.landed { return "Done" }
+        switch task.state {
+        case "active": return "In progress"
+        case "stopped": return "Stopped"
+        case "failed", "error": return "Failed"
+        default: return task.state.capitalized
+        }
+    }
+
     func copyLog(_ task: TaskRecord) {
-        let log = task.steps.map { "\($0.line)\t\(String(format: "%.2f s", $0.totalMs / 1000))" }.joined(separator: "\n")
-        let copied = state.pasteboard.write(log)
+        let log = Self.logText(for: task)
+        let copied = state.pasteboard.writeText(log)
         state.toasts.show(ShToast(copied ? "Log copied" : "Could not copy the log",
                                   icon: copied ? "checkmark.circle" : "exclamationmark.circle"))
     }
@@ -164,7 +190,7 @@ struct HistoryView: View {
         case "active": return ShBadge("In progress", variant: .outline)
         case "stopped": return ShBadge("Stopped")
         case "failed", "error": return ShBadge("Failed", variant: .destructive)
-        default: return ShBadge(task.state.capitalized)
+        default: return ShBadge(Self.stateLabel(task))
         }
     }
 
