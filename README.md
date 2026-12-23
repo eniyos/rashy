@@ -36,7 +36,7 @@ You stay in charge. Every action passes a safety gate on your Mac. Sending, dele
  
 ## Highlights
  
-- **Native macOS app.** Menu-bar app with push to talk (hold `⌃Space`), an on-screen companion that shows where it is about to act, and four modes: Dry run, Background, Drive and Guide.
+- **Native macOS app.** A regular Dock and Cmd+Tab app with a menu-bar icon, push to talk (hold `⌃Space`), an on-screen companion that shows where it is about to act, and four modes: Dry run, Background, Drive and Guide.
 - **Any model.** OpenAI, Anthropic, Gemini, OpenRouter, DeepSeek, Ollama, LM Studio, vLLM, any OpenAI-compatible server, or your ChatGPT plan. No vendor SDKs, just thin HTTP clients.
 - **Fast.** Instant commands run in about 25 ms with no model call. Planner commands run line by line while the model is still writing.
 - **Private options.** Local models, on-device speech models, and Private mode (one app only). No telemetry.
@@ -85,7 +85,7 @@ The app starts its own brain. On first launch, onboarding has three steps (Agent
 4. **Choose how speech becomes text.** Cloud, or an on-device model (Parakeet, Canary or Whisper) in the Voice step. The microphone test and the talk shortcut are on the same step.
 5. **Practice run (optional).** Watch it search a practice app, or run a dry run on your own screen: Rashy plans steps, shows where it would act, and clicks nothing.
  
-Then hold `⌃Space` and speak, or click the menu-bar icon and type. (On a Mac with more than one keyboard layout the default is `⌃⇧Space`.)
+Then hold `⌃Space` and speak, or click Rashy's Dock or menu-bar icon and type. (On a Mac with more than one keyboard layout the default is `⌃⇧Space`.)
  
 > **Heads up:** permissions granted to Terminal, iTerm, Cursor or VS Code do nothing for `Rashy.app`. They must go to Rashy itself.
  
