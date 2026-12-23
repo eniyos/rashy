@@ -93,6 +93,13 @@ TARGET_NOT_IN_FRONT = "target app is not in front; nothing was typed"
 # After an approved click while a refocus is due: how long to wait for the
 # app it brings forward to read back as frontmost (_retarget).
 RETARGET_WAIT_S = 0.5
+# After a mutating line's first changed frame, wait for the screen to stay
+# quiet this long before the next turn looks (_settle), so a transient frame
+# (press highlight, transition) is not the screenshot the model acts on.
+SETTLE_QUIET_S = 0.4
+# The whole settle wait stays within this much of the dispatch, even while a
+# screen keeps changing.
+SETTLE_QUIET_TOTAL_S = 1.5
 # Apps a pending click is never typed into, without asking (lower case):
 # password, authorization and Touch ID sheets, Gatekeeper and other system
 # dialogs, notification alerts. CoreServicesUIAgent's real id is
@@ -387,6 +394,7 @@ class FrameSource(Protocol):
     def newest(self) -> Frame | None: ...
     async def wait_first(self, timeout: float = 5) -> Frame | None: ...
     async def wait_change_after(self, t: float, timeout: float, client_t: float | None = None) -> Frame | None: ...
+    async def wait_quiet_after(self, last: Frame, quiet: float, timeout: float) -> Frame: ...
     async def wait_for(self, predicate, timeout: float, poll: float | None = None) -> Frame | None: ...
 
 
@@ -2201,7 +2209,9 @@ class Brain:
 
         A client's frame can reach the brain before the action's
         acknowledgement; when the client says when it posted the input and
-        when each frame was captured, that frame counts (ring.shows_after)."""
+        when each frame was captured, that frame counts (ring.shows_after).
+        After a reaction, wait for the screen to go quiet briefly so the next
+        turn is not given a mid-transition frame."""
         no_change = False
         if self.cfg.dry_run or self._last_dispatch_t is None or self._last_mutating_cmd is None:
             return False
@@ -2210,7 +2220,16 @@ class Brain:
         left = max(0.0, self.cfg.app_response_timeout_s - (self.clock.now() - self._last_dispatch_t))
         changed = await self.ring.wait_change_after(self._last_dispatch_t, left, client_t=self._last_dispatch_client_t)
         moved = self._moved_since_mutation(self._last_posted_client_t)
-        if changed is None and not moved:
+        if changed is not None:
+            # The first changed frame can be a transient (a press highlight or
+            # the start of a transition). Let the screen go quiet briefly
+            # before the next turn takes its screenshot, within the same
+            # app-response budget from dispatch.
+            cap = min(self.cfg.app_response_timeout_s, SETTLE_QUIET_TOTAL_S)
+            quiet_left = max(0.0, cap - (self.clock.now() - self._last_dispatch_t))
+            if quiet_left > 0:
+                await self.ring.wait_quiet_after(changed, SETTLE_QUIET_S, quiet_left)
+        elif not moved:
             cmd = self._last_mutating_cmd
             if cmd.verb == "press" and "return" in cmd.args.get("keys", []):
                 no_change = True
