@@ -95,7 +95,7 @@ Then hold `⌃Space` and speak, or click Rashy's Dock or menu-bar icon and type.
 |---|---|---|
 | **Dry run** | Plans the input and shows the companion at the target. Posts nothing. | Untouched |
 | **Background** *(app default)* | Acts in the target app through Accessibility, else sends input to that app only. Another app can stay in front. | Never moves |
-| **Drive** | Uses the real mouse and keyboard, like a person. Needs "Allow Drive mode" in Settings > Safety. | Moves; touching it takes over |
+| **Drive** | Uses the real mouse and keyboard, like a person. Needs "Allow Drive mode" in Settings > Safety. | Moves; your input stops it while it acts |
 | **Guide** | Answers "how do I...?", then flies the companion to the spot, and can circle, highlight or draw. Never clicks or types. | Never moves |
  
 ### Instant commands
@@ -340,7 +340,7 @@ Rashy acts for you, stays out of your way, and can always be stopped.
  
 - **Asks before what you cannot undo.** Sending a message or email, deleting, purchases and payments, and entering credentials ask first, as do quitting an app and closing a window or tab. Settings > Safety can turn most confirmations off; quit and close always ask. Actions needing confirmation show a countdown pill with **Cancel** and **Now**, and no answer means no.
 - **Esc twice stops everything.** Within one second; held keys are released. `--live` refuses to start if it cannot listen for this.
-- **Your input wins.** In the CLI and in Drive and Dry run, moving the mouse or typing stops the agent. In Background mode you keep working elsewhere. With a gamepad or head pointer, set Settings > Safety > Pointer tolerance to **Assistive**.
+- **Your input wins while it acts.** In the CLI and in Drive and Dry run, moving the mouse, clicking or typing stops the agent while it is acting (not while it only thinks or waits). In Background mode you keep working elsewhere. With a gamepad or head pointer, set Settings > Safety > Pointer tolerance to **Assistive**.
 - **Background by default in the app.** The CLI stays dry-run unless you pass `--live` and confirm. Drive mode is its own opt-in.
 - **Passwords stay out.** Password and secure field values are never read or sent.
 - **No telemetry.** Timing logs stay local under `runs/`.

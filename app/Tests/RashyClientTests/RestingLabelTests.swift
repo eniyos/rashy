@@ -79,13 +79,13 @@ import Testing
         #expect(model.state == .idle && model.labelText.isEmpty)
     }
 
-    /// The label still ends the task on the client, whatever the companion shows.
-    @Test func restingLabelStillEndsPlanningWithTheMicrophoneClosed() {
+    /// The label no longer arms take-over by itself, whatever the companion shows.
+    @Test func restingLabelDoesNotArmTakeoverWithTheMicrophoneClosed() {
         var cfg = SessionConfig()
         cfg.mode = .dryRun
         let s = ClientSession(config: cfg, overlay: OverlayController())
         label(s, "Thinking")
-        #expect(s.acceptsTakeover)
+        #expect(!s.acceptsTakeover)
         label(s, "Listening")
         #expect(!s.acceptsTakeover)
     }
