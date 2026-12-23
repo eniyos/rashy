@@ -35,6 +35,7 @@ struct TaskRecord: Identifiable, Codable, Equatable {
     var steps: [Step] = []
     var duration: Double { (ended ?? Date()).timeIntervalSince(started) }
     var landed: Bool { state == "done" }
+    var isDryRun: Bool { mode == "dry-run" }
 }
 
 /// A request waiting for the brain. A string literal is a typed request.
@@ -67,6 +68,20 @@ enum TaskBook {
                                     mode: mode, notes: t.notes ?? []), at: 0)
         }
         tasks = retainingHistory(tasks, session: session)
+    }
+
+    /// The note to toast when a task ends stopped or failed: its newest
+    /// non-empty note, unless this update only repeats an already-terminal
+    /// task with the same notes.
+    static func stopNote(before: TaskRecord?, after: TaskRecord?) -> String? {
+        guard let after, ["stopped", "failed", "error"].contains(after.state) else { return nil }
+        func clean(_ list: [String]) -> [String] {
+            list.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        }
+        let notes = clean(after.notes)
+        guard let newest = notes.last else { return nil }
+        if let before, before.state == after.state, clean(before.notes) == notes { return nil }
+        return newest
     }
 
     /// Keep the newest 200 finished records and this session's unfinished
@@ -1620,7 +1635,12 @@ final class AppState: ObservableObject {
     // MARK: - Task bookkeeping
 
     func taskUpdated(_ t: TaskUpdated) {
+        let key = TaskBook.run(session: brainSession, task: t.task_id)
+        let before = tasks.first { $0.run == key }
         TaskBook.update(t, session: brainSession, mode: effectiveMode.rawValue, in: &tasks)
+        if let note = TaskBook.stopNote(before: before, after: tasks.first { $0.run == key }) {
+            MainActor.assumeIsolated { toasts.show(ShToast(note, icon: "exclamationmark.circle")) }
+        }
         // Task ids restart with each brain session; this set is cleared on connect.
         if MemoryPolicy.remembers(t, memoryOn: companion.memoryEnabled, firstRun: forcedMode != nil),
            rememberedTaskIDs.insert(t.task_id).inserted {

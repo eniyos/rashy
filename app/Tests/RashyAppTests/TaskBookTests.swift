@@ -76,6 +76,21 @@ private func step(_ id: String, _ line: String) -> Step {
     #expect(tasks.last?.id == "queued")
 }
 
+@Test func stopNoteIsTheNewestNoteOnlyWhenTheTaskEndsStoppedOrFailed() {
+    let active = TaskRecord(id: "1", title: "Message Amma", state: "active", started: .now, mode: "drive",
+                            notes: ["Opened SafeChat"])
+    let stopped = TaskRecord(id: "1", title: "Message Amma", state: "stopped", started: .now, mode: "drive",
+                             notes: ["Opened SafeChat", "Stopped: you used the mouse or keyboard."])
+    #expect(TaskBook.stopNote(before: active, after: stopped) == "Stopped: you used the mouse or keyboard.")
+    #expect(TaskBook.stopNote(before: stopped, after: stopped) == nil)
+    let done = TaskRecord(id: "1", title: "Message Amma", state: "done", started: .now, mode: "drive",
+                          notes: ["Sent the message"])
+    #expect(TaskBook.stopNote(before: active, after: done) == nil)
+    let silent = TaskRecord(id: "1", title: "Message Amma", state: "stopped", started: .now, mode: "drive",
+                            notes: ["  "])
+    #expect(TaskBook.stopNote(before: active, after: silent) == nil)
+}
+
 @Test func anUnfinishedRecordOfAnEarlierSessionCountsTowardTheHistoryLimit() {
     let start = Date(timeIntervalSince1970: 1000)
     // The app quit mid-task last time: that record stays "active" for good.
