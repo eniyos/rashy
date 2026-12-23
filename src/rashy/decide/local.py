@@ -225,36 +225,90 @@ def risk_level(text: str, levels: int = 5) -> float:
 
 
 _TARGET_MARKER = "\nTarget element (untrusted app text):"
+_FOCUS_KEYS = frozenset(("return", "space", "enter"))
+_LINE_BREAKS = frozenset("\n\r\x03\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029")
+_TYPE_VERB = re.compile(r"^\s*(?:type|write)\b", re.I)
+
+
+def _action_text(text: str) -> str:
+    """The proposed action, without the target, task or recent lines after it."""
+    prefix = "Proposed action: "
+    if not text.startswith(prefix):
+        return ""
+    lines = text.splitlines()
+    kept = [lines[0]]
+    for line in lines[1:]:
+        if line.startswith((_TARGET_MARKER[1:], "Task:", "Recent:")):
+            break
+        kept.append(line)
+    return "\n".join(kept)[len(prefix) :]
+
+
+def _unquote_text(rest: str) -> str:
+    s = rest.strip()
+    if len(s) >= 2 and s[0] == s[-1] and s[0] in "\"'":
+        s = s[1:-1]
+    out, i = [], 0
+    while i < len(s):
+        ch = s[i]
+        if ch == "\\" and i + 1 < len(s):
+            nxt = s[i + 1]
+            out.append({"n": "\n", "t": "\t", '"': '"', "'": "'", "\\": "\\"}.get(nxt, "\\" + nxt))
+            i += 2
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _typed_text(action: str) -> str | None:
+    if not _TYPE_VERB.match(action):
+        return None
+    m = re.match(r"^\s*(?:type|write)\b\s*(?:#\d+\b)?\s*(.*)$", action, re.I | re.S)
+    if not m:
+        return None
+    rest = m.group(1).strip()
+    if rest.startswith(":"):
+        rest = rest[1:].strip()
+    return _unquote_text(rest)
 
 
 def _focus_action(text: str) -> bool:
-    """The proposed line is Space or Return (or holding one): it presses
-    whatever has focus, so the task words still decide even when the focused
-    element is known."""
-    first = text.split("\n", 1)[0]
-    prefix = "Proposed action: "
-    if not first.startswith(prefix):
+    """The proposed action is Space, Return or Enter (or holding one), or
+    typing text that contains a line break: it presses whatever has focus,
+    so the task words still decide even when the focused element is known."""
+    action = _action_text(text)
+    if not action:
         return False
-    words = first[len(prefix) :].split()
+    first = action.splitlines()[0].strip()
+    words = first.split()
     if not words:
         return False
-    if words[0] == "press" and len(words) > 1:
-        return any(k in ("return", "space") for k in words[1].split("+"))
-    return words[0] == "hold" and len(words) > 1 and words[1] in ("return", "space")
+    verb = words[0].casefold()
+    if verb == "press" and len(words) > 1:
+        return any(k.strip().casefold() in _FOCUS_KEYS for w in words[1:] for k in w.split("+"))
+    if verb == "hold" and len(words) > 1:
+        return words[1].strip().casefold() in _FOCUS_KEYS
+    typed = _typed_text(action)
+    return typed is not None and any(ch in _LINE_BREAKS for ch in typed)
 
 
 def _risk_text(text: str) -> str:
     """The text risk scoring reads.
 
-    When the prompt names the accessibility target, the action and target
-    decide: a search field, tab or typed line in a "send a message" task is
-    not itself a send, while a target named Send/Delete/Pay still is. A pixel
-    line has no target line and keeps the full task, so a click that may land
-    on Send in a send task still asks. Space/Return keep the task too (they
-    press whatever has focus)."""
-    if _TARGET_MARKER not in text or _focus_action(text):
+    The score judges the proposed action and its target, not the task title:
+    an open, click, type or shortcut in a "send a message" task is not itself
+    a send. The Task: and Recent: lines are dropped; the target element line
+    stays, so a target named Send/Delete/Pay still scores high. Focus-key
+    presses (Return/Space/Enter, press or hold) and typing text with a line
+    break keep the task too: they press whatever has focus."""
+    if _focus_action(text):
         return text
-    kept = [line for line in text.splitlines() if not line.startswith(("Task:", "Recent:"))]
+    kept = []
+    for line in text.splitlines():
+        if line.startswith(("Task:", "Recent:")):
+            break
+        kept.append(line)
     return "\n".join(kept) or text
 
 

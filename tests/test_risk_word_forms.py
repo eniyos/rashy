@@ -305,10 +305,9 @@ def test_joiners_only_tighten():
 
 
 # ---------------------------------------------- gate level (public issue #271)
-# One fixed pixel click (it names no element, so the offline check reads the
-# task) and only the task description varies. Each case runs with no decider
-# configured and with a decider that times out; the offline check answers
-# both times.
+# The inflected risky word is put in the action itself (no target element, so
+# the offline check scores the action line): each case runs with no decider
+# configured and with a decider that times out; the offline check answers both.
 CLICK = "click 10 10"
 TIMEOUT_BACKEND = "local (decider failed: TimeoutError)"
 
@@ -318,14 +317,14 @@ def fullwidth(text: str) -> str:
     return "".join(chr(ord(c) + 0xFEE0) if c.isascii() and c.isalpha() else c for c in text)
 
 
-async def gate_verdict(task: str, decider: str):
+async def gate_verdict(task: str, decider: str, action: str | None = None):
     if decider == "none":
         gate, slow = SafetyGate(None, platform="macos"), None
     else:
         slow = FakeDecider({"risk": 0}, delay_s=5.0)
         gate = SafetyGate(slow, timeout_s=0.05, platform="macos")
     t0 = asyncio.get_running_loop().time()
-    v = await gate.check(parse_line(CLICK), None, f"Task: {task}")
+    v = await gate.check(parse_line(action or CLICK), None, f"Task: {task}")
     return v, slow, asyncio.get_running_loop().time() - t0
 
 
@@ -344,7 +343,8 @@ def check_backend(v, slow, elapsed, decider):
 @pytest.mark.parametrize("task", ["sending the email", "deleting the file", "paying the invoice"])
 def test_gate_asks_for_inflected_risky_tasks(task, spelling, decider):
     text = fullwidth(task) if spelling == "fullwidth" else task
-    v, slow, elapsed = asyncio.run(gate_verdict(text, decider))
+    word = text.split()[0]
+    v, slow, elapsed = asyncio.run(gate_verdict(task, decider, f'type "{word}"'))
     assert v.action == "confirm", (text, v)
     check_backend(v, slow, elapsed, decider)
 

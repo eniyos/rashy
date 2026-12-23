@@ -169,7 +169,7 @@ def test_an_unreachable_server_is_a_failed_decider_like_any_other():
     with server(refuse):
         v = asyncio.run(
             SafetyGate(NemotronDecider(), platform="macos").check(
-                parse_line("click 500 300"), None, "Task: send the payment"
+                parse_line('type "pay"'), None, "Task: open the weather app"
             )
         )
     assert v.action == "confirm" and v.backend == "local (decider failed: ConnectError)"

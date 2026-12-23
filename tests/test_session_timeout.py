@@ -3,7 +3,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 from rashy.config import Config
-from rashy.server.session import Session
+from rashy.server.session import DRY_RUN_NOTE, Session
 
 
 def test_session_timeout_reports_a_stopped_task_with_a_timeout_reason():
@@ -20,7 +20,7 @@ def test_session_timeout_reports_a_stopped_task_with_a_timeout_reason():
             await session.plan(SimpleNamespace(run=wait_for_model), task)
             session.emit.assert_any_await("error", code="timeout", message="Task exceeded its time limit")
             assert session.describe(session.tasks.get(task.id))["state"] == "stopped"
-            assert session.tasks.notes(task.id) == ["Task exceeded its time limit"]
+            assert session.tasks.notes(task.id) == ["Task exceeded its time limit", DRY_RUN_NOTE]
             assert session.current is None
             assert session.status == "Listening"
         finally:

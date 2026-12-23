@@ -249,6 +249,7 @@ def failure_note(result, message: str) -> str:
 
 # How long stop waits for cancelled Live tools to send their "stopped" reply.
 LIVE_TOOL_STOP_WAIT_S = 2.0
+DRY_RUN_NOTE = "Dry-run: nothing was clicked or typed."
 
 # Longest push to talk transcribed (24 kHz PCM16 in the buffer); also DeepSeek's cap.
 MAX_TALK_S = 120
@@ -289,6 +290,10 @@ class Session:
         self.current = None
         self.stopping = False
         self.stopped = set()
+        # Task ids whose current run already has its stop/dry-run finish note,
+        # so a stop running twice or a late cancellation never repeats it.
+        self._stop_noted: set[int] = set()
+        self._dry_run_noted: set[int] = set()
         # Tasks whose last run ended on a question to the user (public #1164):
         # MCP reports them as needing input, not completed.
         self.asked = set()
@@ -816,9 +821,11 @@ class Session:
                 # "stop", "arrête", "توقف" ...: stop like Esc twice, even while
                 # a task runs (a new task would only be refused as busy).
                 failure = "Heard stop. Could not stop the task."
-                await self.stop()
+                await self.stop(note="Stopped: you said stop.")
                 return
             if not self.guard_tripped():
+                if self.turn_busy():
+                    await self.stop(note="Stopped: replaced by a new request.")
                 await self.start(text, user=True)  # spoken by the user
         except MissingSTTKey as exc:
             await self.audio_error(
@@ -985,6 +992,9 @@ class Session:
                     self.request_pointer = _point(d.get("pointer"))
                     # Typed by the user, unless it is a History replay: a replayed
                     # title may be model text, so it never becomes a user task.
+                    if self.turn_busy() and d["text"].strip():
+                        # A new ask replaces the running task; its record says why.
+                        await self.stop(note="Stopped: replaced by a new request.")
                     await self.start(d["text"], user=not replay)
             case "client.state":
                 held = d.get("held", [])
@@ -1004,7 +1014,7 @@ class Session:
                 if "drive_consent" in d:
                     self.consent = self.drive_consent(d["drive_consent"])
                     if not self.consent and self.mode == "drive":
-                        await self.stop()
+                        await self.stop(note="Stopped: Drive permission was turned off.")
                         self.mode = "dry-run"
             case "computer.command.results":
                 for r in d["results"]:
@@ -1017,8 +1027,17 @@ class Session:
                 if d["confirm_id"] != getattr(self, "cmd_id", None):
                     self.resolve(d["confirm_id"], d["approved"] is True)
             case "computer.input.nack":
-                await self.stop()
-                if d.get("scope") == "escape":
+                scope = d.get("scope")
+                if scope in ("user-input", "userInput"):
+                    note = "Stopped: you used the mouse or keyboard."
+                elif scope == "escape":
+                    note = "Stopped: Esc pressed twice."
+                elif scope == "permission":
+                    note = "Stopped: the app lost a required permission."
+                else:
+                    note = "Stopped: input was interrupted."
+                await self.stop(note=note)
+                if scope == "escape":
                     await self.live_stop()  # Esc twice ends the live session too
             case "routines.set":
                 if "routines" not in self.capabilities:
@@ -1055,7 +1074,13 @@ class Session:
                 if not self.tasks.get(key):
                     raise ValueError("unknown task")
                 if self.current == key or (event["type"] == "task.activate" and self.job and not self.job.done()):
-                    await self.stop()
+                    if event["type"] == "task.activate":
+                        note = "Stopped: replaced by a new request."
+                    elif event["type"] == "task.dismiss":
+                        note = "Stopped: you closed the task."
+                    else:
+                        note = "Stopped: you marked the task finished."
+                    await self.stop(note=note)
                 if event["type"] == "task.activate":
                     # Re-activation keeps the task's origin: a model-added task stays "model".
                     await self.start(self.tasks.get(key).title, key=key, user=key in self.user_tasks)
@@ -1273,6 +1298,12 @@ class Session:
         if self.turn_busy():
             raise ValueError("busy, stop the active task first")
 
+    def note_dry_run(self, task_id):
+        """A dry-run task posted nothing: say so in its record, once per run."""
+        if self.mode == "dry-run" and task_id not in self._dry_run_noted:
+            self.tasks.note(DRY_RUN_NOTE, task_id)
+            self._dry_run_noted.add(task_id)
+
     def require_key(self, spec):
         """Raise MissingKey when `spec` needs an API key that is not set."""
         vendor = key_vendor(spec)
@@ -1327,6 +1358,8 @@ class Session:
             self.user_tasks.add(t.id)
         self.stopped.discard(t.id)
         self.asked.discard(t.id)
+        self._stop_noted.discard(t.id)
+        self._dry_run_noted.discard(t.id)
         self.current = t.id
         if not routine and user and self.private_capture and "routines" in self.capabilities and not b.cfg.guide:
             b.recording = Recording(t.title, self.target_app)
@@ -1405,6 +1438,8 @@ class Session:
         if self.stopping or self.job is not asyncio.current_task() or self.current != t.id:
             return
         self.stopped.add(t.id)
+        self.tasks.note("Stopped: the task was cancelled.", t.id)
+        self.note_dry_run(t.id)
         self.tasks.done(t.id)
         self.current = None
         with suppress(Exception):  # a disconnected client must not mask cancellation
@@ -1481,6 +1516,7 @@ class Session:
             await self.emit("error", code=acting_code(exc), message=str(exc))
         except Exception as exc:
             await self.task_crashed(t, exc)
+        self.note_dry_run(t.id)
         self.tasks.done(t.id)
         self.current = None
         await self.publish_tasks(t.id, candidate)
@@ -1522,6 +1558,8 @@ class Session:
             self.telemetry.event("task_start", task_id=t.id, mode=self.mode, instant=intent.kind)
         self.stopped.discard(t.id)
         self.asked.discard(t.id)
+        self._stop_noted.discard(t.id)
+        self._dry_run_noted.discard(t.id)
         self.current = t.id
         self.job = asyncio.create_task(self.run_instant(t, intent, decider))
         return self.describe(t)
@@ -1606,6 +1644,7 @@ class Session:
         finally:
             if self.telemetry:
                 self._log_instant(intent.kind, status, b.timings if b else ())
+        self.note_dry_run(t.id)
         self.tasks.done(t.id)
         self.current = None
         await self.publish_tasks()
@@ -1756,8 +1795,8 @@ class Session:
         """The frame guard tripped: end Live and any running task now, so no
         further model call happens in this session."""
         self.last_error = f"frame guard tripped: {self.frame_guard.tripped}"
+        await self.stop(False, note="Stopped: the screen could not be checked safely.")
         await self.live_stop()
-        await self.stop(False)
 
     @contextmanager
     def live_turn(self):
@@ -1846,9 +1885,12 @@ class Session:
         self.job = asyncio.create_task(run())
         return self.job
 
-    async def stop(self, notify=True):
+    async def stop(self, notify=True, note=None):
         self.stopping = True
         try:
+            if note and self.current is not None and self.current not in self._stop_noted:
+                self.tasks.note(note, self.current)
+                self._stop_noted.add(self.current)
             cancelled = []
             tools = []
             self.drop_audio()
@@ -1873,6 +1915,7 @@ class Session:
                 waits.append(asyncio.wait(tools, timeout=LIVE_TOOL_STOP_WAIT_S))
             await asyncio.gather(*waits)
             if self.current:
+                self.note_dry_run(self.current)
                 self.stopped.add(self.current)
                 self.tasks.done(self.current)
                 self.current = None
@@ -1896,7 +1939,7 @@ class Session:
                 self.warming.cancel()  # a half-started app-server is closed by shared_client
                 with suppress(asyncio.CancelledError):
                     await self.warming
-            await self.stop(False)
+            await self.stop(False, note="Stopped: the app closed.")
 
     async def call(self, op, **args):
         if self.local and op == "run_task":
@@ -1951,7 +1994,7 @@ class Session:
                 self.mode = args["mode"]
                 return dict(mode=self.mode)
             case "stop":
-                await self.stop()
+                await self.stop(note="Stopped: you pressed Stop.")
                 return dict(stopped=True)
             case "run_task":
                 args.pop("user", None)

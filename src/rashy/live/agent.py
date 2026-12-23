@@ -553,7 +553,7 @@ class LiveAgent:
         self.agent_text = ""
         self.trace.append({"t": round(s.clock.now(), 3), "spoken_stop": True})
         await s.emit("live.activity", who="agent", active=False, interrupted=True)
-        await s.stop()
+        await s.stop(note="Stopped: you said stop.")
 
     # ------------------------------------------------------------------- tools
     async def _tool(self, ev: LiveEvent) -> None:
@@ -785,7 +785,7 @@ class LiveAgent:
             await s.publish_tasks()
             return {"ok": True, "task_id": t.id}
         if op == "stop":
-            await s.stop()
+            await s.stop(note="Stopped: you pressed Stop.")
             return {"ok": True}
         return {"ok": True, "tasks": [s.describe(t) for t in s.tasks.recent(8)]}
 
