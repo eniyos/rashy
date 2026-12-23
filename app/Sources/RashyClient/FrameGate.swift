@@ -1,5 +1,18 @@
 import CoreGraphics
 import Foundation
+import RashyCore
+
+/// One changed frame: the coarse bounding rect `[x, y, w, h]` plus the exact
+/// grid cells that changed, so callers can check a specific target.
+public struct FrameChange: Equatable, Sendable {
+    public var rect: [Int]
+    public var mask: ChangedMask
+
+    public init(rect: [Int], mask: ChangedMask) {
+        self.rect = rect
+        self.mask = mask
+    }
+}
 
 /// Cheap change detection for screen frames: a dense 256 x 160 luma sample
 /// grid per frame (one point every ~5 px of a 1280 px frame); a frame counts
@@ -42,16 +55,28 @@ public struct FrameGate {
     /// `[x, y, w, h]` in a `width` x `height` frame. The first grid and any
     /// frame whose pixel dimensions changed report the whole frame.
     public mutating func feed(_ grid: [UInt8], width: Int, height: Int) -> [Int]? {
+        feedChange(grid, width: width, height: height)?.rect
+    }
+
+    /// Feed a grid; returns nil when unchanged, else the changed rect and the
+    /// mask of the grid cells that changed. The first grid and any frame
+    /// whose pixel dimensions changed report the whole frame.
+    public mutating func feedChange(_ grid: [UInt8], width: Int, height: Int) -> FrameChange? {
         let w = max(1, width), h = max(1, height)
+        let words = (Self.cols * Self.rows + 63) / 64
         guard let prev = last, prev.count == grid.count, lastWidth == w, lastHeight == h else {
             last = grid
             lastWidth = w
             lastHeight = h
-            return [0, 0, w, h]
+            let full = [UInt64](repeating: ~UInt64(0), count: words)
+            return FrameChange(rect: [0, 0, w, h],
+                               mask: ChangedMask(cols: Self.cols, rows: Self.rows, width: w, height: h, bits: full))
         }
+        var bits = [UInt64](repeating: 0, count: words)
         var minC = Int.max, minR = Int.max, maxC = -1, maxR = -1
         for i in 0..<grid.count where abs(Int(grid[i]) - Int(prev[i])) > threshold {
             let r = i / Self.cols, c = i % Self.cols
+            bits[i >> 6] |= 1 << UInt64(i & 63)
             minC = min(minC, c); maxC = max(maxC, c); minR = min(minR, r); maxR = max(maxR, r)
         }
         guard maxC >= 0 else { return nil }
@@ -60,7 +85,9 @@ public struct FrameGate {
         last = grid
         let cw = Double(w) / Double(Self.cols), rh = Double(h) / Double(Self.rows)
         let x = Int(Double(minC) * cw), y = Int(Double(minR) * rh)
-        return [x, y, Int(Double(maxC + 1) * cw) - x, Int(Double(maxR + 1) * rh) - y]
+        let rect = [x, y, Int(Double(maxC + 1) * cw) - x, Int(Double(maxR + 1) * rh) - y]
+        return FrameChange(rect: rect,
+                           mask: ChangedMask(cols: Self.cols, rows: Self.rows, width: w, height: h, bits: bits))
     }
 
     public mutating func reset() {

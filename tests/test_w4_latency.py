@@ -211,6 +211,36 @@ def test_an_already_interrupted_run_does_not_wait_for_user_idle():
     assert any("The user interrupted" in m.content for m in provider.calls[0]["messages"])
 
 
+def test_a_refused_line_does_not_claim_the_user_interrupted():
+    brain, provider, _, _ = make('done "ok"\n', verify_done=False, max_turns=2)
+    brain.interrupt("command rejected")
+    result = asyncio.run(brain.run("open SafeChat"))
+    assert result.status == "done"
+    text = "\n".join(m.content for m in provider.calls[0]["messages"])
+    assert "The user interrupted" not in text
+    assert "refused" in text and "act again" in text
+    assert brain.interrupt_reason is None and not brain.interrupted.is_set()
+
+
+def test_a_user_takeover_still_says_the_user_interrupted():
+    brain, provider, _, _ = make('done "ok"\n', verify_done=False, max_turns=2)
+    brain.interrupt("user key_down")
+    asyncio.run(brain.run("open SafeChat"))
+    assert any(
+        "The user interrupted; re-check the screen before acting." in m.content for m in provider.calls[0]["messages"]
+    )
+
+
+def test_a_replan_interrupt_keeps_the_replan_note_without_claiming_a_user_takeover():
+    brain, provider, _, _ = make('done "ok"\n', verify_done=False, max_turns=2)
+    brain.feedback.append("The screen changed unexpectedly; re-plan from the new screenshot.")
+    brain.interrupt("needs_replan")
+    asyncio.run(brain.run("open SafeChat"))
+    text = "\n".join(m.content for m in provider.calls[0]["messages"])
+    assert "The user interrupted" not in text
+    assert "The screen changed unexpectedly" in text
+
+
 def test_frame_geometry_gate_accepts_wire_regions():
     assert not _frame_has_geometry(Frame(b"", 1280, 831, 1.0))
     assert _frame_has_geometry(Frame(b"", 1280, 831, 1.0, display=DisplayGeometry(1, 0, 0, 1512, 982, 2.0)))

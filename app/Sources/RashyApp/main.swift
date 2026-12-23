@@ -105,6 +105,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             guard let self, self.windows["onboarding"]?.isVisible != true else { return }
             self.show("disclosure")
         }
+        state.dismissCommandBox = { [weak self] in self?.dismissCommandBox() ?? false }
+        state.reopenCommandBox = { [weak self] in self?.openCommandBox() }
 
         state.runOnboarding = { [weak self] in self?.rerunOnboarding() }
         state.shortcutsChanged = { [weak self] in self?.registerShortcuts() }
@@ -161,6 +163,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         showCommandBox()
     }
 
+    /// Close the command box (popover or floating window) so the screen is
+    /// clear while Rashy acts; true when one was open.
+    @discardableResult
+    func dismissCommandBox() -> Bool {
+        let open = popover.isShown || (commandPanel?.isVisible ?? false)
+        popover.performClose(nil)
+        commandPanel?.close()
+        return open
+    }
+
     /// The menu-bar click and the open shortcut both come here. The popover
     /// is sized for the screen of the icon before it is shown, and checked
     /// once shown: if any of it is outside that screen's visible frame
@@ -168,6 +180,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     /// window opens on that screen instead (public #1007, #854).
     func showCommandBox() {
         guard !popover.isShown else { return }
+        state.commandBoxShown()
         if let p = commandPanel, p.isVisible {  // already open, maybe because the popover did not fit
             p.makeKeyAndOrderFront(nil)
             return
@@ -246,6 +259,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     /// it opens from a menu-bar click (or the popover fallback) while
     /// another app is in front.
     func showCommandPanel(on screen: NSScreen? = nil) {
+        state.commandBoxShown()
         NSApp.activate(ignoringOtherApps: true)
         popover.performClose(nil)
         if let p = commandPanel, p.isVisible, screen == nil || p.screen == screen {
