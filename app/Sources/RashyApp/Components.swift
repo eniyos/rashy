@@ -77,7 +77,7 @@ extension InputMode {
         switch self {
         case .dryRun: return "Shows what it would do. Nothing is clicked."
         case .background: return "Acts in your apps while you keep working. Your pointer stays put."
-        case .drive: return "Uses your real mouse and keyboard. Move to take over."
+        case .drive: return "Uses your real mouse and keyboard. Your input stops it while it acts."
         case .guide: return "Explains, points and draws. You do the clicking; it never acts."
         }
     }

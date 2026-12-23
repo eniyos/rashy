@@ -131,11 +131,12 @@ public final class ClientSession {
     public private(set) var sessionID: String?
     public private(set) var busy = false
     public private(set) var stopped = false
-    private var planning = false
     private var takeoverPending = false
+    /// A take-over stops the task only while Rashy is acting (a command is
+    /// queued or running, or input is held), never while the model thinks.
     var acceptsTakeover: Bool {
         config.interruptsOnInput && !takeoverPending && !stopped &&
-            (planning || busy || !executor.held.isEmpty)
+            (busy || !executor.held.isEmpty)
     }
     var capturer: ScreenCapturer?
     var tap: UserInputTap?
@@ -903,9 +904,6 @@ public final class ClientSession {
             }
         case EventType.labelUpdated:
             if let l = try? env.payload(LabelUpdated.self) {
-                // The first response can take seconds. A confirmation
-                // is waiting for the user to click or type.
-                planning = l.label == "Thinking" || l.label == "Working"
                 if l.label == "Paused" || l.label == "Listening" {
                     takeoverPending = false
                     halt(nack: nil)
@@ -1363,8 +1361,6 @@ public final class ClientSession {
 
     /// Cancel pending work, release held input, tell the brain.
     func halt(nack scope: NackScope?) {
-        let interruptPlan = scope == .userInput && config.interruptsOnInput && planning && !takeoverPending
-        planning = false
         overlay?.model.cancelPreview()  // nothing previewed runs after a stop
         let ids = ([inFlight] + queue.map { Optional($0) }).compactMap { $0?.cmd_id }
         queue.removeAll()
@@ -1381,7 +1377,7 @@ public final class ClientSession {
             return executor.releaseAll()
         }
         guard let scope else { return }
-        if interruptPlan || !ids.isEmpty || scope == .escape || !released.isEmpty {
+        if !ids.isEmpty || scope == .escape || !released.isEmpty {
             if scope == .userInput { takeoverPending = true }
             send(EventType.inputNack, InputNack(scope: scope, cmdIDs: ids, released: released))
             events.log("nack \(scope.rawValue) cmds=\(ids) released=\(released)")
