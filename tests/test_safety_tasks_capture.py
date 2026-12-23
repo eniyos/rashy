@@ -90,9 +90,10 @@ def test_only_irreversible_actions_ask():
     ):
         assert run(gate.check(parse_line(line))).action == "allow", line
     local = SafetyGate(None, platform="macos")  # offline heuristic
-    # Pixel lines say nothing about their target, so the offline check reads
-    # the task: in a send task they ask, in a neutral task they run.
-    for line in ('type "hello there"', "click 10 10", "press return"):
+    # The offline check judges the action, not the task: a pixel click in a
+    # "send ..." task runs; Return still confirms (it may press Send).
+    assert run(local.check(parse_line("click 10 10"), None, "Task: send Bob the report")).action == "allow"
+    for line in ("press return", 'type "hello there"'):
         assert run(local.check(parse_line(line), None, "Task: send Bob the report")).action == "confirm", line
     for line in ('type "hello"', "click 10 10"):
         assert run(local.check(parse_line(line), None, "Task: tidy the desktop")).action == "allow", line
@@ -526,15 +527,19 @@ def test_slow_decider_falls_back_to_local_heuristic():
     assert v.backend.startswith("local") and v.action == "confirm"
 
 
-def test_timed_out_decider_still_asks_for_a_pixel_click_in_a_send_task():
-    # The decider never answers in time; a pixel click could be the Send
-    # button, so the offline check reads the task and asks.
+def test_timed_out_decider_does_not_inherit_risk_words_from_the_task():
+    # The decider never answers in time; the offline check judges the action,
+    # not the task title: a plain pixel click in a send task runs.
     gate = SafetyGate(FakeDecider({"risk": 0}, delay_s=0.5), timeout_s=0.05, platform="macos")
     v = run(gate.check(parse_line("click 500 300"), None, "Task: send the email to Bob"))
-    assert v.backend.startswith("local") and v.action == "confirm"
+    assert v.backend.startswith("local") and v.action == "allow"
     gate = SafetyGate(FakeDecider({"risk": 0}, delay_s=0.5), timeout_s=0.05, platform="macos")
     v = run(gate.check(parse_line("click 500 300"), None, "Task: open the weather app"))
     assert v.backend.startswith("local") and v.action == "allow"
+    # A risky action itself still asks.
+    gate = SafetyGate(FakeDecider({"risk": 0}, delay_s=0.5), timeout_s=0.05, platform="macos")
+    v = run(gate.check(parse_line('type "send the payment now"'), None, "Task: open the weather app"))
+    assert v.backend.startswith("local") and v.action == "confirm"
 
 
 def test_live_confirmation_callback():

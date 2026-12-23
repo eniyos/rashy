@@ -9,7 +9,7 @@ import pytest
 
 from rashy.brain import RunResult
 from rashy.config import Config
-from rashy.server.session import Session, failure_message
+from rashy.server.session import DRY_RUN_NOTE, Session, failure_message
 
 
 def finish(result=None, raises=None, monkeypatch=None):
@@ -41,7 +41,7 @@ def test_model_error_reaches_the_user_history_and_log(monkeypatch, capsys):
     errors, notes, state = finish(result)
     message = "Task failed: HTTPStatusError: 401 Unauthorized for key [redacted]"
     assert errors == [{"code": "error", "message": message}]
-    assert notes == [message]
+    assert notes == [message, DRY_RUN_NOTE]
     assert state == "stopped"
     err = capsys.readouterr().err
     assert "401 Unauthorized" in err and fake_key not in err
@@ -67,20 +67,21 @@ def test_each_status_has_its_own_message(result, message):
     errors, notes, _ = finish(result)
     assert errors == [{"code": result.status, "message": message}]
     # An unverified run keeps the model's claim in History, marked as unverified.
-    assert notes == (["Not verified: opened Mail"] if result.status == "unverified" else [message])
+    note = "Not verified: opened Mail" if result.status == "unverified" else message
+    assert notes == [note, DRY_RUN_NOTE]
 
 
 def test_unexpected_exception_is_named_not_hidden(capsys):
     errors, notes, state = finish(raises=ValueError("frame ring closed"))
     assert errors == [{"code": "task", "message": "Task failed: ValueError: frame ring closed"}]
-    assert notes == ["Task failed: ValueError: frame ring closed"]
+    assert notes == ["Task failed: ValueError: frame ring closed", DRY_RUN_NOTE]
     assert state == "stopped"
     assert "frame ring closed" in capsys.readouterr().err
 
 
 def test_done_is_not_an_error():
     errors, notes, _ = finish(RunResult("done", summary="opened Mail"))
-    assert errors == [] and notes == ["opened Mail"]
+    assert errors == [] and notes == ["opened Mail", DRY_RUN_NOTE]
 
 
 FAKE_PASS = "-".join(["synthetic", "proxy", "pass"])  # built at runtime, not a literal credential
@@ -117,7 +118,7 @@ def test_model_failure_names_the_model_not_verification(capsys):
         "Model call failed (openai:gpt-6-luna): HTTP 429 from api.openai.com: Rate limit reached (rate_limit_exceeded)"
     )
     assert errors == [{"code": "error", "message": message}]
-    assert notes == [message] and state == "stopped"
+    assert notes == [message, DRY_RUN_NOTE] and state == "stopped"
     assert f"error: {message}" in capsys.readouterr().err
 
 

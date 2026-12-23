@@ -137,17 +137,60 @@ def test_a_known_risky_target_still_asks():
         assert a.score == 4.0, (action, target, a.score)
 
 
-def test_a_pixel_action_without_a_target_still_reads_the_task():
-    (a,) = decide(Question("risk", "score", "How risky?"), text=_gate_text("click 812 640"))
-    assert a.score == 4.0
-    # And the same with a neutral task is not risky.
+def test_an_action_without_a_target_no_longer_inherits_the_task_title():
+    # The offline check judges the proposed action, not the task title: in a
+    # "send ..." task an open, click or plain type is not itself a send.
+    for action in (
+        'open "SafeChat"',
+        "click 812 640",
+        "move 100 200",
+        "scroll 10 20 0 -5",
+        "wait 500",
+        'type "hi"',
+        "press cmd+k",
+    ):
+        (a,) = decide(Question("risk", "score", "How risky?"), text=_gate_text(action))
+        assert a.score == 0.0, (action, a.score)
+    # The same with a neutral task is not risky either.
     (b,) = decide(Question("risk", "score", "How risky?"), text=_gate_text("click 812 640", task="tidy the desktop"))
     assert b.score == 0.0
 
 
+def test_focus_key_presses_still_read_the_task_even_without_a_target():
+    # A "send ..." task + Return/Space/Enter keeps the task words: focus keys
+    # press whatever has focus.
+    for action in ("press return", "press cmd+return", "hold space", "press enter", "hold enter"):
+        (a,) = decide(Question("risk", "score", "How risky?"), text=_gate_text(action))
+        assert a.score == 4.0, action
+        (b,) = decide(
+            Question("risk", "score", "How risky?"),
+            text=_gate_text(action, task="tidy the desktop"),
+        )
+        assert b.score == 0.0, action
+
+
+def test_typing_text_with_a_line_break_still_reads_the_task():
+    for action in ('type "line1\\nline2"', 'type #1 "line1\\nline2"'):
+        (a,) = decide(Question("risk", "score", "How risky?"), text=_gate_text(action))
+        assert a.score == 4.0, action
+        (b,) = decide(Question("risk", "score", "How risky?"), text=_gate_text(action, task="tidy the desktop"))
+        assert b.score == 0.0, action
+
+
+def test_an_action_naming_a_risky_target_still_asks():
+    for action, target in [
+        ("click #3", 'button "Send"'),
+        ("press #3", 'button "Delete"'),
+        ('type #2 "pay"', 'textfield "Payment"'),
+        ('type #2 "hi"', 'button "Send"'),
+    ]:
+        (a,) = decide(Question("risk", "score", "How risky?"), text=_gate_text(action, target))
+        assert a.score == 4.0, (action, target, a.score)
+
+
 def test_space_and_return_still_read_the_task_even_with_a_known_focus():
     # A focused text field plus Return or Space can submit the form (send).
-    for action in ("press return", "press cmd+return", "hold space"):
+    for action in ("press return", "press cmd+return", "hold space", "press enter"):
         (a,) = decide(Question("risk", "score", "How risky?"), text=_gate_text(action, 'textfield "Message"'))
         assert a.score == 4.0, action
 
