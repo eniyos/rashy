@@ -7,9 +7,9 @@ struct SplashTimeline: Equatable, Sendable {
     var nebulaInEnd: Double = 0.55
     var nebulaFadeStart: Double = 2.55
     var nebulaFadeEnd: Double = 3.25
-    var cometStart: Double = 3.55
-    var cometHeadEnd: Double = 3.90
-    var cometEnd: Double = 4.45
+    var logoStart: Double = 3.55
+    var logoRevealEnd: Double = 3.90
+    var logoEnd: Double = 4.45
     var backdropLiftStart: Double = 3.98
     var backdropLiftEnd: Double = 4.80
     var wordmarkStart: Double = 4.45
@@ -27,8 +27,8 @@ struct SplashTimeline: Equatable, Sendable {
         if t >= total { return .final }
         if t < nebulaFadeStart { return .nebula }
         if t < nebulaFadeEnd { return .fade }
-        if t < cometStart { return .blackout }
-        if t < cometEnd { return .comet }
+        if t < logoStart { return .blackout }
+        if t < logoEnd { return .arrival }
         return .lockup
     }
 
@@ -40,9 +40,8 @@ struct SplashTimeline: Equatable, Sendable {
         if t >= total { return finalLook(time: t) }
         let fade = ramp(t, nebulaFadeStart, nebulaFadeEnd)
         let lift = ramp(t, backdropLiftStart, backdropLiftEnd)
-        let cometLinear = clamp((t - cometStart) / (cometEnd - cometStart))
-        let comet = easeOut(cometLinear)
-        let tailStart = cometStart + 0.12
+        let logoLinear = clamp((t - logoStart) / (logoEnd - logoStart))
+        let logoFlight = easeOut(logoLinear)
         return SplashLook(
             time: t,
             phase: phase(at: t),
@@ -50,9 +49,8 @@ struct SplashTimeline: Equatable, Sendable {
             nebulaOpacity: min(ramp(t, 0, nebulaInEnd), 1 - fade),
             nebulaDrift: clamp(t / nebulaFadeEnd),
             backdropLift: lift,
-            cometProgress: comet,
-            cometHead: ramp(t, cometStart, cometHeadEnd),
-            cometTail: ramp(t, tailStart, cometEnd),
+            logoProgress: logoFlight,
+            logoReveal: ramp(t, logoStart, logoRevealEnd),
             wordmark: ramp(t, wordmarkStart, wordmarkEnd),
             tagline: ramp(t, taglineStart, taglineEnd),
             controls: ramp(t, controlsStart, controlsEnd),
@@ -68,9 +66,8 @@ struct SplashTimeline: Equatable, Sendable {
             nebulaOpacity: 0,
             nebulaDrift: 1,
             backdropLift: 1,
-            cometProgress: 1,
-            cometHead: 1,
-            cometTail: 1,
+            logoProgress: 1,
+            logoReveal: 1,
             wordmark: 1,
             tagline: 1,
             controls: 1,
@@ -93,7 +90,7 @@ struct SplashTimeline: Equatable, Sendable {
 }
 
 enum SplashPhase: String, CaseIterable, Sendable {
-    case nebula, fade, blackout, comet, lockup, final
+    case nebula, fade, blackout, arrival, lockup, final
 }
 
 /// Normalised drawing values at one instant of the splash.
@@ -104,9 +101,8 @@ struct SplashLook: Equatable, Sendable {
     var nebulaOpacity: Double
     var nebulaDrift: Double
     var backdropLift: Double
-    var cometProgress: Double
-    var cometHead: Double
-    var cometTail: Double
+    var logoProgress: Double
+    var logoReveal: Double
     var wordmark: Double
     var tagline: Double
     var controls: Double

@@ -197,131 +197,72 @@ struct SplashBackdropView: View {
     }
 }
 
-/// Rashy's comet: a white head trailing three tapered sage and copper ribbons,
-/// with small stars around it. Drawn in a 220 × 180 box so it scales cleanly.
-struct RashyCometMark: View {
-    let head: Double
-    let tail: Double
+/// The splash's logo: the user-supplied Lufy pixel sprite from the cursor
+/// pack (arms-up full-body pose, `ani1155`), drawn through the same
+/// `CursorAssets` / `CursorSprite` originals the companion uses.
+enum SplashLuffy {
+    static let character: CursorCharacter = .luffy
+    static let face: CursorFace = .thinking
+    static let nativeSide: CGFloat = 32
+
+    /// Frame 0 while the intro plays, then the companion's two-frame cycle on
+    /// the settled lockup. Reduce Motion holds frame 0.
+    static func frameIndex(at time: Double, reduceMotion: Bool, isFinal: Bool) -> Int {
+        CursorSprite.frameIndex(for: face, at: time, reduceMotion: reduceMotion || !isFinal, character: character)
+    }
+
+    static func image(frame: Int) -> CGImage? {
+        CursorAssets.cgImage(character: character, face: face, frame: frame)
+    }
+}
+
+/// Luffy as the arrival mark: nearest-neighbour pixel art on whole 32 pt
+/// multiples (so Retina stays crisp), scaling up in integer steps and
+/// floating into the lockup slot beside a warm cosmic halo.
+struct SplashLuffyMark: View {
+    let reveal: Double
+    let progress: Double
+    let time: Double
+    let reduceMotion: Bool
+    let isFinal: Bool
+    let scale: Int
 
     var body: some View {
-        Canvas { context, size in
-            guard head > 0.001 else { return }
-            let s = min(size.width / 220, size.height / 180)
-            context.translateBy(x: (size.width - 220 * s) / 2, y: (size.height - 180 * s) / 2)
-            context.scaleBy(x: s, y: s)
-            draw(&context)
+        let finalSide = CGFloat(max(scale, 1)) * SplashLuffy.nativeSide
+        let firstStep = max(1, max(scale, 1) / 2)
+        let flight = min(max(progress, 0), 1)
+        let step = firstStep + Int((Double(max(scale, 1) - firstStep) * flight).rounded())
+        let side = CGFloat(min(max(step, firstStep), max(scale, 1))) * SplashLuffy.nativeSide
+        let appear = min(max(reveal, 0), 1)
+        let frame = SplashLuffy.frameIndex(at: time, reduceMotion: reduceMotion, isFinal: isFinal)
+        ZStack {
+            Circle()
+                .fill(
+                    RadialGradient(
+                        gradient: Gradient(stops: [
+                            .init(color: SplashPalette.gold.opacity(0.32), location: 0),
+                            .init(color: SplashPalette.copper.opacity(0.16), location: 0.44),
+                            .init(color: SplashPalette.sage.opacity(0.06), location: 0.78),
+                            .init(color: .clear, location: 1),
+                        ]),
+                        center: .center,
+                        startRadius: 0,
+                        endRadius: side * 0.62
+                    )
+                )
+                .frame(width: side * 1.55, height: side * 1.55)
+            if let image = SplashLuffy.image(frame: frame) {
+                Image(decorative: image, scale: 1)
+                    .interpolation(.none)
+                    .resizable()
+                    .frame(width: side, height: side)
+            } else {
+                Color.clear.frame(width: side, height: side)
+            }
         }
+        .frame(width: finalSide, height: finalSide)
+        .opacity(appear)
         .accessibilityHidden(true)
-    }
-
-    private struct Curve {
-        let p0: CGPoint, c1: CGPoint, c2: CGPoint, p3: CGPoint
-
-        func point(_ t: Double) -> CGPoint {
-            let u = 1 - t
-            let a = u * u * u, b = 3 * u * u * t, c = 3 * u * t * t, d = t * t * t
-            return CGPoint(x: a * Double(p0.x) + b * Double(c1.x) + c * Double(c2.x) + d * Double(p3.x),
-                           y: a * Double(p0.y) + b * Double(c1.y) + c * Double(c2.y) + d * Double(p3.y))
-        }
-
-        func tangent(_ t: Double) -> CGPoint {
-            let u = 1 - t
-            let a = 3 * u * u, b = 6 * u * t, c = 3 * t * t
-            return CGPoint(x: a * Double(c1.x - p0.x) + b * Double(c2.x - c1.x) + c * Double(p3.x - c2.x),
-                           y: a * Double(c1.y - p0.y) + b * Double(c2.y - c1.y) + c * Double(p3.y - c2.y))
-        }
-    }
-
-    private func draw(_ context: inout GraphicsContext) {
-        let h = min(max(head, 0), 1)
-        let t = min(max(tail, 0), 1)
-
-        // Soft halo behind the head.
-        let headCenter = CGPoint(x: 146, y: 56)
-        let haloRadius = (58 + 20 * h)
-        let halo = Gradient(stops: [
-            .init(color: SplashPalette.sageLight.opacity(0.26 * h), location: 0),
-            .init(color: SplashPalette.sage.opacity(0.13 * h), location: 0.48),
-            .init(color: SplashPalette.sage.opacity(0), location: 1),
-        ])
-        context.fill(Path(ellipseIn: CGRect(x: headCenter.x - haloRadius, y: headCenter.y - haloRadius,
-                                            width: haloRadius * 2, height: haloRadius * 2)),
-                     with: .radialGradient(halo, center: headCenter, startRadius: 0, endRadius: haloRadius))
-
-        let copper = Curve(p0: CGPoint(x: 150, y: 74), c1: CGPoint(x: 130, y: 108),
-                           c2: CGPoint(x: 114, y: 136), p3: CGPoint(x: 96, y: 170))
-        drawRibbon(&context, curve: copper, length: t * 0.78, width: 10,
-                   from: splashColor(0xEB653F), to: splashColor(0xB8533A), opacity: 0.88)
-
-        let upper = Curve(p0: CGPoint(x: 134, y: 50), c1: CGPoint(x: 96, y: 58),
-                          c2: CGPoint(x: 58, y: 76), p3: CGPoint(x: 22, y: 104))
-        drawRibbon(&context, curve: upper, length: t * 0.90, width: 12,
-                   from: splashColor(0x8FC1BA), to: splashColor(0x4E8E97), opacity: 0.90)
-
-        let main = Curve(p0: CGPoint(x: 138, y: 68), c1: CGPoint(x: 100, y: 84),
-                         c2: CGPoint(x: 66, y: 112), p3: CGPoint(x: 30, y: 156))
-        drawRibbon(&context, curve: main, length: t, width: 21,
-                   from: splashColor(0xFFFFFF), to: SplashPalette.sage, opacity: 1)
-
-        // The head.
-        let radius = 18 * h
-        if radius > 0.05 {
-            let headRect = CGRect(x: headCenter.x - radius, y: headCenter.y - radius, width: radius * 2, height: radius * 2)
-            let headGradient = Gradient(colors: [Color.white, splashColor(0xF2F8F4)])
-            context.fill(Path(ellipseIn: headRect), with: .linearGradient(headGradient,
-                                                                         startPoint: CGPoint(x: headCenter.x - radius, y: headCenter.y - radius),
-                                                                         endPoint: CGPoint(x: headCenter.x + radius, y: headCenter.y + radius)))
-        }
-
-        // Small originals sparks around the comet.
-        drawSpark(&context, at: CGPoint(x: 180, y: 30), radius: 6.4 * h, opacity: 0.92 * h)
-        drawSpark(&context, at: CGPoint(x: 192, y: 86), radius: 4.0 * h, opacity: 0.62 * h)
-        drawSpark(&context, at: CGPoint(x: 116, y: 32), radius: 3.2 * h, opacity: 0.52 * h)
-    }
-
-    private func drawRibbon(_ context: inout GraphicsContext, curve: Curve, length: Double, width: Double,
-                            from: Color, to: Color, opacity: Double) {
-        let span = min(max(length, 0), 1)
-        guard span > 0.004 else { return }
-        let samples = 40
-        var left: [CGPoint] = [], right: [CGPoint] = []
-        left.reserveCapacity(samples + 1)
-        right.reserveCapacity(samples + 1)
-        for i in 0...samples {
-            let n = Double(i) / Double(samples)
-            let t = n * span
-            let point = curve.point(t)
-            let tangent = curve.tangent(t)
-            let mag = max(0.0001, sqrt(Double(tangent.x * tangent.x + tangent.y * tangent.y)))
-            let nx = -Double(tangent.y) / mag, ny = Double(tangent.x) / mag
-            let half = width * 0.5 * pow(max(0, 1 - t), 0.86)
-            left.append(CGPoint(x: Double(point.x) + nx * half, y: Double(point.y) + ny * half))
-            right.append(CGPoint(x: Double(point.x) - nx * half, y: Double(point.y) - ny * half))
-        }
-        var path = Path()
-        path.move(to: left[0])
-        for p in left.dropFirst() { path.addLine(to: p) }
-        for p in right.reversed() { path.addLine(to: p) }
-        path.closeSubpath()
-        let start = curve.p0, end = curve.p3
-        let gradient = Gradient(colors: [from.opacity(opacity), from.opacity(opacity * 0.94), to.opacity(opacity)])
-        context.fill(path, with: .linearGradient(gradient, startPoint: start, endPoint: end))
-    }
-
-    private func drawSpark(_ context: inout GraphicsContext, at center: CGPoint, radius: CGFloat, opacity: Double) {
-        guard radius > 0.2, opacity > 0.01 else { return }
-        let inner = radius * 0.24
-        var path = Path()
-        path.move(to: CGPoint(x: center.x, y: center.y - radius))
-        path.addLine(to: CGPoint(x: center.x + inner, y: center.y - inner))
-        path.addLine(to: CGPoint(x: center.x + radius, y: center.y))
-        path.addLine(to: CGPoint(x: center.x + inner, y: center.y + inner))
-        path.addLine(to: CGPoint(x: center.x, y: center.y + radius))
-        path.addLine(to: CGPoint(x: center.x - inner, y: center.y + inner))
-        path.addLine(to: CGPoint(x: center.x - radius, y: center.y))
-        path.addLine(to: CGPoint(x: center.x - inner, y: center.y - inner))
-        path.closeSubpath()
-        context.fill(path, with: .color(Color.white.opacity(opacity)))
     }
 }
 
@@ -330,6 +271,7 @@ struct SplashLayout {
     let compact: Bool
     let k: CGFloat
     let mark: CGSize
+    let markScale: Int
     let wordmarkSize: CGFloat
     let taglineSize: CGFloat
     let sidePadding: CGFloat
@@ -345,7 +287,10 @@ struct SplashLayout {
         compact = size.width < 820 || ratio < 1.12
         let unit = compact ? min(size.width / 680, size.height / 520) : min(size.width / 1040, size.height / 640)
         k = min(max(unit, 0.62), 1.45)
-        mark = compact ? CGSize(width: 150 * k, height: 123 * k) : CGSize(width: 216 * k, height: 177 * k)
+        let targetScale = Int(((compact ? 4.5 : 6.0) * Double(k)).rounded())
+        markScale = max(compact ? 4 : 5, targetScale)
+        let side = CGFloat(32 * markScale)
+        mark = CGSize(width: side, height: side)
         wordmarkSize = (compact ? 58 : 84) * k
         taglineSize = (compact ? 15 : 19) * k
         sidePadding = (compact ? 22 : 48) * k
@@ -427,6 +372,7 @@ struct LaunchSplashStage: View {
     let focused: SplashControl?
     let pressed: SplashControl?
     let reduceMotion: Bool
+    var spriteTime: Double? = nil
     var onContinue: () -> Void = {}
     var onSkip: () -> Void = {}
     var onPressChange: (SplashControl, Bool) -> Void = { _, _ in }
@@ -450,13 +396,13 @@ struct LaunchSplashStage: View {
     }
 
     @ViewBuilder private func lockup(layout: SplashLayout) -> some View {
-        let flight = CGFloat(look.cometProgress)
-        let mark = RashyCometMark(head: look.cometHead, tail: look.cometTail)
+        let flight = CGFloat(look.logoProgress)
+        let drift = 1 - flight
+        let mark = SplashLuffyMark(reveal: look.logoReveal, progress: look.logoProgress,
+                                   time: spriteTime ?? look.time, reduceMotion: reduceMotion,
+                                   isFinal: look.isFinal, scale: layout.markScale)
             .frame(width: layout.mark.width, height: layout.mark.height)
-            .scaleEffect(0.50 + 0.50 * flight)
-            .rotationEffect(.degrees(-48 * (1 - flight)))
-            .offset(x: 86 * layout.k * (1 - flight), y: -62 * layout.k * (1 - flight))
-            .opacity(look.cometHead <= 0.001 ? 0 : 1)
+            .offset(x: (layout.compact ? 18 : 42) * layout.k * drift, y: -30 * layout.k * drift)
 
         let words = VStack(alignment: layout.compact ? .center : .leading, spacing: 8 * layout.k) {
             Text("Rashy")
@@ -547,12 +493,19 @@ struct LaunchSplashView: View {
     var body: some View {
         GeometryReader { geo in
             let reduce = model.reduceMotion || environmentReduce
-            if reduce || model.isSettled {
-                stage(look: model.timeline.finalLook(), reduce: reduce)
+            if reduce {
+                stage(look: model.timeline.finalLook(), reduce: true, spriteTime: 0)
                     .frame(width: geo.size.width, height: geo.size.height)
+            } else if model.isSettled {
+                TimelineView(.animation(minimumInterval: 1.0 / 12, paused: false)) { context in
+                    stage(look: model.timeline.finalLook(time: model.timeline.total), reduce: false,
+                          spriteTime: max(0, context.date.timeIntervalSince(model.startedAt)))
+                        .frame(width: geo.size.width, height: geo.size.height)
+                }
             } else {
-                TimelineView(.animation(minimumInterval: 1.0 / 60, paused: model.isSettled)) { context in
-                    stage(look: model.look(at: context.date), reduce: false)
+                TimelineView(.animation(minimumInterval: 1.0 / 60, paused: false)) { context in
+                    stage(look: model.look(at: context.date), reduce: false,
+                          spriteTime: max(0, context.date.timeIntervalSince(model.startedAt)))
                         .frame(width: geo.size.width, height: geo.size.height)
                 }
             }
@@ -573,8 +526,9 @@ struct LaunchSplashView: View {
         }
     }
 
-    private func stage(look: SplashLook, reduce: Bool) -> LaunchSplashStage {
+    private func stage(look: SplashLook, reduce: Bool, spriteTime: Double? = nil) -> LaunchSplashStage {
         LaunchSplashStage(look: look, focused: model.focused, pressed: model.pressed, reduceMotion: reduce,
+                          spriteTime: spriteTime,
                           onContinue: { model.activate(.continueButton) },
                           onSkip: { model.skip() },
                           onPressChange: { control, down in

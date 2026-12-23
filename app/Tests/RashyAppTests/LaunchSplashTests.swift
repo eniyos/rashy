@@ -1,4 +1,6 @@
 import AppKit
+import CoreGraphics
+import RashyClient
 import SwiftUI
 import Testing
 @testable import RashyApp
@@ -11,15 +13,17 @@ import Testing
     #expect(timeline.phase(at: timeline.nebulaFadeStart - 0.001) == .nebula)
     #expect(timeline.phase(at: timeline.nebulaFadeStart + 0.001) == .fade)
     #expect(timeline.phase(at: timeline.nebulaFadeEnd + 0.001) == .blackout)
-    #expect(timeline.phase(at: timeline.cometStart + 0.001) == .comet)
-    #expect(timeline.phase(at: timeline.cometEnd + 0.001) == .lockup)
+    #expect(timeline.phase(at: timeline.logoStart + 0.001) == .arrival)
+    #expect(timeline.phase(at: timeline.logoEnd + 0.001) == .lockup)
     #expect(timeline.phase(at: timeline.total - 0.001) == .lockup)
     #expect(timeline.phase(at: timeline.total) == .final)
     #expect(timeline.phase(at: 100) == .final)
     // In the spirit of the 13.5 s reference, tuned so a desktop launch does not drag.
     #expect(timeline.total >= 4.0 && timeline.total <= 7.0)
     #expect(timeline.nebulaFadeStart > timeline.nebulaInEnd)
-    #expect(timeline.cometStart > timeline.nebulaFadeEnd)
+    #expect(timeline.logoStart > timeline.nebulaFadeEnd)
+    #expect(timeline.logoStart < timeline.logoRevealEnd)
+    #expect(timeline.logoRevealEnd < timeline.logoEnd)
     #expect(timeline.taglineEnd <= timeline.total)
 }
 
@@ -28,7 +32,7 @@ import Testing
     let start = timeline.look(at: 0)
     #expect(start.phase == .nebula)
     #expect(start.nebulaOpacity == 0)
-    #expect(start.cometHead == 0)
+    #expect(start.logoReveal == 0)
     #expect(start.wordmark == 0)
     #expect(start.tagline == 0)
     #expect(!start.isFinal)
@@ -36,28 +40,27 @@ import Testing
     let nebula = timeline.look(at: 1.3)
     #expect(nebula.phase == .nebula)
     #expect(nebula.nebulaOpacity > 0.99)
-    #expect(nebula.cometProgress == 0)
+    #expect(nebula.logoProgress == 0)
     #expect(nebula.backdropLift == 0)
     #expect(nebula.wordmark == 0)
     #expect(!nebula.isFinal)
 
-    let blackout = timeline.look(at: (timeline.nebulaFadeEnd + timeline.cometStart) / 2)
+    let blackout = timeline.look(at: (timeline.nebulaFadeEnd + timeline.logoStart) / 2)
     #expect(blackout.phase == .blackout)
     #expect(blackout.nebulaOpacity < 0.001)
-    #expect(blackout.cometHead == 0)
+    #expect(blackout.logoReveal == 0)
     #expect(blackout.backdropLift < 0.001)
     #expect(blackout.starOpacity < 0.6)
 
-    let ignite = timeline.look(at: timeline.cometStart + 0.12)
-    #expect(ignite.phase == .comet)
-    #expect(ignite.cometHead > 0 && ignite.cometHead < 1)
-    #expect(ignite.cometTail == 0)
+    let arrival = timeline.look(at: timeline.logoStart + 0.12)
+    #expect(arrival.phase == .arrival)
+    #expect(arrival.logoReveal > 0 && arrival.logoReveal < 1)
+    #expect(arrival.logoProgress > 0 && arrival.logoProgress < 1)
 
-    let flight = timeline.look(at: (timeline.cometStart + timeline.cometEnd) / 2)
-    #expect(flight.phase == .comet)
-    #expect(flight.cometHead == 1)
-    #expect(flight.cometProgress > 0 && flight.cometProgress < 1)
-    #expect(flight.cometTail > 0 && flight.cometTail < 1)
+    let flight = timeline.look(at: (timeline.logoStart + timeline.logoEnd) / 2)
+    #expect(flight.phase == .arrival)
+    #expect(flight.logoReveal == 1)
+    #expect(flight.logoProgress > 0 && flight.logoProgress < 1)
     #expect(flight.wordmark == 0)
 
     let final = timeline.look(at: timeline.total)
@@ -66,21 +69,23 @@ import Testing
     #expect(final == timeline.finalLook(time: timeline.total))
     #expect(final.nebulaOpacity == 0)
     #expect(final.backdropLift == 1)
-    #expect(final.cometProgress == 1 && final.cometHead == 1 && final.cometTail == 1)
+    #expect(final.logoProgress == 1 && final.logoReveal == 1)
     #expect(final.wordmark == 1 && final.tagline == 1 && final.controls == 1)
 
-    var lastWordmark = -1.0, lastTagline = -1.0, lastControls = -1.0, lastComet = -1.0
+    var lastWordmark = -1.0, lastTagline = -1.0, lastControls = -1.0, lastLogo = -1.0, lastReveal = -1.0
     for i in 0...120 {
         let look = timeline.look(at: Double(i) * 0.05)
         #expect(look.wordmark >= lastWordmark)
         #expect(look.tagline >= lastTagline)
         #expect(look.controls >= lastControls)
-        #expect(look.cometProgress >= lastComet)
+        #expect(look.logoProgress >= lastLogo)
+        #expect(look.logoReveal >= lastReveal)
         #expect(look.wordmark <= 1 && look.tagline <= 1 && look.controls <= 1)
         lastWordmark = look.wordmark
         lastTagline = look.tagline
         lastControls = look.controls
-        lastComet = look.cometProgress
+        lastLogo = look.logoProgress
+        lastReveal = look.logoReveal
     }
 }
 
@@ -91,9 +96,57 @@ import Testing
     #expect(timeline.look(at: 1.4, reduceMotion: true) == final)
     #expect(timeline.look(at: 3.7, reduceMotion: true) == final)
     #expect(timeline.look(at: timeline.total, reduceMotion: true) == final)
+    #expect(final.isFinal)
     #expect(final.nebulaOpacity == 0)
-    #expect(final.cometProgress == 1)
+    #expect(final.logoProgress == 1 && final.logoReveal == 1)
     #expect(final.wordmark == 1 && final.tagline == 1 && final.controls == 1)
+    // Reduced motion lands on the final lockup with Luffy's first frame at once.
+    #expect(SplashLuffy.frameIndex(at: 0, reduceMotion: true, isFinal: final.isFinal) == 0)
+    #expect(SplashLuffy.frameIndex(at: final.time, reduceMotion: true, isFinal: final.isFinal) == 0)
+}
+
+// MARK: - Luffy logo sprite
+
+@Test func splashLogoIsTheBundledLuffySprite() throws {
+    #expect(SplashLuffy.character == .luffy)
+    #expect(SplashLuffy.face == .thinking)
+    #expect(SplashLuffy.nativeSide == 32)
+    #expect(CursorSprite.resourceName(character: .luffy, face: .thinking, frame: 0) == "cursor-1155-0")
+    #expect(CursorSprite.resourceName(character: .luffy, face: .thinking, frame: 1) == "cursor-1155-1")
+
+    for frame in 0..<CursorSprite.frameCount {
+        let mark = try #require(SplashLuffy.image(frame: frame), "splash is missing Luffy frame \(frame)")
+        let source = try #require(CursorAssets.cgImage(character: .luffy, face: .thinking, frame: frame))
+        #expect(mark.width == 32 && mark.height == 32)
+        // Pixel-for-pixel the decoded supplied cursor, not a redrawn or recoloured mark.
+        let markPixels = try splashRGBA(mark)
+        let sourcePixels = try splashRGBA(source)
+        #expect(markPixels == sourcePixels)
+    }
+
+    let firstFrame = try #require(SplashLuffy.image(frame: 0))
+    let secondFrame = try #require(SplashLuffy.image(frame: 1))
+    let first = try splashRGBA(firstFrame)
+    let second = try splashRGBA(secondFrame)
+    #expect(first != second, "the two Luffy frames should animate")
+    // Bottom-right corner is transparent; the thinking pose's feet hotspot (15, 25) is its opaque gold pixel.
+    #expect(first[(31 * 32 + 31) * 4 + 3] == 0)
+    let hotspot = (25 * 32 + 15) * 4
+    #expect(Array(first[hotspot..<hotspot + 4]) == [255, 212, 142, 255])
+}
+
+@Test func splashLuffyHoldsFrameZeroThenCyclesOnTheSettledLockup() {
+    // The intro shows frame 0 while Luffy arrives and the lockup settles.
+    #expect(SplashLuffy.frameIndex(at: 3.56, reduceMotion: false, isFinal: false) == 0)
+    #expect(SplashLuffy.frameIndex(at: 5.59, reduceMotion: false, isFinal: false) == 0)
+    // Once final, the two-frame companion animation cycles at its thinking rate.
+    let step = CursorSprite.frameDuration(for: CursorFace.thinking, character: .luffy)
+    #expect(SplashLuffy.frameIndex(at: 5.6, reduceMotion: false, isFinal: true) == 0)
+    #expect(SplashLuffy.frameIndex(at: 5.6 + step, reduceMotion: false, isFinal: true) == 1)
+    #expect(SplashLuffy.frameIndex(at: 5.6 + 2 * step, reduceMotion: false, isFinal: true) == 0)
+    // Reduce Motion holds frame 0 on the final lockup regardless of the clock.
+    #expect(SplashLuffy.frameIndex(at: 5.6 + step, reduceMotion: true, isFinal: true) == 0)
+    #expect(SplashLuffy.frameIndex(at: 99, reduceMotion: true, isFinal: true) == 0)
 }
 
 // MARK: - State machine and input
@@ -325,11 +378,26 @@ import Testing
 
     let wide = SplashLayout(size: defaultSize)
     #expect(!wide.compact)
-    #expect(wide.mark.width > wide.mark.height)
+    // The Luffy mark is square and scaled on whole multiples of its 32 px art.
+    #expect(wide.mark.width == wide.mark.height)
+    #expect(wide.markScale == 6)
+    #expect(wide.mark.width == CGFloat(32 * wide.markScale))
+    #expect(wide.mark.width.truncatingRemainder(dividingBy: 32) == 0)
     let small = SplashLayout(size: CGSize(width: 720, height: 460))
     #expect(small.compact)
+    #expect(small.mark.width == small.mark.height)
+    #expect(small.markScale == 4)
+    #expect(small.mark.width == CGFloat(32 * small.markScale))
+    #expect(small.mark.width < wide.mark.width)
+    let large = SplashLayout(size: CGSize(width: 1440, height: 900))
+    #expect(!large.compact)
+    #expect(large.mark.width == large.mark.height)
+    #expect(large.mark.width == CGFloat(32 * large.markScale))
+    #expect(large.mark.width > wide.mark.width)
     let tall = SplashLayout(size: CGSize(width: 520, height: 720))
     #expect(tall.compact)
+    #expect(tall.mark.width == tall.mark.height)
+    #expect(tall.mark.width.truncatingRemainder(dividingBy: 32) == 0)
     let stackHeight = small.mark.height + small.wordmarkSize + small.taglineSize + 24 * small.k
     #expect(stackHeight < 460 - 140)
 }
@@ -407,4 +475,18 @@ import Testing
         window.sendEvent(event)
     }
     #expect(model.finished == .skip)
+}
+
+private func splashRGBA(_ image: CGImage) throws -> [UInt8] {
+    let w = image.width, h = image.height
+    var bytes = [UInt8](repeating: 0, count: w * h * 4)
+    let space = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+    let ok: Bool = bytes.withUnsafeMutableBytes { raw in
+        guard let ctx = CGContext(data: raw.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                  space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        return true
+    }
+    try #require(ok)
+    return bytes
 }
