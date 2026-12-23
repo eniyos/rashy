@@ -10,6 +10,7 @@ from contextlib import asynccontextmanager
 
 import pytest
 
+from rashy.brain.loop import REFUSED_INTERRUPTED
 from rashy.brain.prompt import build_context, system_prompt
 from rashy.commands import Command, LineParser, Rejected, describe_command, parse_line
 from rashy.config import Config
@@ -436,6 +437,7 @@ def test_stale_element_result_replans_on_a_newer_frame(monkeypatch):
             assert "stale_target" in content
             # A refused line is not reported to the planner as a user interrupt.
             assert "The user interrupted" not in content
+            assert REFUSED_INTERRUPTED in content
             assert "refused" in content and "act again" in content
 
     asyncio.run(run())

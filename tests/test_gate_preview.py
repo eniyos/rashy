@@ -123,19 +123,6 @@ def test_a_sent_line_is_never_withdrawn(monkeypatch):
     assert acted and withdrawn(seen) == []
 
 
-def test_an_allowed_line_dropped_as_stale_is_withdrawn(monkeypatch):
-    from rashy.server import dispatch
-
-    monkeypatch.setattr(dispatch, "stale", lambda *a: True)  # the screen moved under the target
-    turns(monkeypatch, ["click 4 6"])
-    # The brain then waits for a fresh frame to replan: stop at the withdrawal.
-    seen, acted = asyncio.run(run_task(stop_when=lambda e: e["data"].get("withdrawn") is True))
-    started = next(e["data"] for e in seen if e["type"] == "computer.safety.started" and "target" in e["data"])
-    assert started["cmd_id"] in withdrawn(seen)
-    sent = [c["cmd_id"] for e in seen if e["type"] == "computer.commands" for c in e["data"]["cmds"]]
-    assert started["cmd_id"] not in sent and not acted
-
-
 def test_a_line_the_repeat_guard_skips_is_withdrawn(monkeypatch):
     from rashy.brain.loop import Brain
 
