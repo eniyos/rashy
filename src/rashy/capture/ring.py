@@ -155,6 +155,30 @@ class FrameRing:
             for h in timers.values():
                 h.cancel()
 
+    async def wait_quiet_after(self, last: Frame, quiet: float, timeout: float) -> Frame:
+        """Wait until changed frames after `last` stop for `quiet` seconds.
+
+        The first changed frame after an action can be transient (a press
+        highlight or the start of a transition). Each further changed frame
+        restarts the quiet window, so the screen has settled before the next
+        turn looks. Bounded by `timeout` total; returns the newest frame."""
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + max(0.0, timeout)
+        current = last
+        while True:
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                break
+            captured = current.meta.get("captured")
+            client_t = None
+            if isinstance(captured, (int, float)) and not isinstance(captured, bool):
+                client_t = captured + 1e-6
+            nxt = await self.wait_change_after(current.t + 1e-6, min(quiet, remaining), client_t=client_t)
+            if nxt is None:
+                break
+            current = nxt
+        return self.newest() or current
+
 
 def shows_after(f: Frame, t: float, client_t: float | None) -> bool:
     captured = f.meta.get("captured")
