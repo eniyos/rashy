@@ -517,6 +517,7 @@ def _fake_capture(monkeypatch):
     display = DisplayGeometry(1, 0, 0, 320, 200, 1.0)
     monkeypatch.setattr("rashy.capture.backends.make_backend", lambda *a, **k: Backend())
     monkeypatch.setattr("rashy.capture.displays.pick_display", lambda *a, **k: display)
+    monkeypatch.setattr("rashy.capture.displays.list_displays", lambda *a, **k: [display])
     monkeypatch.setattr("rashy.capture.displays.cursor_position", lambda: (10.0, 10.0))
 
 

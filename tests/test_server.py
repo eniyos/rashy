@@ -393,6 +393,7 @@ def test_local_observe_uses_capture_settings(monkeypatch):
         return self
 
     monkeypatch.setattr("rashy.capture.displays.pick_display", lambda _: display)
+    monkeypatch.setattr("rashy.capture.displays.list_displays", lambda: [display])
     monkeypatch.setattr("rashy.capture.backends.make_backend", lambda *_: Backend())
     monkeypatch.setattr(Capturer, "start", capture_one)
 
@@ -428,6 +429,7 @@ def test_fallback_starts_capture_and_simulates(monkeypatch, tmp_path):
     monkeypatch.setattr("rashy.mcp.load_config", lambda: Config(provider="fake", decider="fake"))
     display = DisplayGeometry(1, 0, 0, 128, 96, 1)
     monkeypatch.setattr("rashy.capture.displays.pick_display", lambda _: display)
+    monkeypatch.setattr("rashy.capture.displays.list_displays", lambda: [display])
     monkeypatch.setattr("rashy.capture.backends.make_backend", lambda *_: None)
 
     def fake_start(self):
