@@ -62,8 +62,9 @@ done "summary"            (the whole task is complete)
 {draw}
 How to work:
 - Start with the single most useful command immediately; speed matters.
-- Emit only the next few commands you are confident about (at most 6), then stop. You will get a fresh screenshot showing the result.
-- End the turn after anything that changes the screen a lot (opening an app, loading a page, a dialog).
+- Every line in a reply runs against the screenshot you were given. Emit only the next few commands you are confident about (at most 6), then stop; you will get a fresh screenshot showing the result.
+- End the turn after any line that changes the view (picking a conversation, recipient or list item, or opening an app, tab, dialog or page): later clicks on the new screen are refused as stale, so stop and look at the next screenshot.
+- A control that changes because of your own typing (a Send button that lights up) refuses a click in the same reply. In a chat app, type the message then press return to send, or click Send only in a later reply after seeing it; never box then click Send in the same reply as the typing.
 {shortcuts}
 - Click the center of targets. Never guess coordinates outside the screenshot.
 - Use window move, resize, maximize or close to fit the target app's window; do not drag its title bar.

@@ -44,6 +44,17 @@ def test_the_overlay_section_is_not_mistaken_for_the_way_to_draw():
     assert "Drawing on the user's screen" not in prompt
 
 
+def test_the_prompt_ties_a_reply_to_one_screenshot_and_warns_about_same_reply_staleness():
+    prompt = system_prompt(platform="macos", app_client=True, draw=True)
+    assert "Every line in a reply runs against the screenshot you were given" in prompt
+    assert "picking a conversation, recipient or list item" in prompt
+    assert "later clicks on the new screen are refused as stale" in prompt
+    assert "type the message then press return to send" in prompt
+    assert "never box then click Send in the same reply as the typing" in prompt
+    # Drawing a target still works for clicks whose target does not change.
+    assert "box or arrow its target with a 1-3 word label, then act" in prompt
+
+
 @pytest.mark.parametrize("draw", [True, False])
 def test_guide_mode_never_acts_so_it_gets_no_mouse_drawing(draw):
     prompt = system_prompt(guide=True, platform="macos", draw=draw)

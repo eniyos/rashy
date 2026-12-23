@@ -18,7 +18,7 @@ from rashy.decide.fake import FakeDecider
 from rashy.providers.fake import FakeProvider
 from rashy.server import Hub
 from rashy.server.session import HEADER, Session
-from rashy.server.dispatch import WireGate, stale
+from rashy.server.dispatch import WireGate, WireSink, stale
 from rashy.commands import parse_line
 
 # Use a shortcut that triggers the real platform's confirmation rule.
@@ -279,6 +279,31 @@ def test_region_freshness():
     assert not stale(cmd, old, s.ring.newest(), old.t + 1)
     assert stale(cmd, old, s.ring.newest(), old.t + 2)
     s.tasks.close()
+
+
+def test_wire_sink_leaves_freshness_to_the_client():
+    async def run():
+        async with client("background") as (ws, s):
+            old = s.ring.newest()
+            await ws.send(frame(18, "red"))
+            assert await s.ring.wait_for(lambda f: f.seq == 18, 1)
+            old.t -= 2  # beyond the 1.5 s stale window
+            cmd = parse_line("click 5 5")
+            assert stale(cmd, old, s.ring.newest(), s.clock.now())
+            sink = WireSink(s)
+            posted = []
+
+            async def request(key, kind, timeout, **data):
+                posted.extend(data.get("cmds", []))
+                return {"ok": True, "at": s.clock.now()}
+
+            s.request = request
+            s.cmd_id = "c_000000000001"
+            res = await sink.execute(cmd, old)
+            assert res.error is None
+            assert [c["line"] for c in posted] == ["click 5 5"]
+
+    asyncio.run(run())
 
 
 def test_brain_rejects_browser_origins_and_bad_handshakes(monkeypatch):
