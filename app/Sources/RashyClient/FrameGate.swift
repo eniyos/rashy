@@ -61,7 +61,13 @@ public struct FrameGate {
     /// Feed a grid; returns nil when unchanged, else the changed rect and the
     /// mask of the grid cells that changed. The first grid and any frame
     /// whose pixel dimensions changed report the whole frame.
-    public mutating func feedChange(_ grid: [UInt8], width: Int, height: Int) -> FrameChange? {
+    ///
+    /// Cells inside `ignoring` (frame pixels; Rashy's own drawings) keep the
+    /// previous baseline value, so a drawing appearing, fading, moving or
+    /// disappearing never reports a change there. A real change under a
+    /// drawing is still reported once the drawing is gone and the cells are
+    /// compared with the pre-drawing baseline.
+    public mutating func feedChange(_ grid: [UInt8], width: Int, height: Int, ignoring: [CGRect] = []) -> FrameChange? {
         let w = max(1, width), h = max(1, height)
         let words = (Self.cols * Self.rows + 63) / 64
         guard let prev = last, prev.count == grid.count, lastWidth == w, lastHeight == h else {
@@ -72,9 +78,16 @@ public struct FrameGate {
             return FrameChange(rect: [0, 0, w, h],
                                mask: ChangedMask(cols: Self.cols, rows: Self.rows, width: w, height: h, bits: full))
         }
+        var effective = grid
+        if !ignoring.isEmpty {
+            let ignore = Self.ignoredCells(ignoring, width: w, height: h)
+            for i in 0..<effective.count where ignore[i >> 6] & (1 << UInt64(i & 63)) != 0 {
+                effective[i] = prev[i]
+            }
+        }
         var bits = [UInt64](repeating: 0, count: words)
         var minC = Int.max, minR = Int.max, maxC = -1, maxR = -1
-        for i in 0..<grid.count where abs(Int(grid[i]) - Int(prev[i])) > threshold {
+        for i in 0..<effective.count where abs(Int(effective[i]) - Int(prev[i])) > threshold {
             let r = i / Self.cols, c = i % Self.cols
             bits[i >> 6] |= 1 << UInt64(i & 63)
             minC = min(minC, c); maxC = max(maxC, c); minR = min(minR, r); maxR = max(maxR, r)
@@ -82,12 +95,45 @@ public struct FrameGate {
         guard maxC >= 0 else { return nil }
         // Keep the baseline until a change is reported so successive small
         // updates can accumulate instead of disappearing into heartbeats.
-        last = grid
+        last = effective
         let cw = Double(w) / Double(Self.cols), rh = Double(h) / Double(Self.rows)
         let x = Int(Double(minC) * cw), y = Int(Double(minR) * rh)
         let rect = [x, y, Int(Double(maxC + 1) * cw) - x, Int(Double(maxR + 1) * rh) - y]
         return FrameChange(rect: rect,
                            mask: ChangedMask(cols: Self.cols, rows: Self.rows, width: w, height: h, bits: bits))
+    }
+
+    /// Grid cells whose pixel rectangle touches any rect in `rects` (frame
+    /// pixels), as a bitset with the row-major layout of `ChangedMask`.
+    public static func ignoredCells(_ rects: [CGRect], width: Int, height: Int) -> [UInt64] {
+        let w = max(1, width), h = max(1, height)
+        let words = (cols * rows + 63) / 64
+        var bits = [UInt64](repeating: 0, count: words)
+        let cw = Double(w) / Double(cols), rh = Double(h) / Double(rows)
+        for raw in rects {
+            guard raw.minX.isFinite, raw.minY.isFinite, raw.width.isFinite, raw.height.isFinite else { continue }
+            let rx0 = Double(raw.minX), rx1 = Double(raw.maxX)
+            let ry0 = Double(raw.minY), ry1 = Double(raw.maxY)
+            guard rx1 >= 0, rx0 <= Double(w), ry1 >= 0, ry0 <= Double(h) else { continue }
+            let x0 = max(0, min(Double(w), rx0)), x1 = max(0, min(Double(w), rx1))
+            let y0 = max(0, min(Double(h), ry0)), y1 = max(0, min(Double(h), ry1))
+            guard x1 > x0, y1 > y0 else { continue }
+            let c0 = max(0, Int(floor(x0 / cw)) - 1), c1 = min(cols - 1, Int(floor(x1 / cw)) + 1)
+            let r0 = max(0, Int(floor(y0 / rh)) - 1), r1 = min(rows - 1, Int(floor(y1 / rh)) + 1)
+            guard c0 <= c1, r0 <= r1 else { continue }
+            for r in r0...r1 {
+                let cy0 = Int(Double(r) * rh), cy1 = Int(Double(r + 1) * rh)
+                guard y1 >= Double(cy0), y0 <= Double(cy1) else { continue }
+                for c in c0...c1 {
+                    let cx0 = Int(Double(c) * cw), cx1 = Int(Double(c + 1) * cw)
+                    if x1 >= Double(cx0), x0 <= Double(cx1) {
+                        let i = r * cols + c
+                        bits[i >> 6] |= 1 << UInt64(i & 63)
+                    }
+                }
+            }
+        }
+        return bits
     }
 
     public mutating func reset() {

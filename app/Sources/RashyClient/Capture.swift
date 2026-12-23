@@ -660,6 +660,16 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         watchdog = t
     }
 
+    /// Drawing footprint rects in frame pixels for this frame's mapping: the
+    /// cells of Rashy's own drawings that the stale check must ignore. Only
+    /// full-display capture includes the drawing layer (Private mode's app
+    /// filter never does), and only while the model may see the drawings.
+    func footprintRects(width: Int, height: Int, area: DisplayGeometry) -> [CGRect] {
+        guard options.mode == .screen, OwnWindows.drawLayer().visible else { return [] }
+        let m = Mapping(frameWidth: width, frameHeight: height, source: area)
+        return OwnWindows.drawFootprints().compactMap { m.shotRect($0) }
+    }
+
     /// One picture from the stream or a quiet-stream snapshot. `status` nil:
     /// a complete frame.
     func process(_ pb: CVPixelBuffer, status: SCFrameStatus?, displayTime: UInt64?, captured: Double?) {
@@ -680,7 +690,7 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         }
         CVPixelBufferUnlockBaseAddress(pb, .readOnly)
         guard let grid else { return }
-        let change = gate.feedChange(grid, width: w, height: h)
+        let change = gate.feedChange(grid, width: w, height: h, ignoring: footprintRects(width: w, height: h, area: area))
         if change != nil || clock.now() - lastSent >= options.heartbeat {
             // An empty rect marks a heartbeat: same picture, nothing to re-check.
             emit(pb, width: w, height: h, changed: change?.rect ?? [], mask: change?.mask, area: area, captured: captured)

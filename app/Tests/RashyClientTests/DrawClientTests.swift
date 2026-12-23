@@ -198,6 +198,48 @@ import Testing
         #expect(OwnWindows.drawLayer().visible)
     }
 
+    @Test func drawingFootprintsCoverTheDrawingAndPublishOnlyWhileVisible() throws {
+        let bounds = CGRect(x: 100, y: 50, width: 500, height: 250)
+        let box = DrawItem(spec: DrawSpec(shape: .box, text: "Send to Amma"),
+                           place: DrawPlacement(rect: CGRect(x: 150, y: 100, width: 80, height: 40)), start: 0)
+        let arrow = DrawItem(spec: DrawSpec(shape: .arrow, text: "Send to Amma"),
+                             place: DrawPlacement(rect: CGRect(x: 250, y: 100, width: 0, height: 50),
+                                                  points: [CGPoint(x: 250, y: 150), CGPoint(x: 250, y: 100)]), start: 0)
+        let card = DrawItem(spec: DrawSpec(shape: .card, text: "Note"),
+                            place: DrawPlacement(rect: .zero, anchor: CGPoint(x: 300, y: 120)), start: 0)
+        let cardFrame = CGRect(x: 320, y: 140, width: 140, height: 60)
+        let rects = DrawFootprint.rects(items: [box, arrow, card], cards: [card.id: cardFrame],
+                                        pointer: CGPoint(x: 400, y: 200), bounds: { bounds.contains($0) ? bounds : nil })
+        #expect(rects.contains { $0.contains(CGPoint(x: 150, y: 100)) })  // box corner
+        #expect(rects.contains { $0.contains(CGPoint(x: 250, y: 150)) })  // arrow tail
+        #expect(rects.contains { $0.contains(CGPoint(x: 330, y: 160)) })  // card frame
+        // The label pill drawn beside the box is covered.
+        let label = DrawMetrics.labelRect("Send to Amma", icon: nil, at: DrawMetrics.labelAnchor(for: box, bounds: bounds))
+        #expect(rects.contains { $0.contains(CGPoint(x: label.minX + 1, y: label.midY)) })
+        // The hover close button is covered too.
+        let close = DrawMetrics.closeRect(for: box)
+        #expect(rects.contains { $0.contains(CGPoint(x: close.midX, y: close.midY)) })
+        // A curved arrow's bulge (its control point) is covered, not just its endpoints.
+        let curved = DrawItem(spec: DrawSpec(shape: .arrow),
+                              place: DrawPlacement(rect: CGRect(x: 100, y: 200, width: 200, height: 0),
+                                                   points: [CGPoint(x: 100, y: 200), CGPoint(x: 300, y: 200)]), start: 0)
+        let c = DrawGeometry.arrowControl(from: CGPoint(x: 100, y: 200), to: CGPoint(x: 300, y: 200))
+        #expect(c != nil && DrawFootprint.rects(items: [curved], cards: [:], pointer: .zero,
+                                                bounds: { _ in bounds }).contains { $0.contains(c!) })
+        // The controller publishes footprints while the model can see the
+        // drawings, and clears them when they are hidden.
+        let controller = DrawOverlayController()
+        try controller.store.add(box)
+        #expect(!OwnWindows.drawFootprints().isEmpty)
+        controller.setVisibleToModel(false)
+        #expect(OwnWindows.drawFootprints().isEmpty)
+        controller.setVisibleToModel(true)
+        #expect(!OwnWindows.drawFootprints().isEmpty)
+        controller.hide()
+        #expect(OwnWindows.drawFootprints().isEmpty)
+        OwnWindows.setDrawFootprints([])
+    }
+
     @Test func theCompanionFollowsThePen() {
         let b = BuddyModel()
         let pts = [CGPoint(x: 100, y: 100), CGPoint(x: 300, y: 100)]

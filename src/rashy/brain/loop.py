@@ -545,6 +545,7 @@ class Brain:
         self._stroke_points = 0
         self._stroke_capped = False
         self._opened: str | None = None  # name of the last `open "..."` that ran
+        self._opened_seen = False  # the client reported that app frontmost since the open
         self.said: list[str] = []  # say lines, in order (guide answers, follow-up context)
         # Verbs this turn ran (refused and denied lines included): a turn of
         # only say (and note/task) lines is a question to the user.
@@ -1460,7 +1461,7 @@ class Brain:
         if refocus_error:
             res = ExecResult(cmd, error=refocus_error)
         else:
-            res = await self.executor.execute(
+            res = await self._execute_line(
                 replace(cmd, args={**cmd.args, "ax_only": True}) if verdict.fast else cmd, frame
             )
         if res.error == STOPPED_BEFORE_SEND:
@@ -1495,7 +1496,7 @@ class Brain:
             elif refocus_error := await self._still_in_front(cmd):
                 res = ExecResult(cmd, error=refocus_error)
             else:
-                res = await self.executor.execute(cmd, frame)
+                res = await self._execute_line(cmd, frame)
                 if res.error == STOPPED_BEFORE_SEND:
                     self._skip_stopped(cmd, timing, held)
                     return
@@ -1531,8 +1532,11 @@ class Brain:
             # A URL names a resource, not the browser or mail app that handles it.
             if SCHEME.match(cmd.args["text"].strip()):
                 self._opened = None
+                self._opened_seen = False
             else:
                 self._opened = res.opened_app or cmd.args["text"]
+                self._opened_seen = False
+                self._note_opened_front()
             if self.cfg.background and res.opened_kind == "app":
                 # Background never brings an app forward, so the next
                 # screenshot still shows the old app in front. Without this a
@@ -2308,15 +2312,48 @@ class Brain:
         """The app whose notes this turn may see (None: no notes)."""
         return self.frontmost_app()
 
+    def _note_opened_front(self) -> None:
+        """Remember that the app opened last reached the front."""
+        if self._opened is None or self.cfg.background:
+            return
+        front = self.frontmost_app()
+        if front and same_app(self._opened, front):
+            self._opened_seen = True
+
+    async def _execute_line(self, cmd: Command, frame: Frame) -> ExecResult:
+        """Run one command, noting whether the opened app is in front and
+        clearing it when a successful Cmd+Q quits it."""
+        front = self.frontmost_app() if self._opened is not None and not self.cfg.background else None
+        if front and self._opened and same_app(self._opened, front):
+            self._opened_seen = True
+        res = await self.executor.execute(cmd, frame)
+        if res.error is None and self._opened is not None and not self.cfg.background:
+            if cmd.verb == "press" and chord_keys(cmd.args["keys"]) == {"cmd", "q"}:
+                after = self.frontmost_app()
+                if self._opened_seen or not after or not same_app(self._opened, after):
+                    # Cmd+Q quit the app in front; the open app is gone or
+                    # left the front, so done need not see it there anymore.
+                    self._opened = None
+                    self._opened_seen = False
+                    return res
+            self._note_opened_front()
+        return res
+
     def _app_check(self) -> str | None:
         """After `open "X"`: why the screen does not show X in front, or None.
         Unknown (no report, dry run) is None: step_done still judges the frame.
         Only where `open` activates the app (Drive). Background opens it
-        without bringing it forward, so another app in front is normal there."""
+        without bringing it forward, so another app in front is normal there.
+        Once X was reported in front after the open, a later app in front is
+        not refused: the model may have quit X or moved on."""
         if self._opened is None or self.cfg.dry_run or self.cfg.background:
             return None
         front = self.frontmost_app()
         if not front or same_app(self._opened, front):
+            if front:
+                self._opened_seen = True
+            return None
+        if self._opened_seen:
             return None
         return f'"{self._opened}" is not in front (the frontmost app is "{front}")'
 
@@ -2434,6 +2471,7 @@ class Brain:
                 result.status, result.error = "error", f"the app stopped sending the screen: {why}"
                 self.print(f"stopped: {result.error}")
                 break
+            self._note_opened_front()
             turn += 1
             early = None
             if (
