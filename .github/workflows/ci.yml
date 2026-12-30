@@ -1,0 +1,52 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test-windows:
+    name: Test Windows
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test workspace
+        run: cargo test --locked --workspace
+      - name: Run Dive Arena replay gates
+        run: cargo run --locked -p rashy-app --bin rashy -- arena --trials 20
+
+  test-macos:
+    name: Test macOS (Apple Silicon)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check whether macOS support is present on this branch
+        id: mac
+        shell: bash
+        run: |
+          if [ -f crates/rashy-app/src/package/macos.rs ] && ! grep -q 'windows-msvc' rust-toolchain.toml; then
+            echo "supported=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "supported=false" >> "$GITHUB_OUTPUT"
+            echo "macOS backend is not present on this branch yet; skipping macOS tests."
+          fi
+      - name: Test workspace
+        if: steps.mac.outputs.supported == 'true'
+        run: cargo test --locked --workspace
+      - name: Run Dive Arena replay gates
+        if: steps.mac.outputs.supported == 'true'
+        run: cargo run --locked -p rashy-app --bin rashy -- arena --trials 20
